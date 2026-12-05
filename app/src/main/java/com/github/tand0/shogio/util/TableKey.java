@@ -3,6 +3,8 @@ package com.github.tand0.shogio.util;
 
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Arrays;
+
 /** 局面をハフマンで圧縮したkeyを作る */
 public class TableKey implements Comparable<TableKey> {
     /** 主キー値 */
@@ -15,6 +17,9 @@ public class TableKey implements Comparable<TableKey> {
         return key;
     }
 
+    /** 主キー値を文字列にする
+     * @return 16進数 64 文字の主キー値
+     */
     @Override
     public @NotNull String toString() {
         StringBuilder b = new StringBuilder();
@@ -27,7 +32,8 @@ public class TableKey implements Comparable<TableKey> {
     
     /**
      * コンストラクタ
-     * @param moji 64文字のkey情報
+     * @param moji 16進数 64 文字の主キー値 (toString() の値)
+     * @throws UnsupportedOperationException 64 文字でない場合
      */
     public TableKey(String moji) {
         if (moji.length() != 64) {
@@ -76,7 +82,8 @@ public class TableKey implements Comparable<TableKey> {
      * 飛  2 111110 6  1 1 16 pR
      * 角  2 111111 6  1 1 16 pB
      * 合計 251
-     * @param table 局面
+     * @param table 局面テーブル (null の場合は初期局面)
+     * @throws UnsupportedOperationException コマの数が上限を超えている場合
      */
     public TableKey(Table table) {
         if (table == null) { // null を渡されたら初期局面にする
@@ -105,7 +112,7 @@ public class TableKey implements Comparable<TableKey> {
                 // 一つでも超過があったらそれはおかしいので終了
                 p.checkSum();
                 //
-                byte koma = table.getKoma(x, y);
+                byte koma = table.getKoma(x + y*TableDefine.B_MAX);
                 int komaOnly = Table.getKomaOnly(koma);
                 if (komaOnly == TableDefine.pK) {
                     p.pKSum++;
@@ -218,7 +225,7 @@ public class TableKey implements Comparable<TableKey> {
     }
 
     /** コンストラクタ
-     * @param key キー値
+     * @param key 主キー値 (key1～key4)
      */
     public TableKey(long[] key) {
         this.key[0] = key[0];
@@ -229,7 +236,7 @@ public class TableKey implements Comparable<TableKey> {
     /**
      * 後手bitを立てる
      * @param komaOnly コマの種類
-     * @param komaEnemy 先手0, 後手1 
+     * @param komaEnemy 手番 (0:先手, 1:後手)
      * @param sum コマの種類の中で何枚目のコマか？
      */
     public void setKomaEnemyBit(int komaOnly, int komaEnemy, int sum) {
@@ -237,9 +244,9 @@ public class TableKey implements Comparable<TableKey> {
 
     }
     /**
-     * 後手bitを立てる
+     * 成りbitを立てる
      * @param komaOnly コマの種類
-     * @param komaNari 先手0, 後手1 
+     * @param komaNari 0:成っていない, 0以外:成り
      * @param sum コマの種類の中で何枚目のコマか？
      */
     public void setKomaNariBit(int komaOnly, int komaNari, int sum) {
@@ -249,7 +256,7 @@ public class TableKey implements Comparable<TableKey> {
      * 後手bitが立っているか取得する
      * @param komaOnly コマの種類
      * @param sum コマの種類の中で何枚目のコマか？
-     * @return 先手0,後手0x20
+     * @return 手番 (0:先手, 1:後手)
      */
     public int getKomaSide(int komaOnly, int sum) {
         return (getBit(1 + 7 + 7 + SENTE_BIT_POS[komaOnly] + sum) != 0) ? 1 : 0;
@@ -265,46 +272,39 @@ public class TableKey implements Comparable<TableKey> {
     }
 
 
+    /** 主キー値を先頭から比較する
+     * @param target 比較対象
+     * @return 小さい場合は負、同じ場合は 0、大きい場合は正
+     */
     @Override
-    public int compareTo(TableKey o) {
-        if (key[0] != o.key[0]) {
-            return (int) (key[0] - o.key[0]);
-        } else if (key[1] != o.key[1]) {
-            return (int) (key[1] - o.key[1]);
-        } else if (key[2] != o.key[2]) {
-            return (int) (key[2] - o.key[2]);
-        }
-        return (int) (key[3] - o.key[3]);
+    public int compareTo(TableKey target) {
+        return Arrays.compare(this.key, target.key);
     }
+
+    /** 主キー値が同じか？ (先頭から 2 bit 目は無視する)
+     * @param o 比較対象
+     * @return true:同じ、 false:同じでない
+     */
     @Override
     public boolean equals(Object o) {
         if (o instanceof TableKey target) {
-            // 第2bitは使わないことにしたので無視する
-            return ((key[0] & 0xBFFFFFFFFFFFFFFFL) == (target.key[0] & 0xBFFFFFFFFFFFFFFFL)) &&
-                    (key[1] == target.key[1]) &&
-                    (key[2] == target.key[2]) &&
-                    (key[3] == target.key[3]);
+            return Arrays.compare(this.key, target.key) == 0;
         }
         return false;
     }
 
-    /**
-     * hash値を得る
-     * @return hash
+    /** ハッシュコード
+     * @return ハッシュコード
      */
-    public long hashCodeLong() {
-        return key[0] ^ key[1] ^ key[2] ^ key[3];
-    }
-
     @Override
     public int hashCode() {
-        long x = hashCodeLong();
-        return (int)((0xFFFFFFFFL & x) ^ (x >>> 32));
+        return Arrays.hashCode(this.key);
     }
 
     /**
      * key値から局面を作る
-     * @return 局面
+     * @return 局面テーブル
+     * @throws UnsupportedOperationException コマの数が上限を超えている場合
      */
     public Table createTable() {
         Table table = Table.createNullTable();
@@ -321,8 +321,8 @@ public class TableKey implements Comparable<TableKey> {
         long sum = getData(p, 13);
         long ou1 = sum % (9*9 + 1);
         long ou0 = sum / (9*9 + 1);
-        table.setKoma(TableDefine.pK, (int)ou0%9, (int)ou0/9);
-        table.setKoma(TableDefine.pk, (int)ou1%9, (int)ou1/9);
+        table.setKoma(TableDefine.pK, (int)ou0);
+        table.setKoma(TableDefine.pk, (int)ou1);
         //
         getData(p, NARI_BIT_BASE);     // どとらのコマか？bitを飛ばす
         getData(p, NARI_BIT_BASE - 4); // 成りコマbitを飛ばす(金は成らない)
@@ -397,7 +397,7 @@ public class TableKey implements Comparable<TableKey> {
                     }
                 }
                 koma = Table.addSideKoma(Table.addNariKoma(koma, nari? 1 : 0), side);
-                table.setKoma(koma, x, y);
+                table.setKoma(koma, x + y*TableDefine.B_MAX);
             }
         }
         //
@@ -469,8 +469,8 @@ public class TableKey implements Comparable<TableKey> {
         return table;
     }
 
-    /** 手番を習得する。
-     * @return 手番。 0:先手、1:後手
+    /** 手番を取得する。
+     * @return 手番 (0:先手, 1:後手)
      */
     public int getSide() {
         // 先頭ビットに手番情報が入っているので取れる
@@ -502,9 +502,10 @@ public class TableKey implements Comparable<TableKey> {
         }
         return result;
     }
-    /** ビット設定に1を立てる
+    /** ビットを設定する
      * @param len ビット位置
-     * @param isBit が立っている
+     * @param isBit true:1 を立てる、 false:0 にする
+     * @throws UnsupportedOperationException ビット位置が 256 以上の場合
      */
     protected void setBit(int len, boolean isBit) {
         if (len >= 256) {
@@ -523,6 +524,7 @@ public class TableKey implements Comparable<TableKey> {
     }
     /** ビット設定に1を立てる
      * @param len ビット位置
+     * @throws UnsupportedOperationException ビット位置が 256 以上の場合
      */
     protected void setBit(int len) {
         if (256 <= len) {
@@ -534,8 +536,9 @@ public class TableKey implements Comparable<TableKey> {
     }
     /**
      * ビット情報を得る
-     * @param len ビットの位置
-     * @return ビット
+     * @param len ビット位置
+     * @return ビット (0 または 1)
+     * @throws UnsupportedOperationException ビット位置が 256 以上の場合
      */
     protected long getBit(int len) {
         if (256 <= len) {
@@ -547,9 +550,9 @@ public class TableKey implements Comparable<TableKey> {
     }
 
     /**
-     * データを一つ書き込む
+     * データを一つ書き込む (書き込んだ分だけポインタを進める)
      * @param p ポインタ
-     * @param len ビットの長さ
+     * @param len 長さ
      * @param data データ
      */
     protected void setData(Pointer p,int len, long data) {
@@ -558,7 +561,7 @@ public class TableKey implements Comparable<TableKey> {
     }
     
     /**
-     * データを一つ取得する
+     * データを一つ取得する (取得した分だけポインタを進める)
      * @param p ポインタ
      * @param len 長さ
      * @return データ

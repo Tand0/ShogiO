@@ -2,8 +2,6 @@ package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.PropertyDefine;
-import com.github.tand0.shogio.util.Table;
-import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
 
 import java.io.File;
@@ -15,16 +13,8 @@ import java.sql.SQLException;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-/** 学習したテーブルを閾値によって２つに分離する */
+/** smallテーブルを作る */
 public class A002DBSmall extends DBBase {
-    /** 標的とする SQL 文 */
-    private String selectSql;
-
-    /** 標的とする count sql 文 */
-    private String countSql;
-
-    /** 保存先DB名 */
-    private String saveDB;
 
     /** コンストラクタ
      */
@@ -43,40 +33,14 @@ public class A002DBSmall extends DBBase {
         //
         // 定跡として学習させる
         String where = " WHERE ("  + border + " < (win + los))";
-        db.setSelectSql("SELECT key1, key2, key3, key4, win, los FROM mytable" + where);
-        db.setCountSql("SELECT COUNT(*) AS total_count FROM mytable"  + where);
+        db.setLoadDB(new String[]{PropertyDefine.APP_DB_ALL});
+        db.setSelectSql(SELECT_ALL_TABLE + where);
+        db.setCountSql(COUNT_TABLE + where);
         db.setSaveDB(PropertyDefine.APP_DB_SMALL);
         db.run();
         //
         // zipとして保存する
         createZip(PropertyDefine.APP_DB_SMALL);
-        //
-        /* TODO: これ使わないよね！
-        // 残りを保存する
-        where = " WHERE ("  + border + " >= (win + los))";
-        db.setSelectSql("SELECT key1, key2, key3, key4, win, los FROM mytable" + where);
-        db.setCountSql("SELECT COUNT(*) AS total_count FROM mytable" + where);
-        db.setSaveDB(PropertyDefine.APP_DB_REMAIN);
-        db.run();
-        */
-        //
-        // 推論用に２個抽出する
-        Table table = new Table(null,0);
-        long[] key1 = (new TableKey(table)).getKey();
-        where = String.format(" WHERE (key1=0x%x AND key2=0x%x AND key3=0x%x AND key4=0x%x) ",
-                key1[0], key1[1], key1[2], key1[3]);
-        table = new Table(table, Table.changeTeStringToInt("+2726FU"));
-        key1 = (new TableKey(table)).getKey();
-        where += String.format(" OR (key1=0x%x AND key2=0x%x AND key3=0x%x AND key4=0x%x) ",
-                key1[0], key1[1], key1[2], key1[3]);
-        table = new Table(table, Table.changeTeStringToInt("-8384FU"));
-        key1 = (new TableKey(table)).getKey();
-        where += String.format(" OR (key1=0x%x AND key2=0x%x AND key3=0x%x AND key4=0x%x) ",
-                key1[0], key1[1], key1[2], key1[3]);
-        db.setSelectSql("SELECT key1, key2, key3, key4, win, los FROM mytable" + where);
-        db.setCountSql("SELECT COUNT(*) AS total_count FROM mytable" + where);
-        db.setSaveDB(PropertyDefine.APP_DB_ESTIMATE);
-        db.run();
     }
 
     /** zipファイルを生成する
@@ -116,57 +80,24 @@ public class A002DBSmall extends DBBase {
             zos.closeEntry();
         }
     }
-    @Override
-    public String[] getTargetDb() {
-        return new String[]{PropertyDefine.APP_DB_ALL};
-    }
-
-    @Override
-    public String getSaveDb() {
-        return this.saveDB;
-    }
-
-    @Override
-    public String getSelectSql() {
-        return this.selectSql;
-    }
-
-    @Override
-    public String getCountSql() {
-        return countSql; // "SELECT COUNT(*) AS total_count FROM mytable;";
-    }
 
     @Override
     public void createSaveData(
             MainDatabase base,
-            PreparedStatement ps,
+            PreparedStatement ps1,
+            PreparedStatement ps2,
             TableKey tableKey,
-            long win, long los) throws SQLException {
-        setSQL(tableKey.getKey(), win, los, ps);
-    }
-
-
-    /** 標的とする SQL 文の設定
-     *
-     * @param selectSql 標的とする SQL 文
-     */
-    private void setSelectSql(String selectSql) {
-        this.selectSql = selectSql;
-    }
-
-    /** 標的とする count SQL 文の設定
-     *
-     * @param countSql 標的とする count SQL 文
-     */
-    private void setCountSql(String countSql) {
-        this.countSql = countSql;
-    }
-
-    /** 保存するDB名の設定
-     *
-     * @param saveDB 保存するDB名
-     */
-    private void setSaveDB(String saveDB) {
-        this.saveDB = saveDB;
+            long win, long los,
+            long turn, long max) throws SQLException {
+        //
+        // ps2をセーブするとデータ容量が大きくなるので保存しない
+        long[] key = tableKey.getKey();
+        ps1.setLong(1, key[0]);
+        ps1.setLong(2, key[1]);
+        ps1.setLong(3, key[2]);
+        ps1.setLong(4, key[3]);
+        ps1.setLong(5, win);
+        ps1.setLong(6, los);
+        ps1.addBatch();
     }
 }

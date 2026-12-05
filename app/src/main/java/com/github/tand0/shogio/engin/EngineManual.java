@@ -11,6 +11,9 @@ public class EngineManual extends Engine {
         return "engine_manual";
     }
 
+    /** 指し手を作る (マニュアルなので何もしない)
+     * @param r 将棋エンジンへの要求
+     */
     @Override
     public void createNow(EngineRequest r) {
         // EMPTY

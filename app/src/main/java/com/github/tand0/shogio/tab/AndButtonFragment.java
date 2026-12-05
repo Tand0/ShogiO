@@ -23,16 +23,11 @@ public class AndButtonFragment extends Fragment {
     }
 
     /**
-     *
-     * @param inflater The LayoutInflater object that can be used to inflate
-     * any views in the fragment,
-     * @param container If non-null, this is the parent view that the fragment's
-     * UI should be attached to.  The fragment should not add the view itself,
-     * but this can be used to generate the LayoutParams of the view.
-     * @param savedInstanceState If non-null, this fragment is being re-constructed
-     * from a previous saved state as given here.
-     *
-     * @return view
+     * View の生成 (コンストラクタで指定したレイアウトを使う)
+     * @param inflater レイアウトから View を作るためのインフレータ
+     * @param container 親の View (null の場合もある)
+     * @param savedInstanceState 再生成時に保存された状態 (初回は null)
+     * @return 生成した View
      */
     @Nullable
     @Override
@@ -40,11 +35,8 @@ public class AndButtonFragment extends Fragment {
         return super.onCreateView(inflater, container, savedInstanceState);
     }
     /**
-     * on create
-     * @param savedInstanceState If the activity is being re-initialized after
-     *     previously being shut down then this Bundle contains the data it most
-     *     recently supplied in {@link #onSaveInstanceState}.  <b><i>Note: Otherwise it is null.</i></b>
-     *
+     * フラグメントの生成
+     * @param savedInstanceState 再生成時に保存された状態 (初回は null)
      */
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -52,21 +44,22 @@ public class AndButtonFragment extends Fragment {
     }
 
     /**
-     * ログを作る
-     * @param view The View returned.
-     * @param savedInstanceState If non-null, this fragment is being re-constructed
-     * from a previous saved state as given here.
+     * View の生成後の処理
+     * View の中にある全てのボタンにクリック時の処理を設定する
+     * @param view onCreateView() で生成された View
+     * @param savedInstanceState 再生成時に保存された状態 (初回は null)
      */
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
-        //
+        super.onViewCreated(view, savedInstanceState);
         addButton(view);
         //
     }
 
     /**
      * ボタンの追加
-     * @param view ビュー
+     * View がボタンならクリック時の処理を設定し、ViewGroup なら子供を再帰的に調べる
+     * @param view 調べる View
      */
     public void addButton(View view) {
         if (view instanceof Button) {
@@ -79,8 +72,9 @@ public class AndButtonFragment extends Fragment {
     }
 
     /**
-     * click event for button
-     * @param v view
+     * ボタンがクリックされた時の処理
+     * ボタンのリソース ID を MainActivity.action() に渡す
+     * @param v クリックされた View
      */
     public void myAction(View v) {
         if (!(v instanceof Button)) {
@@ -94,7 +88,7 @@ public class AndButtonFragment extends Fragment {
         act.action(buttonId);
     }
     /**
-     * on resume
+     * フラグメントの再開 (何もしない)
      */
     @Override
     public void onResume() {
@@ -102,7 +96,7 @@ public class AndButtonFragment extends Fragment {
     }
 
     /**
-     * on pause
+     * フラグメントの一時停止 (何もしない)
      */
     @Override
     public void onPause() {

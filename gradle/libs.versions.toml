@@ -1,5 +1,5 @@
 [versions]
-agp = "9.5.1"
+agp = "9.5.3"
 annotations = "26.1.0"
 commonsCompress = "1.28.0"
 fragmentKtx = "1.9.1"

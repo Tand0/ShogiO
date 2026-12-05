@@ -8,33 +8,24 @@ import java.util.List;
 import java.util.Map;
 
 /** TeTable の Test */
-public class TeTableTest {
-    /** コンストラクタ：table と te が正しく保持される */
-    @Test
-    public void testConstructor() {
-        Table table = new Table(null, 0);
-        TeTable tt = new TeTable(table, 5);
-
-        Assert.assertEquals(table, tt.table);
-        Assert.assertEquals(5, tt.te);
-    }
+public class AbstractTableTest {
 
     /** display：LOS の場合は ------- が返る **/
     @Test
     public void testDisplayLos() {
         Table table = new Table(null, 0);
-        TeTable tt = new TeTable(table, TableDefine.LOS);
-
-        Assert.assertEquals("-------", tt.display());
+        AbstractTable tt = new AbstractTable(table);
+        //
+        Assert.assertEquals(Table.WIN_STRING, tt.display(table));
     }
 
     /** display のテスト */
     @Test
     public void testDisplayNormal() {
         Table table = new Table(null, 0);
-        TeTable tt = new TeTable(table, Table.changeTeStringToInt("+7776FU"));
-
-        Assert.assertNotNull(tt.display());
+        AbstractTable tt = new AbstractTable(table);
+        //
+        Assert.assertNotNull(tt.display(table));
     }
 
     /** equals：TeTable 同士で table が同じなら true */
@@ -43,8 +34,8 @@ public class TeTableTest {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(null, 0);
 
-        TeTable a = new TeTable(t1, Table.changeTeStringToInt("+7776FU"));
-        TeTable b = new TeTable(t2, Table.changeTeStringToInt("+7776FU"));
+        AbstractTable a = new AbstractTable(t1);
+        AbstractTable b = new AbstractTable(t2);
         Assert.assertEquals(a, b);
     }
 
@@ -54,7 +45,7 @@ public class TeTableTest {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(null, 0);
 
-        TeTable a = new TeTable(t1, 3);
+        AbstractTable a = new AbstractTable(t1);
 
         Assert.assertEquals(a.table, t2);
     }
@@ -65,8 +56,8 @@ public class TeTableTest {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(t1, Table.changeTeStringToInt("+7776FU"));
         //
-        TeTable a = new TeTable(t1, TableDefine.LOS);
-        TeTable b = new TeTable(t2, TableDefine.LOS);
+        AbstractTable a = new AbstractTable(t1);
+        AbstractTable b = new AbstractTable(t2);
 
         Assert.assertNotEquals(a, b);
     }
@@ -75,7 +66,7 @@ public class TeTableTest {
     @Test
     public void testEqualsInvalid() {
         Table t1 = new Table(null, 0);
-        TeTable a = new TeTable(t1,Table.changeTeStringToInt("+7776FU"));
+        AbstractTable a = new AbstractTable(t1);
 
         Assert.assertNotEquals(null, a);
     }
@@ -86,15 +77,15 @@ public class TeTableTest {
     @Test
     public void testHashEquals() {
         Table table = new Table(null, 0);
-        List<TeTable> tableList1 = table.createChild();
-        List<TeTable> tableList2 = table.createChild();
-        Map<TeTable,PnDnTable> factory = new HashMap<>();
-        for (TeTable teTable : tableList1) {
-            PnDnTable pnDn = new PnDnTable(teTable, 1);
+        List<AbstractTable> tableList1 = table.createChild();
+        List<AbstractTable> tableList2 = table.createChild();
+        Map<AbstractTable,PnDnTable> factory = new HashMap<>();
+        for (AbstractTable addTable : tableList1) {
+            PnDnTable pnDn = new PnDnTable(addTable.table, 1);
             factory.put(pnDn, pnDn);
         }
-        for (TeTable teTable : tableList2) {
-            PnDnTable pnDnTable = factory.get(teTable);
+        for (AbstractTable addTable : tableList2) {
+            PnDnTable pnDnTable = factory.get(addTable);
             Assert.assertNotNull(pnDnTable);
         }
     }

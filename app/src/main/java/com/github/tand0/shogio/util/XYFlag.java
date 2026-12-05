@@ -29,7 +29,7 @@ public class XYFlag {
     }
     /**
      * 移動先y
-     * @param side 手番(後手はプラスマイナスが反転する)
+     * @param side 手番 (0:先手, 1:後手。後手はプラスマイナスが反転する)
      * @return 移動先y
      */
     public int y(int side) {

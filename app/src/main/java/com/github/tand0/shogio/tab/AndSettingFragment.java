@@ -57,19 +57,19 @@ public class AndSettingFragment extends Fragment {
     /** CSA拡張モードを使うかチェック View */
     private SwitchCompat settingExtension;
 
-    /** 連続実行を行うためんぼ View */
+    /** 連続実行を行うための View */
     private SwitchCompat settingLooping;
 
-    /** max table factory */
+    /** 学習する最大局面数を入れる View */
     private Slider explorerMaxTableFactory;
 
-    /** max no change */
+    /** 最善手が変わらなかったら終了する回数を入れる View */
     private Slider explorerMaxNoChange;
 
-    /** max level */
+    /** 読みの深さを入れる View */
     private Slider explorerMaxLevel;
 
-    /** min son */
+    /** 読みの最大幅を入れる View */
     private Slider explorerMinSon;
 
     /** IP address のデフォルト値 */
@@ -95,11 +95,8 @@ public class AndSettingFragment extends Fragment {
         super(R.layout.fragment_setting);
     }
     /**
-     * on create
-     * @param savedInstanceState If the activity is being re-initialized after
-     *     previously being shut down then this Bundle contains the data it most
-     *     recently supplied in {@link #onSaveInstanceState}.  <b><i>Note: Otherwise it is null.</i></b>
-     *
+     * フラグメントの生成
+     * @param savedInstanceState 再生成時に保存された状態 (初回は null)
      */
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -107,10 +104,10 @@ public class AndSettingFragment extends Fragment {
     }
 
     /**
-     * ログを作る
-     * @param view The View returned.
-     * @param savedInstanceState If non-null, this fragment is being re-constructed
-     * from a previous saved state as given here.
+     * View の生成後の処理
+     * 設定用の View を取得し、保存されている設定を読み込む
+     * @param view onCreateView() で生成された View
+     * @param savedInstanceState 再生成時に保存された状態 (初回は null)
      */
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
@@ -138,7 +135,9 @@ public class AndSettingFragment extends Fragment {
         load();
     }
 
-    /** 探索用に変化があるときに呼び出される */
+    /** 探索用に変化があるときに呼び出される
+     * スライダーの値を探索エンジンに設定する
+     */
     private void changeExplorer()  {
         int maxTableFactory = (int) this.explorerMaxTableFactory.getValue();
         int maxNoChange = (int) this.explorerMaxNoChange.getValue();
@@ -147,6 +146,9 @@ public class AndSettingFragment extends Fragment {
         try {
             viewModel.getStatus().send(
                     new MessageRequest() {
+                        /** 探索エンジンにスライダーの値を設定する
+                         * @param manager 状態管理
+                         */
                         @Override
                         public void run(StatusManager manager) {
                             manager.explorer().maxTableFactory(maxTableFactory);
@@ -161,7 +163,8 @@ public class AndSettingFragment extends Fragment {
     }
     /**
      * ボタンの追加
-     * @param view ビュー
+     * View がボタンならクリック時の処理を設定し、ViewGroup なら子供を再帰的に調べる
+     * @param view 調べる View
      */
     public void addButton(View view) {
         if (view instanceof Button) {
@@ -174,8 +177,9 @@ public class AndSettingFragment extends Fragment {
     }
 
     /**
-     * click event for button
-     * @param v view
+     * ボタンがクリックされた時の処理
+     * 保存、接続先の切り替え、接続、停止を行う
+     * @param v クリックされた View
      */
     public void myAction(View v) {
         if (v instanceof Button) {
@@ -216,14 +220,16 @@ public class AndSettingFragment extends Fragment {
         }
     }
     /**
-     * on resume
+     * フラグメントの再開 (何もしない)
      */
     @Override
     public void onResume() {
         super.onResume();
     }
 
-    /** ロードする */
+    /** ロードする
+     * 保存されている設定を View に反映する
+     */
     public void load() {
         //
         View viewGroup = getView();
@@ -239,9 +245,10 @@ public class AndSettingFragment extends Fragment {
     }
 
     /** 再帰処理
+     * View の ID をキーにして、保存されている値を View に設定する
      *
-     * @param preferences 保存用クラス
-     * @param view ビュー
+     * @param preferences 設定の保存先
+     * @param view 設定する View (ViewGroup の場合は子供も再帰的に設定する)
      */
     public void loadApply(SharedPreferences preferences, View view) {
         if (view instanceof EditText editText) {
@@ -304,12 +311,15 @@ public class AndSettingFragment extends Fragment {
         }
     }
     /**
-     * on pause
+     * フラグメントの一時停止 (何もしない)
      */
     @Override
     public void onPause() {
         super.onPause();
     }
+    /** 設定の保存先の取得
+     * @return 設定の保存先 (コンテキストが無い場合は null)
+     */
     protected SharedPreferences getSharedPreferences() {
         Context context = this.getContext();
         if (context == null) {
@@ -319,7 +329,9 @@ public class AndSettingFragment extends Fragment {
         return context.getSharedPreferences(APP_SETTING, Context.MODE_PRIVATE);
     }
 
-    /** 保存する */
+    /** 保存する
+     * View の値を設定の保存先に書き込む
+     */
     public void save() {
         View viewGroup = getView();
         if (viewGroup == null) {
@@ -335,9 +347,10 @@ public class AndSettingFragment extends Fragment {
     }
 
     /** 保存する
+     * View の ID をキーにして、View の値をエディタに書き込む
      *
-     * @param editor エディタ
-     * @param view ビュー
+     * @param editor 設定の保存先のエディタ
+     * @param view 保存する View (ViewGroup の場合は子供も再帰的に保存する)
      */
     public void saveApply(SharedPreferences.Editor editor, View view) {
         if (view instanceof EditText editText) {
@@ -380,8 +393,8 @@ public class AndSettingFragment extends Fragment {
 
     /**
      * View から View の ID の文字列を取得する
-     * @param view View
-     * @return View の ID
+     * @param view 対象の View
+     * @return View の ID の名前 ('/' より後ろ)
      */
     private String getIdString(View view) {
         String idString = null;
@@ -397,7 +410,9 @@ public class AndSettingFragment extends Fragment {
         return idString;
     }
 
-    /** 状態管理へ接続を要求する */
+    /** 状態管理へ接続を要求する
+     * 保存されている設定から接続用データを作って送る
+     */
     private void connect() {
         SharedPreferences preferences = getSharedPreferences();
         if (preferences == null) {
@@ -469,7 +484,9 @@ public class AndSettingFragment extends Fragment {
         }
     }
 
-    /** 状態管理へ接続を要求する */
+    /** 状態管理へ切断を要求する
+     * 切断後、ログのタブに切り替える
+     */
     private void stop() {
         try {
             viewModel.getStatus().send(

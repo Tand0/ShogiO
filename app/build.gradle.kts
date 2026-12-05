@@ -24,9 +24,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // ユニットテストのカバレッジ (createDebugUnitTestCoverageReport)
+            enableUnitTestCoverage = true
+        }
         release {
             optimization {
-                enable = false
+                enable = true
             }
         }
     }

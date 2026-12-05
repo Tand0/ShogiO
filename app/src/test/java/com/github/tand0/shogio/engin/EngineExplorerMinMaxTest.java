@@ -38,11 +38,11 @@ public class EngineExplorerMinMaxTest {
     @Before
     public void setUp() {
         // ダミーの悪手セット
-        Set<TeTable> badSet = new HashSet<>();
+        Set<AbstractTable> badSet = new HashSet<>();
         Table table = new Table(null, 0);
         int te =  Table.changeTeStringToInt("+9796FU");
         table = new Table(table, te);
-        badSet.add(new TeTable(table, TableDefine.LOS));
+        badSet.add(new AbstractTable(table));
 
         engine = new EngineExplorerMinMax(mockTenso, badSet);
         engine.maxTableFactory(1000000);
@@ -82,12 +82,12 @@ public class EngineExplorerMinMaxTest {
     @Test
     public void testCreateNow() {
         Table table = new Table(null, 0);
-        TeTable teTable = new TeTable(table, TableDefine.LOS);
+        AbstractTable addTable = new AbstractTable(table);
         int turn = -1;
-        List<TeTable> teTableList = new ArrayList<>();
-        teTableList.add(teTable);
+        List<AbstractTable> addTableList = new ArrayList<>();
+        addTableList.add(addTable);
         boolean display = false;
-        EngineRequest req = new EngineRequest(forResult, turn, teTableList, display, 0);
+        EngineRequest req = new EngineRequest(forResult, turn, addTableList, display, 0);
 
         engine.createNow(req);
 
@@ -99,25 +99,100 @@ public class EngineExplorerMinMaxTest {
     @Test
     public void testAlphaBeta() {
         Table table = new Table(null, 0);
-        EvalTeTableMinMax evalTable = new EvalTeTableMinMax(table, 0, 0.3f, 20);
+        MinMaxEvalTable evalTable = new MinMaxEvalTable(table, 0.3f, 20);
 
         float alpha = EngineExplorerMinMax.MIN_VALUE;
         float beta = EngineExplorerMinMax.MAX_VALUE;
         float result = engine.alphaBeta(
-                evalTable, 5, 3, alpha, beta, true,null);
+                evalTable, 5, 3, alpha, beta, table,null);
 
         assertTrue(result >= EngineExplorerMinMax.MIN_VALUE);
         assertTrue(result <= EngineExplorerMinMax.MAX_VALUE);
     }
 
-    /** findTable がキャッシュされるか */
+    /** 子局面はキャッシュされ、同じ局面を再展開しても評価(tenso)は再計算されない */
     @Test
-    public void testFindTable() {
+    public void testChildCache() {
+        int[] count = {0};
+        EngineExplorerMinMax e = new EngineExplorerMinMax(t -> {
+            count[0]++;
+            return (t.hashCode() & 0xFFFF) / 65535f;
+        }, new HashSet<>());
+        e.maxTableFactory(1000000);
+        e.maxSon(30);
+        e.maxNoChange(1000);
         Table table = new Table(null, 0);
+        MinMaxEvalTable root = new MinMaxEvalTable(table, 0.5f, 0);
+        e.alphaBeta(root, 0, 1, EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE, table, null);
+        assertNotNull(root.childCache);
+        assertEquals(30, root.childCache.length);
+        assertEquals(30, count[0]);
+        MinMaxEvalTable[] snapshot = root.childCache.clone();
         //
-        EvalTeTable e1 = engine.findTable(table, 0, 0);
-        EvalTeTable e2 = engine.findTable(table, 1, 0);
-        //
-        assertSame("同じ局面はキャッシュされるべき", e1, e2);
+        e.alphaBeta(root, 0, 1, EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE, table, null);
+        assertEquals("再展開では評価しない", 30, count[0]);
+        assertArrayEquals("キャッシュの並び(生成順)は変わらない", snapshot, root.childCache);
+    }
+
+    /** 割り込み中に展開した子局面はキャッシュしない */
+    @Test
+    public void testChildCacheNotStoredWhenInterrupted() throws InterruptedException {
+        Table table = new Table(null, 0);
+        MinMaxEvalTable root = new MinMaxEvalTable(table, 0.5f, 0);
+        engine.send(new EngineStop());
+        engine.alphaBeta(root, 0, 1, EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE, table, null);
+        assertNull(root.childCache);
+    }
+
+    /** 反復深化の結果は先手なら最大評価、後手なら最小評価の方向になる */
+    @Test
+    public void testCreateNowDepth1() {
+        EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>());
+        e.maxLevel(1);
+        e.maxSon(100);
+        e.maxNoChange(1000);
+        Table table = new Table(null, 0);
+        EngineResponse res = EngineTestUtil.think(e, EngineTestUtil.request(table, 0, false));
+        float max = -1;
+        for (AbstractTable c : table.createChild()) {
+            max = Math.max(max, EngineTestUtil.HASH_TENSO.runCompiledModel(c.table));
+        }
+        assertEquals(max, res.eval(), 0f);
+        assertEquals(table, res.oldTable());
+    }
+
+    /** 駒得の評価関数で、指定の深さだけ読むエンジンを作る */
+    private static EngineExplorerMinMax materialEngine(int level, int son) {
+        EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.MATERIAL_TENSO, new HashSet<>());
+        e.maxTableFactory(1000000);
+        e.maxLevel(level);
+        e.maxSon(son);
+        e.maxNoChange(1000);
+        return e;
+    }
+
+    /** 駒を取る手と王手は、幅の制限に関係なく読む */
+    @Test
+    public void testIsTactical() {
+        Table t = new Table("sfen 4k4/9/9/9/4r4/9/9/4R4/4K4 b - 1");
+        Table capture = new Table(t, Table.changeTeStringToInt("+5855HI"));
+        Table quiet = new Table(t, Table.changeTeStringToInt("+5868HI"));
+        assertTrue(EngineExplorerMinMax.isTactical(t, capture));
+        assertFalse(EngineExplorerMinMax.isTactical(t, quiet));
+        // 王手: 6八の飛車を5八へ動かして、5一の後手玉に効かせる
+        Table t2 = new Table("sfen 4k4/9/9/9/9/9/9/3R5/4K4 b - 1");
+        Table check = new Table(t2, Table.changeTeStringToInt("+6858HI"));
+        assertTrue(EngineExplorerMinMax.isTactical(t2, check));
+    }
+
+    /** 応答のクラスは自分のクラス (StatusManager が応答元の判定に使う) */
+    @Test
+    public void testResponseClass() {
+        EngineExplorerMinMax e = materialEngine(1, 4);
+        EngineRequest r = EngineTestUtil.request(EngineTestUtil.initTable(), 0, false);
+        e.fail(r);
+        assertEquals(EngineExplorerMinMax.class, e.getNow().cls());
+        e.createNow(r);
+        assertEquals(EngineExplorerMinMax.class, e.getNow().cls());
     }
 }

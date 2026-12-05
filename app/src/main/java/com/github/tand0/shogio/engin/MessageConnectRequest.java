@@ -12,10 +12,10 @@ package com.github.tand0.shogio.engin;
  * @param gameName   ゲーム名
  * @param senGo      ゲーム名で指定する先後情報
  * @param loopingMode true のとき連続実行
- * @param maxTableFactory max table factory
- * @param maxNoChange max no change
- * @param maxLevel max level
- * @param minSon min son
+ * @param maxTableFactory 学習する最大局面数
+ * @param maxNoChange 最善手が変わらなかったら終了する回数
+ * @param maxLevel 読みの深さ
+ * @param minSon  読みの最大幅 (EngineExplorerMinMax.maxSon() に設定する)
  */
 public record MessageConnectRequest(String ip, int port,
                                     String user, String pass,

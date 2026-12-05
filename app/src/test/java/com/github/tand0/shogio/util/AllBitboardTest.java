@@ -29,15 +29,15 @@ public class AllBitboardTest {
         AllBitboard a = new AllBitboard(table);
         Assert.assertNotNull(a);
         //
-        long[] result;
+        long[] result = new long[2];
         long[] expected = new long[2];
         //
-        result = a.getBitboard(0);
+        table.getBitboard(result, 0);
         expected[0] = 0b0111111111000000000000000000000000000000000000000000000000000000L;
         expected[1] = 0b11111111101000001L;
         Assert.assertArrayEquals(expected, result);
         //
-        result = a.getBitboard(1);
+        table.getBitboard(result, 1);
         expected[0] = 0b111111111010000010111111111L;
         expected[1] = 0L;
         Assert.assertArrayEquals(expected, result);
@@ -229,7 +229,6 @@ public class AllBitboardTest {
     public void testShiftBit() {
         long[] target = new long[2];
         Table table = new Table(null, 0);
-        AllBitboard a = new AllBitboard(table);
         long low = 0b1111111111111111111111111111111111111111111111111111111111111111L;
         long hi = 0b11111111111111111L;
         //
@@ -299,9 +298,8 @@ public class AllBitboardTest {
         Assert.assertEquals(0x3FFFFL, target[0]);
         Assert.assertEquals(0, target[1]);
         //
-        target[0] = a.getBitboard(0)[0] | a.getBitboard(1)[0];
-        target[0] = ~target[0];
-        target[1] = ~(a.getBitboard(0)[1] | a.getBitboard(1)[1]);
+        target[0] = ~(table.occupiedLo());
+        target[1] = ~(table.occupiedHi());
         target[1] = target[1] & 0x1FFFFL;  // 空白マスを作る
         //
         Assert.assertEquals(
@@ -457,7 +455,7 @@ public class AllBitboardTest {
         //
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pK, 3,8);
+        table.setKoma(TableDefine.pK, 3 + 8*TableDefine.B_MAX);
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pK, 3, 8);
         target = createTargetBitboard(
                 0b000000000,
@@ -474,7 +472,7 @@ public class AllBitboardTest {
         //
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pK, 2, 8);
+        table.setKoma(TableDefine.pK, 2+ 8*TableDefine.B_MAX);
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pK, 2, 8);
         target = createTargetBitboard(
                 0b000000000,
@@ -491,7 +489,7 @@ public class AllBitboardTest {
         //
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pK, 1, 8);
+        table.setKoma(TableDefine.pK, 1 + 8*TableDefine.B_MAX);
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pK, 1, 8);
         target = createTargetBitboard(
                 0b000000000,
@@ -507,7 +505,7 @@ public class AllBitboardTest {
         Assert.assertArrayEquals(target, result);
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pK, 0,8);
+        table.setKoma(TableDefine.pK, 8*TableDefine.B_MAX);
         a.clear(table); // 初期化
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pK, 0, 8);
         target = createTargetBitboard(
@@ -524,7 +522,7 @@ public class AllBitboardTest {
         Assert.assertArrayEquals(target, result);
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pG, 4,4);
+        table.setKoma(TableDefine.pG, 4 + 4*TableDefine.B_MAX);
         a.clear(table); // 初期化
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pG, 4, 4);
         target = createTargetBitboard(
@@ -541,7 +539,7 @@ public class AllBitboardTest {
         Assert.assertArrayEquals(target, result);
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pG, 4,0);
+        table.setKoma(TableDefine.pG, 4);
         a.clear(table); // 初期化
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pG, 4, 0);
         target = createTargetBitboard(
@@ -558,7 +556,7 @@ public class AllBitboardTest {
         Assert.assertArrayEquals(target, result);
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pG, 6,0);
+        table.setKoma(TableDefine.pG, 6);
         a.clear(table); // 初期化
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pG, 6, 0);
         target = createTargetBitboard(
@@ -575,7 +573,7 @@ public class AllBitboardTest {
         Assert.assertArrayEquals(target, result);
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pG, 7,0);
+        table.setKoma(TableDefine.pG, 7);
         a.clear(table); // 初期化
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pG, 7, 0);
         target = createTargetBitboard(
@@ -592,7 +590,7 @@ public class AllBitboardTest {
         Assert.assertArrayEquals(target, result);
         //
         table = Table.createNullTable();
-        table.setKoma(TableDefine.pG, 8,0);
+        table.setKoma(TableDefine.pG, 8);
         a.clear(table); // 初期化
         result = a.createKomaBitboardEffect(space, 0, TableDefine.pG, 8, 0);
         target = createTargetBitboard(
@@ -609,7 +607,7 @@ public class AllBitboardTest {
         Assert.assertArrayEquals(target, result);
         //
         table = Table.createNullTable();
-        table.setKoma(Table.addNariKoma(TableDefine.pS), 4,4);
+        table.setKoma(Table.addNariKoma(TableDefine.pS), 4 + 4*TableDefine.B_MAX);
         a.clear(table); // 初期化
         result = a.createKomaBitboardEffect(
                 space, 0, Table.addNariKoma(TableDefine.pS), 4, 4);
@@ -672,5 +670,153 @@ public class AllBitboardTest {
         Assert.assertEquals(79, AllBitboard.getBitBoardNext(b, 63));
         Assert.assertEquals(79, AllBitboard.getBitBoardNext(b, 64));
         Assert.assertEquals(79, AllBitboard.getBitBoardNext(b, 65));
+    }
+
+    /** toString(String, long[]) のテスト */
+    @Test
+    public void testToStringPart() {
+        AllBitboard a = new AllBitboard(new Table(null, 0));
+        Assert.assertEquals("", a.toString("key=", null));
+        // value[1] は 17 桁、value[0] は 64 桁の2進数で、改行で終わる
+        Assert.assertEquals("key=" + "0".repeat(17) + "0".repeat(63) + "1\n",
+                a.toString("key=", new long[]{1L, 0L}));
+        Assert.assertEquals("key=" + "0".repeat(16) + "1" + "1" + "0".repeat(63) + "\n",
+                a.toString("key=", new long[]{Long.MIN_VALUE, 1L}));
+    }
+
+    /** toString() のテスト */
+    @Test
+    public void testToString() {
+        Table table = new Table(null, 0);
+        AllBitboard a = new AllBitboard(table);
+        // 未生成の bitboard は表示しない
+        Assert.assertEquals(table.toString(), a.toString());
+        //
+        a.getEffect(0); // 生成する
+        a.getEffect(1);
+        String s = a.toString();
+        Assert.assertTrue(s.startsWith(table.toString()));
+        Assert.assertTrue(s.contains("effectBitboard[0]="));
+        Assert.assertTrue(s.contains("effectOuteKoma[0]="));
+        Assert.assertTrue(s.contains("effectOuteBit [0]="));
+        Assert.assertTrue(s.contains("effectBitboard[1]="));
+        Assert.assertTrue(s.contains("effectOuteKoma[1]="));
+        Assert.assertTrue(s.contains("effectOuteBit [1]="));
+    }
+
+    /** clear() で別の局面にしたら、空白盤も作り直される */
+    @Test
+    public void testClearResetsSpace() {
+        Table t1 = new Table(null, 0);
+        Table t2 = new Table(t1, Table.changeTeStringToInt("+7776FU"));
+        AllBitboard a = new AllBitboard(t1);
+        a.getSpaceBitboard();
+        a.getEffect(0);
+        a.clear(t2);
+        AllBitboard fresh = new AllBitboard(t2);
+        Assert.assertArrayEquals(fresh.getSpaceBitboard(), a.getSpaceBitboard());
+        Assert.assertArrayEquals(fresh.getEffect(0), a.getEffect(0));
+        Assert.assertArrayEquals(fresh.getEffect(1), a.getEffect(1));
+    }
+
+    /** isAttacked() / isKingAttacked() が全ての効きを作る checkSelfMate() と一致する */
+    @Test
+    public void testIsAttackedMatchesCheckSelfMate() {
+        int checked = 0;
+        for (int seed = 0; seed < 500; seed++) {
+            Table t = TableMoveGenerationTest.randomPosition(seed, 10 + (seed % 120));
+            for (int side = 0; side < 2; side++) {
+                boolean expected = t.checkSelfMate(side, new AllBitboard(t));
+                checked += expected ? 1 : 0;
+                String msg = "seed=" + seed + " side=" + side;
+                Assert.assertEquals(msg, expected,
+                        AllBitboard.isAttacked(t, t.getMyOu(side), 1 - side));
+                Assert.assertEquals(msg, expected, new AllBitboard(t).isKingAttacked(side));
+                // 効きを先に作った場合も同じ
+                AllBitboard a = new AllBitboard(t);
+                a.getEffect(1 - side);
+                Assert.assertEquals(msg, expected, a.isKingAttacked(side));
+            }
+        }
+        Assert.assertTrue("王手の局面も含まれていること", checked > 0);
+        Assert.assertFalse(AllBitboard.isAttacked(new Table(null, 0), -1, 0));
+        Assert.assertFalse(AllBitboard.isAttacked(new Table(null, 0), 81, 0));
+    }
+
+    /** clear() で王手のキャッシュも消える */
+    @Test
+    public void testClearResetsKingAttacked() {
+        // 王手が掛かっている局面を探す
+        Table t1 = null;
+        for (int seed = 0; t1 == null; seed++) {
+            Table t = TableMoveGenerationTest.randomPosition(seed, 10 + (seed % 120));
+            if (t.checkSelfMate(t.getSide(), new AllBitboard(t))) {
+                t1 = t;
+            }
+        }
+        Table t2 = new Table(null, 0);
+        AllBitboard a = new AllBitboard(t1);
+        Assert.assertTrue(a.isKingAttacked(t1.getSide()));
+        a.clear(t2);
+        Assert.assertFalse(a.isKingAttacked(0));
+        Assert.assertFalse(a.isKingAttacked(1));
+    }
+
+    /** 走りの効きを、1マスずつ進める素朴な実装と比べる */
+    @Test
+    public void testSlidingEffectMatchesNaive() {
+        final int[][] rook = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
+        final int[][] bishop = {{1, -1}, {1, 1}, {-1, -1}, {-1, 1}};
+        final int[][] up = {{0, -1}};
+        final int[][] down = {{0, 1}};
+        final int[][] none = {};
+        final byte ryu = Table.addNariKoma(TableDefine.pR);
+        final byte uma = Table.addNariKoma(TableDefine.pB);
+        AllBitboard a = new AllBitboard(new Table(null, 0));
+        java.util.Random rand = new java.util.Random(1);
+        for (int n = 0; n < 300; n++) {
+            // ランダムな空白盤 (およそ 2/3 が空白)
+            long[] space = {rand.nextLong() | rand.nextLong(), (rand.nextLong() | rand.nextLong()) & 0x1FFFFL};
+            for (int pos = 0; pos < 81; pos++) {
+                int x = pos % 9;
+                int y = pos / 9;
+                for (int side = 0; side < 2; side++) {
+                    assertNaive(a, space, side, TableDefine.pL, x, y, side == 0 ? up : down, none);
+                    assertNaive(a, space, side, TableDefine.pR, x, y, rook, none);
+                    assertNaive(a, space, side, TableDefine.pB, x, y, bishop, none);
+                    assertNaive(a, space, side, ryu, x, y, rook, bishop);
+                    assertNaive(a, space, side, uma, x, y, bishop, rook);
+                }
+            }
+        }
+    }
+
+    /**
+     * 素朴な実装との比較
+     * @param slides 走る方向
+     * @param steps 1マスだけ進める方向
+     */
+    private static void assertNaive(AllBitboard a, long[] space, int side, byte koma,
+                                    int x, int y, int[][] slides, int[][] steps) {
+        long[] expected = new long[2];
+        for (int[] d : slides) {
+            for (int xx = x + d[0], yy = y + d[1];
+                 (0 <= xx) && (xx < 9) && (0 <= yy) && (yy < 9);
+                 xx += d[0], yy += d[1]) {
+                AllBitboard.setBit(expected, yy * 9 + xx);
+                if (AllBitboard.getBit(space, yy * 9 + xx) == 0) {
+                    break; // コマに当たったらそこまで
+                }
+            }
+        }
+        for (int[] d : steps) {
+            int xx = x + d[0];
+            int yy = y + d[1];
+            if ((0 <= xx) && (xx < 9) && (0 <= yy) && (yy < 9)) {
+                AllBitboard.setBit(expected, yy * 9 + xx);
+            }
+        }
+        Assert.assertArrayEquals("koma=" + koma + " side=" + side + " x=" + x + " y=" + y,
+                expected, a.createKomaBitboardEffect(space, side, koma, x, y));
     }
 }

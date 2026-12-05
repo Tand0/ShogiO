@@ -5,16 +5,16 @@ public class Pointer {
 	/** 配列のどこを取るか */
 	public int pos;	
     
-    /** 出現した歩の数 */
+    /** 出現した王の数 */
     int pKSum = 0;
 
-    /** 出現した香の数 */
+    /** 出現した歩の数 */
     int pPSum = 0;
 
     /** 出現した桂の数 */
     int pNSum = 0;
 
-    /** 出現した桂の数 */
+    /** 出現した香の数 */
     int pLSum = 0;
 
     /** 出現した銀の数 */
@@ -37,7 +37,9 @@ public class Pointer {
 	public void clear() {
 		pos = 0;
 	}
-    /** 持ちコマ超過チェック */
+    /** 持ちコマ超過チェック
+     * @throws UnsupportedOperationException コマの数が上限を超えている場合
+     */
     public void checkSum() {
     	boolean flag =  (pPSum <= 18) && (pLSum <= 4) && (pNSum <= 4) && (pSSum <= 4) && (pGSum <= 4)
     			&& (pRSum <= 2) && (pBSum <= 2) && (pKSum <= 2);

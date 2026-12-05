@@ -12,11 +12,41 @@ public class AllBitboard {
     /** 横移動時の端消し用のbitboard */
     private final static long[][] edgeBitboard = new long[9][2];
 
-    /** テーブル */
+    /** 盤面のマス数 */
+    private static final int SQ = B_MAX * B_MAX;
+
+    /** 81bit 目より上 (盤外) を消すマスク */
+    private static final long HI_MASK = 0x1FFFFL;
+
+    /** 1マス移動(と桂馬)の効きの表 下位64bit。添字は ((koma * 2 + side) * SQ + pos) */
+    private static final long[] STEP_LO = new long[32 * 2 * SQ];
+
+    /** 1マス移動(と桂馬)の効きの表 上位17bit。添字は STEP_LO と同じ */
+    private static final long[] STEP_HI = new long[32 * 2 * SQ];
+
+    /** 走りの方向のビットマスク。添字は (koma * 2 + side)、ビットは方向 */
+    private static final int[] SLIDE_DIRS = new int[32 * 2];
+
+    /** 走りの方向 x (上, 下, 右, 左, 右上, 右下, 左上, 左下) */
+    private static final int[] DIR_X = {0, 0, +1, -1, +1, +1, -1, -1};
+
+    /** 走りの方向 y */
+    private static final int[] DIR_Y = {-1, +1, 0, 0, -1, +1, -1, +1};
+
+    /** 方向に進むと pos が増えるなら true (最初の障害物が最下位ビットになる) */
+    private static final boolean[] DIR_POSITIVE = new boolean[8];
+
+    /** 方向ごとの、pos から盤端までの線 (pos 自身は含まない) 下位64bit。添字は (dir * SQ + pos) */
+    private static final long[] RAY_LO = new long[8 * SQ];
+
+    /** 方向ごとの線 上位17bit。添字は RAY_LO と同じ */
+    private static final long[] RAY_HI = new long[8 * SQ];
+
+    /** 局面テーブル */
     private Table table;
 
-    /** コマの位置 */
-    private final long[][] bitboard = new long[2][];
+    /** createKomaBitboardEffect の作業領域 (getEffect でのメモリ確保を避ける) */
+    private final long[] workEffect = new long[2];
 
     /** 全てのコマの効き */
     private final long[][] effectBitboard = new long[2][];
@@ -27,111 +57,144 @@ public class AllBitboard {
     /** 王手をしたコマの位置 */
     private final long[][] effectOuteKoma = new long[2][];
 
-    /** 横移動時の端消し用のbitboard */
+    /** コマが無いマスの bitboard (キャッシュ) */
     private long[] spaceBitboard = null;
 
-    /** コンストラクタ */
+    /** 王手が掛かっているかのキャッシュ (-1:未計算, 0:掛かっていない, 1:掛かっている) */
+    private final byte[] kingAttacked = {-1, -1};
+
+    /** コンストラクタ
+     * @param table 局面テーブル (後から clear() で設定する場合は null)
+     */
     public AllBitboard(Table table) {
         clear(table);
     }
 
-    /** クリアする */
+    /** クリアする
+     * 局面テーブルを差し替えて、キャッシュをすべて消す
+     * @param table 局面テーブル
+     */
     public void clear(Table table) {
         this.table = table;
-        this.bitboard[0] = null;
-        this.bitboard[1] = null;
         this.effectBitboard[0] = null;
         this.effectBitboard[1] = null;
         this.effectOuteBitboard[0] = null;
         this.effectOuteBitboard[1] = null;
         this.effectOuteKoma[0] = null;
         this.effectOuteKoma[1] = null;
+        this.spaceBitboard = null;
+        this.kingAttacked[0] = -1;
+        this.kingAttacked[1] = -1;
     }
 
-    /** bitboard を取得する
-     * @param side 0:先手、1:後手
-     * @return bitboard
+    /** side の玉に王手が掛かっているか。
+     * table.checkSelfMate(side, this) と同じ結果だが、相手の全ての効きは作らない。
+     * @param side 玉の手番 (0:先手, 1:後手)
+     * @return 王手が掛かっていれば true
      */
-    public long[] getBitboard(int side) {
-        if (bitboard[side] != null) return bitboard[side];
-        if (side == 0) {
-            bitboard[side] = table.getBitboardBlack();
-        } else {
-            bitboard[side] = table.getBitboardWhite();
+    public boolean isKingAttacked(int side) {
+        if (kingAttacked[side] < 0) {
+            final int ou = table.getMyOu(side);
+            final long[] effect = effectBitboard[1 - side];
+            final boolean attacked = (effect != null)
+                    ? (getBit(effect, ou) != 0) // 既に効きがあればそれを使う
+                    : isAttacked(table, ou, 1 - side);
+            kingAttacked[side] = (byte) (attacked ? 1 : 0);
         }
-        return bitboard[side];
+        return kingAttacked[side] == 1;
     }
+
 
     /**
      * 効きの bitboard
-     * @param side 0:先手、1:後手
-     * @return bitboard
+     * 合わせて、王手をしたコマの効きと位置も作る
+     * @param side 手番 (0:先手, 1:後手)
+     * @return side のコマの効きの bitboard
      */
     public long[] getEffect(int side) {
         if (effectBitboard[side] != null) return effectBitboard[side];
-        long[] usedBoard = getBitboard(side);
+        final long[] usedBoard = new long[2];
+        table.getBitboard(usedBoard, side);
+        final long[] space = getSpaceBitboard();
+        final int enemyOu = table.getMyOu(1 - side);
         //
-        effectBitboard[side] = new long[2];
-        effectOuteBitboard[side] = new long[2];
-        effectOuteKoma[side] = new long[2];
-        int enemyOu = table.getMyOu(1 - side);
-        //
-        int i = -1;
-        long[] spaceX = new long[2];
-        AllBitboard.cpBit(spaceX,getSpaceBitboard());
-        setBit(spaceX,table.getMyOu(1 - side));  // 自玉は見ない
-        long[] kingBitboard = new long[2];
-        setBit(kingBitboard,table.getMyOu(1 - side));  // 相手の王のチェック用
-        //
-        //
-        while (true) {
-            i = AllBitboard.getBitBoardNext(usedBoard, i);
-            if (B_MAX * B_MAX <= i) {
-                break; // 最後まで検索したのでおわり
+        // 相手の王は効きを通過させる (空白扱い) 。王手のチェック用に王の bit も作る
+        long spaceLo = space[0];
+        long spaceHi = space[1];
+        long kingLo = 0;
+        long kingHi = 0;
+        if ((0 <= enemyOu) && (enemyOu < SQ)) {
+            if (enemyOu < 64) {
+                kingLo = 1L << enemyOu;
+            } else {
+                kingHi = 1L << (enemyOu - 64);
             }
-            int x = i % B_MAX;
-            int y = i / B_MAX;
-            byte koma = table.getKoma(x, y);
-            int type = koma & 0x1F;
-            //
-            long[] komaEffect = createKomaBitboardEffect(spaceX, side, koma, x, y);
-            AllBitboard.orBit(effectBitboard[side], komaEffect);
-            if (((komaEffect[0] & kingBitboard[0]) != 0)
-               || ((komaEffect[1] & kingBitboard[1]) != 0)) {
+            spaceLo |= kingLo;
+            spaceHi |= kingHi;
+        }
+        //
+        final long[] attackBitboard = new long[2];  // 王手用のbitboard
+        final long[] attackKoma = new long[2];  // 王手をしているコマ
+        final long[] w = this.workEffect;
+        long effectLo = 0;
+        long effectHi = 0;
+        long usedLo = usedBoard[0];
+        long usedHi = usedBoard[1] & HI_MASK;
+        while ((usedLo | usedHi) != 0) {
+            final int pos;
+            if (usedLo != 0) {
+                pos = Long.numberOfTrailingZeros(usedLo);
+                usedLo &= usedLo - 1;  // 最下位ビットを落とす
+            } else {
+                pos = 64 + Long.numberOfTrailingZeros(usedHi);
+                usedHi &= usedHi - 1;
+            }
+            final byte koma = table.getKoma(pos);
+            komaEffect(w, spaceLo, spaceHi, side, koma, pos);
+            effectLo |= w[0];
+            effectHi |= w[1];
+            if (((w[0] & kingLo) | (w[1] & kingHi)) != 0) {
                 //
                 // 王手が掛かった！
                 // 王手をしたコマのbitを立てる
-                setBit(effectOuteKoma[side], i);
+                setBit(attackKoma, pos);
                 //
                 // 王手をしたコマの効きを設定する
+                int type = Table.getKomaNari(koma);
                 if ((type != TableDefine.pL)
                     && (type != TableDefine.pR)
                         && (type != TableDefine.pB)
                         && (type != Table.addNariKoma(TableDefine.pR))
                         && (type != Table.addNariKoma(TableDefine.pB))) {
                     // 飛ばないコマの時の王手をしたコマの効きを設定する
-                    setBit(effectOuteBitboard[side],i);
+                    setBit(attackBitboard, pos);
                 } else {
                     // 飛びコマのとき(戻っていく)の王手をしたコマの効きを設定する
+                    int x = pos % B_MAX;
+                    int y = pos / B_MAX;
                     for (int ddx = x, ddy = y,
                          dx = Integer.signum((enemyOu % B_MAX) - x),
                          dy = Integer.signum((enemyOu / B_MAX) - y);
                          (ddy * B_MAX + ddx) != enemyOu;
                          ddx += dx, ddy += dy) {
-                        setBit(effectOuteBitboard[side],ddy * B_MAX + ddx);
+                        setBit(attackBitboard, ddy * B_MAX + ddx);
                     }
                 }
             }
         }
+        effectOuteBitboard[side] = attackBitboard;
+        effectOuteKoma[side] = attackKoma;
+        effectBitboard[side] = new long[]{effectLo, effectHi};
         return effectBitboard[side];
     }
 
     /**
      * 王手の効きを乗せる
-     * @return 王手の効きのインスタンス
+     * @param side 王手をしている側の手番 (0:先手, 1:後手)
+     * @return 王手をしたコマの効きの bitboard (王手を防げるマス)
      */
     public long[] getEffectOute(int side) {
-        if (bitboard[side] == null) {
+        if (effectOuteBitboard[side] == null) {
             getEffect(side);  // 生成する
         }
         return effectOuteBitboard[side];
@@ -139,8 +202,8 @@ public class AllBitboard {
 
     /**
      * 王手が掛かっているコマの数の取得
-     * @param side 0:先手、1:後手
-     * @return 王手が掛かっているコマの数
+     * @param side 王手をしている側の手番 (0:先手, 1:後手)
+     * @return 王手をしているコマの数
      */
     public long getEffectNum(int side) {
         if (effectOuteKoma[side] == null) {
@@ -150,11 +213,11 @@ public class AllBitboard {
                 + Long.bitCount(effectOuteKoma[side][1]);
     }
 
-    /** 81bit bitboard のビットを立てる。
+    /** 81bit bitboard のビットを取得する。
      * JITコンパイラでインライン化されるのを期待してstaticを付けた。
      * @param bb bitboard
      * @param pos ビットを取得する位置(130を超えるとバグになる例を修正済版)
-     * @return ビット値
+     * @return ビット値 (0 または 1。盤外の場合は 0)
      */
     protected static long getBit(long[] bb, int pos) {
         int mask  = 0x3F & ~((pos & ~80) >> 31); // ((pos < 0) || (81 <= pos))
@@ -185,7 +248,7 @@ public class AllBitboard {
     /** 81bit bitboard のビットを落とす。
      * JITコンパイラでインライン化されるのを期待してstaticを付けた。
      * @param bb bitboard
-     * @param pos ビットを立てる位置
+     * @param pos ビットを落とす位置
      */
     protected static void clearBit(long[] bb, int pos) {
         int mask = ~((pos & ~80) >> 31);
@@ -200,7 +263,7 @@ public class AllBitboard {
         to[0] = from[0];
         to[1] = from[1];
     }
-    /** 81bit bitboard を or する。
+    /** 81bit bitboard を and する。
      * JITコンパイラでインライン化されるのを期待してstaticを付けた。
      * @param to 更新先
      * @param from 更新元
@@ -217,6 +280,7 @@ public class AllBitboard {
     protected static void notAndBit(long[] to, long[] from) {
         to[0] &= ~from[0];
         to[1] &= ~from[1];
+        to[1] &= 0x1FFFF;  // 81ビット枠より先をクリアする
     }
     /** 81bit bitboard を or する。
      * JITコンパイラでインライン化されるのを期待してstaticを付けた。
@@ -234,6 +298,17 @@ public class AllBitboard {
     protected static void notBit(long[] to) {
         to[0] = ~to[0];
         to[1] = ~to[1];
+        to[1] &= 0x1FFFF;  // 81ビット枠より先をクリアする
+    }
+    /** 81bit bitboard を xor する。
+     * JITコンパイラでインライン化されるのを期待してstaticを付けた。
+     * @param to 更新先
+     * @param from 更新元
+     */
+    protected static void xorBit(long[] to, long[] from) {
+        to[0] ^= from[0];
+        to[1] ^= from[1];
+        to[1] &= 0x1FFFF;  // 81ビット枠より先をクリアする
     }
     /** bit シフトする。
      * JITコンパイラでインライン化されるのを期待してstaticを付けた。
@@ -262,11 +337,11 @@ public class AllBitboard {
         bb[1] &= 0x1FFFF;  // 81ビット枠より先をクリアする
     }
 
-    /** ビットボードを0があるまで右シフトする。
+    /** pos より後ろで、次にビットが立っている位置を探す。
      * JITコンパイラでインライン化されるのを期待してstaticを付けた。
-     * @param b ビットボード
-     * @param pos 現在のポイント
-     * @return 現在の index 値
+     * @param b bitboard
+     * @param pos 現在の位置 (-1 の場合は最初から探す)
+     * @return 次にビットが立っている位置 (無い場合は B_MAX * B_MAX 以上)
      */
     public static int getBitBoardNext(long[] b, int pos) {
         pos++; // 次をチェックするために +1 加算する(-1始まりだと0からチェック開始)
@@ -289,10 +364,10 @@ public class AllBitboard {
 
     /** 敵陣のマスクをする。
      * JITコンパイラでインライン化されるのを期待してstaticを付けた。
-     * @param bitboard マスク先
-     * @param side 0:先手、1:後手
+     * @param bitboard マスク先 (敵陣以外のビットを落とす)
+     * @param side 手番 (0:先手, 1:後手)
      */
-    public static void setTekijin(long[] bitboard, int side) {
+    public static void setEnemyAreaMask(long[] bitboard, int side) {
         // side == 0 → mask0 = -1、side == 1 → mask0 = 0
         int mask0 = (side - 1) >> 31;
         int mask1 = ~mask0;
@@ -305,127 +380,192 @@ public class AllBitboard {
         bitboard[1] &= maskHi;
     }
 
-    /** 盤面上のスペースのbitboardを生成する */
+    /** 盤面上のスペースのbitboardを生成する
+     * @return コマが無いマスの bitboard
+     */
     public long[] getSpaceBitboard() {
         if (spaceBitboard != null) return spaceBitboard;
         //
-        spaceBitboard = new long[2];
-        spaceBitboard[0] = ~(this.getBitboard(0)[0] | this.getBitboard(1)[0]);
-        spaceBitboard[1] = ~(this.getBitboard(0)[1] | this.getBitboard(1)[1]);
-        spaceBitboard[1] = spaceBitboard[1] & 0x1FFFFL;  // 空白マスを作る
-        return spaceBitboard;
+        this.spaceBitboard = new long[2];
+        table.occupiedBoard(this.spaceBitboard);
+        AllBitboard.notBit(this.spaceBitboard);  // 先後反転
+        return this.spaceBitboard;
     }
     /** koma 用の bitboardを返す
-     * param spacexX 空白のコマの位置を渡す
-     * @param side 先手、後手種類
-     * @param koma コマ種類
-     * @param x コマのx位置
-     * @param y コマのy位置
-     * @return bitboard
+     * 効きから味方のコマがあるマスを除いた、移動できるマスを返す
+     * @param space コマが無いマスの bitboard
+     * @param side 手番 (0:先手, 1:後手)
+     * @param koma コマ
+     * @param x コマの x 位置
+     * @param y コマの y 位置
+     * @return 移動できるマスの bitboard
      */
     public long[] createKomaBitboard(
             long[] space, int side, byte koma, int x, int y) {
         long[] result = createKomaBitboardEffect(space, side, koma, x, y);
         //
-        result[0] &= ~this.getBitboard(side)[0];  // 味方のコマのある場所へは移動不可
-        result[1] &= ~this.getBitboard(side)[1];  // 味方のコマのある場所へは移動不可
+        long[] work = new long[2];
+        table.getBitboard(work, side);
+        AllBitboard.notBit(work);
+        AllBitboard.andBit(result, work);
         //
         return result;
     }
     /** koma 用の bitboard の効きを返す
-     * param spacexX 空白のコマの位置を渡す
-     * @param side 先手、後手種類
-     * @param koma コマ種類
-     * @param x コマのx位置
-     * @param y コマのy位置
-     * @return bitboard
+     * @param space コマが無いマスの bitboard
+     * @param side 手番 (0:先手, 1:後手)
+     * @param koma コマ
+     * @param x コマの x 位置
+     * @param y コマの y 位置
+     * @return コマの効きの bitboard
      */
     public long[] createKomaBitboardEffect(
             long[] space, int side, byte koma, int x, int y) {
-        koma = (byte) (koma & 0x1F); // komaのsideを消す
         final long[] result = new long[2];
-        if (komaBitboard[koma] != null) {  // 香車等は別で確認するのでnullが入るときがある
-            // 一マス隣(または桂馬)のコマ移動チェック。複数コマ移動移動はここではチェックしない
-            AllBitboard.cpBit(result, komaBitboard[koma][side]);
-            AllBitboard.andBit(result, edgeBitboard[x]);  // 端をマスクする
-            shiftBit(result, (y * B_MAX + x) - (4 * B_MAX + 4)); // 中央から左右ビットずらす
-        }
-        //
-        if ((koma == TableDefine.pL)
-                || (koma == TableDefine.pR)
-                || (koma == Table.addNariKoma(TableDefine.pR))) {
-            // 縦走りを確認する
-            createJumping(result, space, x, y,  0, (side*2) - 1);
-        }
-        if ((koma == TableDefine.pR)
-                || (koma == Table.addNariKoma(TableDefine.pR))) {
-            // 縦走りを確認する
-            createJumping(result, space, x, y,  0, 1 - (side*2));
-            createJumping(result, space, x, y, +1, 0);
-            createJumping(result, space, x, y, -1, 0);
-        } else if ((koma == TableDefine.pB)
-                || (koma == Table.addNariKoma(TableDefine.pB))) {
-            // 斜め走りを確認する
-            createJumping(result, space, x, y, -1, -1);
-            createJumping(result, space, x, y, -1, +1);
-            createJumping(result, space, x, y, +1, -1);
-            createJumping(result, space, x, y, +1, +1);
-        }
-        //
-        //
+        createKomaBitboardEffect(result, space, side, koma, y * B_MAX + x);
         return result;
     }
 
-    /**
-     * ２ます以上移動するbitboardを生成する
-     * @param result 結果
-     * @param space 空白のマス
-     * @param x 移動元のx軸
-     * @param y 移動先のx軸
-     * @param dx 差分x
-     * @param dy 差分y
+    /** koma 用の bitboard の効きを求める (結果の配列を使い回す版)
+     * @param out 結果の格納先 (上書きする)
+     * @param space コマが無いマスの bitboard
+     * @param side 手番 (0:先手, 1:後手)
+     * @param koma コマ
+     * @param pos コマの盤面の位置 (x + y * B_MAX)
      */
-    protected void createJumping(
-            long[] result, long[] space, int x, int y, int dx, int dy) {
-        if (((x == 0) && (dx == -1))
-                || ((x == 8) && (dx ==  1))
-                || ((y == 0) && (dy == -1))
-                || ((y == 8) && (dy ==  1)) ) {
-            return; // 端なのでもう移動することはない
+    public static void createKomaBitboardEffect(
+            long[] out, long[] space, int side, byte koma, int pos) {
+        komaEffect(out, space[0], space[1], side, koma, pos);
+    }
+
+    /** sq に bySide のコマの効きがあるか。
+     * getEffect(bySide) を全部作らずに、sq から 8 方向の最初のコマと桂馬の位置だけを調べる。
+     * checkSelfMate(1 - bySide, new AllBitboard(table)) で sq が玉の位置の場合と同じ結果になる。
+     * @param table 局面テーブル
+     * @param sq 調べるマスの盤面の位置 (x + y * B_MAX)
+     * @param bySide 効きを持つ側の手番 (0:先手, 1:後手)
+     * @return 効きがあれば true
+     */
+    public static boolean isAttacked(Table table, int sq, int bySide) {
+        if ((sq < 0) || (SQ <= sq)) {
+            return false;
+        }
+        final long occLo = table.occupiedLo();
+        final long occHi = table.occupiedHi();
+        final long spaceLo = ~occLo;
+        final long spaceHi = ~occHi & HI_MASK;
+        final long targetLo = (sq < 64) ? (1L << sq) : 0L;
+        final long targetHi = (sq < 64) ? 0L : (1L << (sq - 64));
+        final long[] w = new long[2];
+        //
+        // 8 方向の最初のコマ (隣接するコマも含む)
+        for (int dir = 0; dir < 8; dir++) {
+            final long blockLo = RAY_LO[dir * SQ + sq] & occLo;
+            final long blockHi = RAY_HI[dir * SQ + sq] & occHi;
+            if ((blockLo | blockHi) == 0) {
+                continue;
+            }
+            final int b;
+            if (DIR_POSITIVE[dir]) {
+                b = (blockLo != 0)
+                        ? Long.numberOfTrailingZeros(blockLo)
+                        : 64 + Long.numberOfTrailingZeros(blockHi);
+            } else {
+                b = (blockHi != 0)
+                        ? 127 - Long.numberOfLeadingZeros(blockHi)
+                        : 63 - Long.numberOfLeadingZeros(blockLo);
+            }
+            if (attacks(table, b, bySide, spaceLo, spaceHi, targetLo, targetHi, w)) {
+                return true;
+            }
         }
         //
-        // 最大長さを取る
-        final int len = Math.min(
-                dx == 0 ? Integer.MAX_VALUE : (dx < 0 ? x - 1 : B_MAX - x - 2),
-                dy == 0 ? Integer.MAX_VALUE : (dy < 0 ? y - 1 : B_MAX - y - 2)
-        );
-        //
-        final int pos = y * B_MAX + x;
-        final int dPos = dy * B_MAX + dx;
-        //
-        // 調査線上のbitの有無を並べる(一部無駄が出るが絶対にforは使いたくない)
-        long line = getBit(space , pos + dPos)
-              | (getBit(space , pos + dPos*2) << 1)
-              | (getBit(space , pos + dPos*3) << 2)
-              | (getBit(space , pos + dPos*4) << 3)
-              | (getBit(space , pos + dPos*5) << 4)
-              | (getBit(space , pos + dPos*6) << 5)
-              | (getBit(space , pos + dPos*7) << 6);
-        //
-        line &= ~(-1L << len); // 最大長さ以上は盤面の外なので以降を全部ゼロで埋める
-        final int targetLen = Long.numberOfTrailingZeros(~line); // 1で埋まっているところまでを取得
-        line |= 1L << targetLen; // 敵か空白なのでビットを立てる
-        line &= ~(-1L << (targetLen + 1)); // 先端のコマ以降を全部ゼロで埋める
-        //
-        // ライン上のbitをbitboardに加算する
-        setOrBit(result, pos + dPos, line & 1L);
-        setOrBit(result, pos + dPos * 2, (line >>> 1) & 1L);
-        setOrBit(result, pos + dPos * 3, (line >>> 2) & 1L);
-        setOrBit(result, pos + dPos * 4, (line >>> 3) & 1L);
-        setOrBit(result, pos + dPos * 5, (line >>> 4) & 1L);
-        setOrBit(result, pos + dPos * 6, (line >>> 5) & 1L);
-        setOrBit(result, pos + dPos * 7, (line >>> 6) & 1L);
-        setOrBit(result, pos + dPos * 8, (line >>> 7) & 1L);
+        // 桂馬: 相手側の桂馬が sq から跳べる位置に、bySide の桂馬がいれば効いている
+        final int idx = ((TableDefine.pN << 1) | (1 - bySide)) * SQ + sq;
+        long nLo = STEP_LO[idx] & occLo;
+        long nHi = STEP_HI[idx] & occHi;
+        while ((nLo | nHi) != 0) {
+            final int pos;
+            if (nLo != 0) {
+                pos = Long.numberOfTrailingZeros(nLo);
+                nLo &= nLo - 1;
+            } else {
+                pos = 64 + Long.numberOfTrailingZeros(nHi);
+                nHi &= nHi - 1;
+            }
+            if (attacks(table, pos, bySide, spaceLo, spaceHi, targetLo, targetHi, w)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** pos のコマが bySide のもので、target に効いているか
+     * @param table 局面テーブル
+     * @param pos コマの盤面の位置 (x + y * B_MAX)
+     * @param bySide 効きを持つ側の手番 (0:先手, 1:後手)
+     * @param spaceLo 空白マスの下位64bit
+     * @param spaceHi 空白マスの上位17bit
+     * @param targetLo 調べるマスの下位64bit
+     * @param targetHi 調べるマスの上位17bit
+     * @param w 作業領域 (上書きする)
+     * @return 効いていれば true
+     */
+    private static boolean attacks(Table table, int pos, int bySide,
+                                   long spaceLo, long spaceHi,
+                                   long targetLo, long targetHi, long[] w) {
+        final byte koma = table.getKoma(pos);
+        if ((koma == TableDefine.pNull) || (Table.isSideKoma(koma) != bySide)) {
+            return false;
+        }
+        komaEffect(w, spaceLo, spaceHi, bySide, koma, pos);
+        return ((w[0] & targetLo) | (w[1] & targetHi)) != 0;
+    }
+
+    /** koma の効きを表引きで求める。
+     * 1マス移動(と桂馬)は STEP 表、走りは RAY 表と最初の障害物から求める。
+     * @param out 結果の格納先 (上書きする)
+     * @param spaceLo 空白マスの下位64bit
+     * @param spaceHi 空白マスの上位17bit
+     * @param side 手番 (0:先手, 1:後手)
+     * @param koma コマ (手番の情報付きでも良い)
+     * @param pos コマの盤面の位置 (x + y * B_MAX)
+     */
+    private static void komaEffect(
+            long[] out, long spaceLo, long spaceHi, int side, byte koma, int pos) {
+        final int ks = ((koma & 0x1F) << 1) | side;
+        final int idx = ks * SQ + pos;
+        long lo = STEP_LO[idx];
+        long hi = STEP_HI[idx];
+        int dirs = SLIDE_DIRS[ks];
+        while (dirs != 0) {
+            final int dir = Integer.numberOfTrailingZeros(dirs);
+            dirs &= dirs - 1;
+            final int r = dir * SQ + pos;
+            long rayLo = RAY_LO[r];
+            long rayHi = RAY_HI[r];
+            final long blockLo = rayLo & ~spaceLo;
+            final long blockHi = rayHi & ~spaceHi;
+            if ((blockLo | blockHi) != 0) {
+                // 最初の障害物 (敵か味方のコマ) から先の線を消す。障害物自身は残る
+                final int b;
+                if (DIR_POSITIVE[dir]) {
+                    b = (blockLo != 0)
+                            ? Long.numberOfTrailingZeros(blockLo)
+                            : 64 + Long.numberOfTrailingZeros(blockHi);
+                } else {
+                    b = (blockHi != 0)
+                            ? 127 - Long.numberOfLeadingZeros(blockHi)
+                            : 63 - Long.numberOfLeadingZeros(blockLo);
+                }
+                rayLo ^= RAY_LO[dir * SQ + b];
+                rayHi ^= RAY_HI[dir * SQ + b];
+            }
+            lo |= rayLo;
+            hi |= rayHi;
+        }
+        out[0] = lo;
+        out[1] = hi;
     }
 
     /* ビットボードを生成する */
@@ -469,12 +609,60 @@ public class AllBitboard {
             }
             andBit(boardX, edgeBitboard[i]);
         }
+        //
+        // 1マス移動(と桂馬)の効きの表を作る (中央の形を端でマスクして目的の位置へずらす)
+        final long[] work = new long[2];
+        for (int koma = 0; koma < 32; koma++) {
+            if (komaBitboard[koma] == null) {
+                continue; // 香車・角・飛車は走りだけ
+            }
+            for (int side = 0; side < 2; side++) {
+                for (int pos = 0; pos < SQ; pos++) {
+                    cpBit(work, komaBitboard[koma][side]);
+                    andBit(work, edgeBitboard[pos % B_MAX]);  // 端をマスクする
+                    shiftBit(work, pos - (4 * B_MAX + 4)); // 中央から左右ビットずらす
+                    STEP_LO[((koma << 1) | side) * SQ + pos] = work[0];
+                    STEP_HI[((koma << 1) | side) * SQ + pos] = work[1];
+                }
+            }
+        }
+        //
+        // 走りの線の表を作る
+        for (int dir = 0; dir < 8; dir++) {
+            DIR_POSITIVE[dir] = (DIR_Y[dir] * B_MAX + DIR_X[dir]) > 0;
+            for (int pos = 0; pos < SQ; pos++) {
+                work[0] = 0;
+                work[1] = 0;
+                for (int x = pos % B_MAX + DIR_X[dir], y = pos / B_MAX + DIR_Y[dir];
+                     (0 <= x) && (x < B_MAX) && (0 <= y) && (y < B_MAX);
+                     x += DIR_X[dir], y += DIR_Y[dir]) {
+                    setBit(work, y * B_MAX + x);
+                }
+                RAY_LO[dir * SQ + pos] = work[0];
+                RAY_HI[dir * SQ + pos] = work[1];
+            }
+        }
+        //
+        // 走りの方向 (上=0, 下=1, 右=2, 左=3, 斜め=4～7)
+        final int up = 1;
+        final int down = 1 << 1;
+        final int rook = 0b1111;
+        final int bishop = 0b1111_0000;
+        SLIDE_DIRS[(TableDefine.pL << 1)] = up;  // 先手の香車は上
+        SLIDE_DIRS[(TableDefine.pL << 1) | 1] = down;  // 後手の香車は下
+        for (int side = 0; side < 2; side++) {
+            SLIDE_DIRS[(TableDefine.pR << 1) | side] = rook;
+            SLIDE_DIRS[(Table.addNariKoma(TableDefine.pR) << 1) | side] = rook;
+            SLIDE_DIRS[(TableDefine.pB << 1) | side] = bishop;
+            SLIDE_DIRS[(Table.addNariKoma(TableDefine.pB) << 1) | side] = bishop;
+        }
     }
 
     /**
      * コマのビットボードの生成
-     * @param koma koma
-     * @return koma の bitboard
+     * 盤面の中央にコマを置いたときの効きを、先手用と後手用に作る
+     * @param koma コマ
+     * @return コマの効きの bitboard ([0]:先手, [1]:後手)。移動先情報が無い場合は null
      */
     private static long[][] createKomaBitboard(byte koma) {
         long[][] target = new long[2][2];
@@ -490,24 +678,25 @@ public class AllBitboard {
         return target;
     }
 
+    /** デバッグ用
+     * @return 局面テーブルと、作成済みの bitboard の文字列表現
+     */
     @Override
     @NotNull
     public String toString() {
         return table.toString()
-                + toString("bitboard      [0]=", this.bitboard[0])
                 + toString("effectBitboard[0]=", this.effectBitboard[0])
                 + toString("effectOuteKoma[0]=", this.effectOuteKoma[0])
                 + toString("effectOuteBit [0]=", this.effectOuteBitboard[0])
-                + toString("bitboard      [1]=", this.bitboard[1])
                 + toString("effectBitboard[1]=", this.effectBitboard[1])
                 + toString("effectOuteKoma[1]=", this.effectOuteKoma[1])
                 + toString("effectOuteBit [1]=", this.effectOuteBitboard[1]);
     }
 
     /** toStringの一部を作成する
-     * @param key 目標となる文字列
-     * @param value 値
-     * @return 結果
+     * @param key 先頭に付ける見出し
+     * @param value bitboard
+     * @return 見出しと 2 進数表記の bitboard (value が null の場合は空文字列)
      */
     public String toString(String key, long[] value) {
         if (value == null) return "";

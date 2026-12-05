@@ -18,6 +18,15 @@ sourceSets {
         }
     }
 }
+// WSL で tool.jar を動かすために、実行に必要なライブラリを build/libs/lib にコピーする
+// (TensorFlow Java には Windows 用のネイティブライブラリが無いので、A006bDBSearch は WSL で動かす。
+//  使い方は tool/src/run_search.sh を参照)
+tasks.register<Copy>("copyRuntimeLibs") {
+    dependsOn(tasks.named("jar"))
+    from(configurations.runtimeClasspath)
+    into(layout.buildDirectory.dir("libs/lib"))
+}
+
 dependencies {
     implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
     implementation(libs.annotations)

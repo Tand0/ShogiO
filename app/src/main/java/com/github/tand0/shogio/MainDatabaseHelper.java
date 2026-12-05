@@ -29,7 +29,7 @@ import java.util.zip.ZipInputStream;
 public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase {
 
     /** バージョンの定義 */
-    private static final int DATABASE_VERSION = 20;
+    private static final int DATABASE_VERSION = 21;
 
     /** ファイルの解凍を別スレッドで実施するためのクラス */
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -38,25 +38,30 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
      * True: DBはあるので先に進めてよい
      * False: DBはないのでデータ読みに行ったときはエラー
      */
-    private boolean okFlag = false;
+    private volatile boolean okFlag = false;
 
-    /** GUI へメッセージを渡す用 */
+    /** GUI への通知先 */
     private final SendListener forGui;
 
     /** コンストラクタ
-     * @param context context
-     * @param forGui GUIスレッドにメッセージを送るためのリスナ
+     * データベースの準備を別スレッドで開始する
+     * @param context コンテキスト
+     * @param forGui GUI への通知先
      */
     public MainDatabaseHelper(Context context, SendListener forGui) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
-        this.getWritableDatabaseWithAssets(context);
+        // 別スレッドで forGui を使うので、スレッドを開始する前に設定する
         this.forGui = forGui;
+        this.getWritableDatabaseWithAssets(context);
     }
+    /** バージョンを保存する SharedPreferences の名前 */
     private static final String PREF_NAME = "AppConfig";
+    /** バージョンを保存するキー */
     private static final String KEY_VERSION = "version";
 
     /** データベースを利用可能にする（読み書き用に開く）
-     * @param context context
+     * 内部ストレージに無い場合やバージョンが古い場合は、assets の zip から解凍してコピーする
+     * @param context コンテキスト
      */
     @SuppressWarnings("ResultOfMethodCallIgnored")
     private void getWritableDatabaseWithAssets(Context context) {
@@ -114,6 +119,10 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
 
     /**
      * InputStream と FileOutputStream によるストリームコピー
+     * assets の zip を、コピー先ファイルと同じフォルダに解凍する
+     * @param assetManager アセットマネージャ
+     * @param destFile コピー先のデータベースファイル
+     * @throws IOException ファイルの読み込みに失敗した場合
      */
     private void copyDatabaseFromAssets(AssetManager assetManager, File destFile) throws IOException {
         Path destDir = Objects.requireNonNull(destFile.getParentFile()).toPath();
@@ -148,9 +157,10 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
     /**
      * バージョンのチェック
      * 過去に設定したバージョンと異なる場合、trueを返す
+     * 合わせて、現在のバージョンを保存する
      *
-     * @param context context
-     * @return if oldVersion < newVersion then true.
+     * @param context コンテキスト
+     * @return 保存されていたバージョンが現在のバージョンより古い場合は true
      */
     private boolean checkVersion(Context context) {
         // MODE_PRIVATEで他のアプリからアクセスできないようにする
@@ -170,7 +180,7 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
 
     /** データベースが初めて作成される時に実行される
      *
-     * @param db The database.
+     * @param db データベース
      */
     @Override
     public void onCreate(SQLiteDatabase db) {
@@ -179,9 +189,9 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
 
     /**データベースのバージョンが上がった時に実行される
      *
-     * @param db The database.
-     * @param oldVersion The old database version.
-     * @param newVersion The new database version.
+     * @param db データベース
+     * @param oldVersion 古いデータベースのバージョン
+     * @param newVersion 新しいデータベースのバージョン
      */
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
@@ -189,8 +199,8 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
     }
 
     /** データ読み込み (Select) のメソッド
-     * @param key key
-     * @return win, los
+     * @param key 主キー (key1～key4)
+     * @return 戻り値 (先手勝数, 先手負数)。データが無い場合や準備ができていない場合は null
      */
     @Override
     public long[] getData(long[] key) {

@@ -13,8 +13,10 @@ import androidx.annotation.NonNull;
 import com.github.tand0.shogio.R;
 import com.github.tand0.shogio.engin.MessageConnectCloseRequest;
 import com.github.tand0.shogio.engin.SendListener;
+import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.PnDnTable;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.Table;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,17 +24,17 @@ import java.util.List;
 /**
  * 棋譜を表示用のアダプタ
  */
-public class AndTurnAdapter extends ArrayAdapter<TeTable> {
+public class AndTurnAdapter extends ArrayAdapter<AbstractTable> {
     /** リソース ID */
     private final int mResource;
 
     /** リストビューの要素 */
-    private final List<TeTable> tops = new ArrayList<>();
+    private final List<AbstractTable> tops = new ArrayList<>();
 
     /** GUI部品のレイアウト情報 */
     private final LayoutInflater mInflater;
 
-    /** ログなどの出力用 */
+    /** GUI への通知先 */
     private SendListener forGui;
 
     /** 親のリストビュー */
@@ -41,7 +43,7 @@ public class AndTurnAdapter extends ArrayAdapter<TeTable> {
     /**
      * コンストラクタ
      * @param context コンテキスト
-     * @param resource リソース ID
+     * @param resource 1行分のレイアウトのリソース ID
      */
     public AndTurnAdapter(
             Context context, int resource) {
@@ -51,6 +53,30 @@ public class AndTurnAdapter extends ArrayAdapter<TeTable> {
         this.mInflater = (LayoutInflater)context.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
     }
 
+    /** old 要素を取得する
+     * @return 1手前のテーブル
+     */
+    public Table getOldTable(int position) {
+        position--;
+        if ((0 <= position) && (position < this.getCount())) {
+            AbstractTable abstractTable = this.getItem(position);
+            if (abstractTable != null) {
+                return abstractTable.table;
+            }
+        }
+        return new Table(null, 0);
+    }
+
+
+    /**
+     * 1行分の View を作る
+     * 先頭の要素を移動前の局面テーブルとして指し手を表示し、
+     * クリックされたら対局を止めてその局面を画面に表示する
+     * @param position 行の位置
+     * @param convertView 再利用できる View (null の場合は新しく作る)
+     * @param parent 親の View
+     * @return 1行分の View
+     */
     @NonNull
     @Override
     public View getView(int position, View convertView, @NonNull ViewGroup parent) {
@@ -62,8 +88,10 @@ public class AndTurnAdapter extends ArrayAdapter<TeTable> {
             view = mInflater.inflate(mResource, null);
         }
         //
-        // リストビューに表示する要素を取得
-        final TeTable item = ((0 <= position) && (position < this.getCount()))
+        // リストビューに表示するold要素を取得
+        Table oldTable = this.getOldTable(position);
+        //
+        final AbstractTable item = ((0 <= position) && (position < this.getCount()))
                 ? this.getItem(position) : null;
         if (item == null) {
             return view;
@@ -73,8 +101,8 @@ public class AndTurnAdapter extends ArrayAdapter<TeTable> {
         folderView.setText("-");
         TextView fileView = view.findViewById(R.id.cheese_text);
         if (fileView != null) {
-            fileView.setText(item.display());
-            boolean expand = (item instanceof PnDnTable e) && (! e.isExpand());
+            fileView.setText(item.display(oldTable));
+            boolean expand = (item instanceof PnDnTable e) && (e.isNotExpand());
             int id;
             if (expand) {
                 id = R.drawable.box_folder_open;
@@ -84,11 +112,11 @@ public class AndTurnAdapter extends ArrayAdapter<TeTable> {
             fileView.setCompoundDrawablesWithIntrinsicBounds(id, 0, 0, 0);
             fileView.setOnClickListener(
                     (v) -> {
-                        //
                         try {
                             // 指していたら止める
+                            OldNewTable oldNewTable = new OldNewTable(oldTable, item.table);
                             forGui.send(new MessageConnectCloseRequest());
-                            forGui.send(item); // 画面に表示する
+                            forGui.send(oldNewTable); // 画面に表示する
                         } catch (InterruptedException e) {
                             // EMPTY
                         }
@@ -101,11 +129,11 @@ public class AndTurnAdapter extends ArrayAdapter<TeTable> {
 
     /**
      * 行のまとめて更新
-     * @param items リストビューの要素
-     * @param forGui ログなどの出力用
+     * @param items 手テーブルのリスト
+     * @param forGui GUI への通知先
      * @param listView 表示用のリストビュー
      */
-    public void update(List<? extends TeTable> items, SendListener forGui, ListView listView) {
+    public void update(List<? extends AbstractTable> items, SendListener forGui, ListView listView) {
         this.listView = listView;
         this.forGui = forGui;
         this.tops.clear();
@@ -114,7 +142,8 @@ public class AndTurnAdapter extends ArrayAdapter<TeTable> {
         updateTree();
     }
     /**
-     * update Tree
+     * リストビューの表示を更新する
+     * 選択位置はできるだけそのまま残す
      */
     public void updateTree() {
         if (this.listView == null) {

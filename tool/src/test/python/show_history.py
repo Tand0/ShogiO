@@ -1,11 +1,16 @@
 import json
 import matplotlib.pyplot as plt
+
+# tool/src/main/python を import の検索先に追加
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from prop import to_base_pass
 
 def main():
     base_dir = to_base_pass("app.db.eval")
-    history_name = f"{base_dir}/history.json"
-    history_png = f"{base_dir}/history.png"
+    history_name = f"{base_dir}/history0.json"
+    history_png = f"{base_dir}/history0.png"
     lr = "learning_rate"
     #
     with open(history_name, 'r') as f: history_dict = json.load(f)

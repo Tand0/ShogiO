@@ -3,6 +3,8 @@ package com.github.tand0.shogio.engin;
 public enum ST {
     /** 開始時 */
     START,
+    /** 接続中 */
+    CONNECT,
     /** 対戦中 */
     FIGHT
 }

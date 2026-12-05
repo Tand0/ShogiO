@@ -1,5 +1,7 @@
 package com.github.tand0.shogio.tab;
 
+import static com.github.tand0.shogio.util.TableDefine.B_MAX;
+
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -19,10 +21,13 @@ import com.github.tand0.shogio.MainViewModel;
 import com.github.tand0.shogio.engin.EngineManual;
 import com.github.tand0.shogio.engin.EngineRequest;
 import com.github.tand0.shogio.engin.EngineResponse;
-import com.github.tand0.shogio.util.EvalTeTable;
+import com.github.tand0.shogio.util.AllBitboard;
+import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 
 import java.util.List;
 
@@ -33,9 +38,6 @@ public class AndCanvasView extends View {
 
     /** ペイント情報 */
     private final Paint paint = new Paint();
-
-    /** 入力番号 */
-    private int dispMode = 0;
 
     /** 移動前の X 位置 */
     private float newX = -200.0f;
@@ -67,15 +69,12 @@ public class AndCanvasView extends View {
     /** エンジンへの要求 */
     private EngineRequest engineRequest = null;
 
-    /** evalTeTable の指定ポート */
-    private int evalTeTablePos = 0;
-
     /** evalTeTable 情報 */
-    private List<? extends TeTable> evalTeTableList = null;
+    private List<? extends AbstractTable> displayResponse = null;
 
     /**
      * コンストラクタ
-     * @param context Context
+     * @param context コンテキスト
      */
     public AndCanvasView(Context context) {
         this(context, null);
@@ -83,19 +82,16 @@ public class AndCanvasView extends View {
 
     /** コンストラクタ
      *
-     * @param context Context
-     * @param attrs Attribute Set
+     * @param context コンテキスト
+     * @param attrs レイアウト XML で指定された属性
      */
     public AndCanvasView(Context context, AttributeSet attrs) {
         super(context, attrs);
     }
 
     /**
-     * This is called when the view is attached to a window.  At this point it
-     * has a Surface and will start drawing.  Note that this function is
-     * guaranteed to be called before onDraw(android.graphics.Canvas),
-     * however it may be called any time before the first onDraw -- including
-     * before or after onMeasure(int, int).
+     * View がウィンドウに追加された時の処理 (最初の onDraw() より前に呼ばれる)
+     * キャンバス用の手テーブルと、評価表示用の手テーブルの応答を監視する
      */
     @Override
     protected void onAttachedToWindow() {
@@ -106,30 +102,17 @@ public class AndCanvasView extends View {
             return;
         }
         // ここでUIの更新を行う（例: invalidate() や setText() など）
+        // lifecycleOwner(Activity) に紐づけるので、破棄時に自動で解除される
         MainViewModel viewModel = getViewModel();
         if (viewModel != null) {
-            viewModel.getCanvasTeTable().observe(lifecycleOwner, this::updateCanvasTeTable);
-            viewModel.getEvalTeTableList().observe(lifecycleOwner, this::updateEvalTeTableList);
+            viewModel.getOldNewTable().observe(lifecycleOwner, this::updateCanvasTeTable);
+            viewModel.getDisplayMessage().observe(lifecycleOwner, this::updateDisplayResponse);
         }
     }
 
     /**
-     * This is called when the view is detached from a window.  At this point it
-     * no longer has a surface for drawing.
-     */
-    @Override
-    protected void onDetachedFromWindow() {
-        super.onDetachedFromWindow();
-        //
-        MainViewModel viewModel = getViewModel();
-        if (viewModel != null) {
-            viewModel.getCanvasTeTable().removeObserver(this::updateCanvasTeTable);
-            viewModel.getEvalTeTableList().removeObserver(this::updateEvalTeTableList);
-        }
-    }
-    /**
      * View Modelの取得
-     * @return View Model
+     * @return ビューモデル (取得できない場合は null)
      */
     protected MainViewModel getViewModel() {
         MainViewModel viewModel = null;
@@ -143,8 +126,49 @@ public class AndCanvasView extends View {
     }
 
     /**
+     * 表示モードの取得 (画面回転でも保持するため ViewModel に持たせる)
+     * @return 表示モード (0:通常, 1:評価表示)
+     */
+    private int getDisplayMode() {
+        MainViewModel viewModel = getViewModel();
+        return (viewModel == null) ? 0 : viewModel.getCanvasDisplayMode();
+    }
+
+    /**
+     * 表示モードの設定
+     * @param displayMode 表示モード (0:通常, 1:評価表示)
+     */
+    private void setDisplayMode(int displayMode) {
+        MainViewModel viewModel = getViewModel();
+        if (viewModel != null) {
+            viewModel.setCanvasDisplayMode(displayMode);
+        }
+    }
+
+    /**
+     * evalTeTable の指定位置の取得 (画面回転でも保持するため ViewModel に持たせる)
+     * @return 評価表示で選択している位置 (手テーブルのリストの添字)
+     */
+    private int getEvalTeTablePos() {
+        MainViewModel viewModel = getViewModel();
+        return (viewModel == null) ? 0 : viewModel.getEvalTeTablePos();
+    }
+
+    /**
+     * evalTeTable の指定位置の設定
+     * @param evalTeTablePos 評価表示で選択している位置 (手テーブルのリストの添字)
+     */
+    private void setEvalTeTablePos(int evalTeTablePos) {
+        MainViewModel viewModel = getViewModel();
+        if (viewModel != null) {
+            viewModel.setEvalTeTablePos(evalTeTablePos);
+        }
+    }
+
+    /**
      * 描画
-     * @param canvas the canvas on which the background will be drawn
+     * 盤面を描き、評価表示モードの場合はグラフも描く
+     * @param canvas 描画先のキャンバス
      */
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
@@ -152,7 +176,8 @@ public class AndCanvasView extends View {
         //
         xMax = (float)getWidth();
         yMax = (float)getHeight();
-        xRMax = (dispMode != 1) ? 14.0f : 18.0f;
+        int displayMode = getDisplayMode();
+        xRMax = (displayMode != 1) ? 14.0f : 18.0f;
         if (xMax / xRMax < yMax / yRMax) {
             yMax = xMax * yRMax / xRMax;
         } else {
@@ -161,13 +186,14 @@ public class AndCanvasView extends View {
         //
         this.onDrawTable(canvas);
         //
-        if ((dispMode == 1) && (this.evalTeTableList != null)) {
+        if ((displayMode == 1)
+                && (this.displayResponse != null)) {
             this.onDrawGraph(canvas);
         }
     }
     /**
      * メイン画面の表示
-     * @param canvas the canvas on which the background will be drawn
+     * @param canvas 描画先のキャンバス
      */
     protected void onDrawTable(@NonNull Canvas canvas) {
         paint.setStrokeWidth(2);
@@ -221,23 +247,23 @@ public class AndCanvasView extends View {
         //
         canvas.drawText(isPromoteFlag ? "成" : "不", 0, yMax * 10 / yRMax -8, paint);
         //
-        canvas.drawText("" + dispMode, xMax / xRMax, yMax * 10 / yRMax -8, paint);
+        canvas.drawText("" + getDisplayMode(), xMax / xRMax, yMax * 10 / yRMax -8, paint);
         //
         MainViewModel viewModel = this.getViewModel();
         if (viewModel == null) {
             return; // view モデルが無いので処理できない
         }
-        TeTable teTable = viewModel.getCanvasTeTable().getValue();
-        if (teTable == null) {
+        OldNewTable oldNewTable = viewModel.getOldNewTable().getValue();
+        if (oldNewTable == null) {
             return; // tableが無いので置かなくてよい
         }
-        canvas.drawText(teTable.table.getSide() == 0 ? "先手" : "後手", 0, yMax * 9 / yRMax -8, paint);
+        canvas.drawText(oldNewTable.newTable().getSide() == 0 ? "先手" : "後手", 0, yMax * 9 / yRMax -8, paint);
         //
         //
         paint.setColor(Color.BLACK);
         for (byte y = TableDefine.pP ; y < TableDefine.pK ; y++) {
-            int piece0 = teTable.table.getTegoma(y,0);
-            int piece1 = teTable.table.getTegoma(y,1);
+            int piece0 = oldNewTable.newTable().getTegoma(y,0);
+            int piece1 = oldNewTable.newTable().getTegoma(y,1);
             // 先手側
             if (piece0 != 0) {
                 canvas.drawText(Table.getKomaToKanji(y) + piece0, (xMax * 12) / xRMax, yMax * (3 + y) / yRMax - 8, paint);
@@ -250,51 +276,54 @@ public class AndCanvasView extends View {
         // 先手の局面描写
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1);
-        onDrawTableOne(canvas, teTable, 0, size, xMax, yMax);
+        onDrawTableOne(canvas, oldNewTable.newTable(), 0, size, xMax, yMax);
         // 後手の局面描写
         canvas.save(); // 画面の反転の保存
         canvas.rotate(180f, xMax/2, yMax/2); // 反転
-        onDrawTableOne(canvas, teTable, 1, size, xMax, yMax);
+        onDrawTableOne(canvas, oldNewTable.newTable(), 1, size, xMax, yMax);
         canvas.restore(); // 反転戻し
     }
 
     /** テーブルを描く
      *
-     * @param canvas キャンバス
-     * @param teTable 手テーブル
-     * @param senGo 0:先手、1:後手
+     * @param canvas 描画先のキャンバス
+     * @param table 局面テーブル
+     * @param senGo 手番 (0:先手, 1:後手)
      * @param size フォントサイズ
-     * @param xMax x最大
-     * @param yMax y最大
+     * @param xMax 描画範囲の幅
+     * @param yMax 描画範囲の高さ
      */
-    protected void onDrawTableOne(Canvas canvas, TeTable teTable, int senGo, float size, float xMax, float yMax) {
-        for (int x = 0 ; x < TableDefine.B_MAX ; x++) {
-            for (int y = 0; y < TableDefine.B_MAX; y++) {
-                byte koma = teTable.table.getKoma(x, y);
-                if ((Table.isSideKoma(koma) == senGo) && (koma != 0)) { // 後手で空白除く
-                    if (!Table.isNariKoma(koma)) {
-                        paint.setColor(Color.BLACK); // 成ってない
-                    } else {
-                        paint.setColor(Color.RED); // 成っている
-                    }
-                    paint.setTextSize(size - 4);
-                    String kanji = Table.getKomaToKanji(koma);
-                    onDrawTableKoma(canvas, kanji, senGo, x, y, size, xMax, yMax);
+    protected void onDrawTableOne(Canvas canvas, Table table, int senGo, float size, float xMax, float yMax) {
+        long[] board = new long[2];
+        table.getBitboard(board, senGo);
+        int pos = -1;
+        while ((pos = AllBitboard.getBitBoardNext(board, pos)) < B_MAX * B_MAX) {
+            final byte koma = table.getKoma(pos);
+            if ((Table.isSideKoma(koma) == senGo) && (koma != 0)) { // 後手で空白除く
+                if (!Table.isNariKoma(koma)) {
+                    paint.setColor(Color.BLACK); // 成ってない
+                } else {
+                    paint.setColor(Color.RED); // 成っている
                 }
+                paint.setTextSize(size - 4);
+                final int y = pos / TableDefine.B_MAX;
+                final int x = pos % TableDefine.B_MAX;
+                final String kanji = Table.getKomaToKanji(koma);
+                onDrawTableKoma(canvas, kanji, senGo, x, y, size, xMax, yMax);
             }
         }
     }
 
     /**
      * コマ１個分の描写
-     * @param canvas キャンバス
-     * @param kanji 出力メッセージ
-     * @param x x位置
-     * @param y y位置
-     * @param senGo  0:先手、1:後手
+     * @param canvas 描画先のキャンバス
+     * @param kanji 出力する文字 (コマの漢字)
+     * @param senGo 手番 (0:先手, 1:後手。後手は盤面を反転した位置に描く)
+     * @param x 盤面の x 位置
+     * @param y 盤面の y 位置
      * @param size フォントサイズ
-     * @param xMax x最大
-     * @param yMax y最大
+     * @param xMax 描画範囲の幅
+     * @param yMax 描画範囲の高さ
      */
     public void onDrawTableKoma(Canvas canvas, String kanji, int senGo, int x, int y, float size, float xMax, float yMax) {
         if (1 < kanji.length()) {
@@ -310,8 +339,8 @@ public class AndCanvasView extends View {
     }
 
     /**
-     * サブ画面の表示
-     * @param canvas the canvas on which the background will be drawn
+     * サブ画面の表示 (評価値のグラフ)
+     * @param canvas 描画先のキャンバス
      */
     protected void onDrawGraph(@NonNull Canvas canvas) {
         paint.setStrokeWidth(2);
@@ -336,8 +365,8 @@ public class AndCanvasView extends View {
         //
         // 現在の pos の横線を引く
         paint.setColor(Color.GREEN);
-        int iMax = this.evalTeTableList.size();
-        float yPos = (evalTeTablePos * (yMax - y0) / iMax) + y0;
+        int iMax = this.displayResponse.size();
+        float yPos = (getEvalTeTablePos() * (yMax - y0) / iMax) + y0;
         canvas.drawLine(x0, yPos, xMax, yPos, paint);
         //
         // 評価値を表示する
@@ -346,9 +375,11 @@ public class AndCanvasView extends View {
         float yOld = y0;
         paint.setColor(Color.RED);
         for (int i = 0 ; i < iMax; i++) {
-            TeTable teTable = evalTeTableList.get(i);
-            if (teTable instanceof EvalTeTable) {
-                eval = ((EvalTeTable)teTable).eval;
+            AbstractTable addTable = this.displayResponse.get(i);
+            if (addTable instanceof DatabaseTable x) {
+                eval = DatabaseTable.getWinLosToRate(x.win, x.los);
+            } else if (addTable instanceof MinMaxEvalTable x) {
+                eval = x.eval;
             }
             float x1 = eval * (xMax - x0) + x0;
             float y1 = (i * (xMax - y0) / iMax) + y0;
@@ -361,12 +392,9 @@ public class AndCanvasView extends View {
     }
 
     /**
-     * Call this view's OnClickListener, if it is defined.  Performs all normal
-     * actions associated with clicking: reporting accessibility event, playing
-     * a sound, etc.
+     * クリック時の処理 (アクセシビリティ対応のために onTouchEvent() から呼ぶ)
      *
-     * @return True there was an assigned OnClickListener that was called, false
-     *         otherwise is returned.
+     * @return OnClickListener が設定されていて呼び出した場合は true
      */
     @Override
     public boolean performClick() {
@@ -374,27 +402,11 @@ public class AndCanvasView extends View {
     }
 
     /**
-     * Implement this method to handle pointer events.
-     * <p>
-     * This method is called to handle motion events where pointers are down on
-     * the view. For example, this could include touchscreen touches, stylus
-     * touches, or click-and-drag events from a mouse. However, it is not called
-     * for motion events that do not involve pointers being down, such as hover
-     * events or mouse scroll wheel movements.
-     * <p>
-     * If this method is used to detect click actions, it is recommended that
-     * the actions be performed by implementing and calling
-     * performClick(). This will ensure consistent system behavior,
-     * including:
-     * <ul>
-     * <li>obeying click sound preferences
-     * <li>dispatching OnClickListener calls
-     * <li>handling AccessibilityNodeInfo#ACTION_CLICK ACTION_CLICK when
-     * accessibility features are enabled
-     * </ul>
+     * タッチされた時の処理
+     * 評価表示モードの場合はグラフの位置を選び、それ以外は移動元と移動先を選んでコマを指す
      *
-     * @param event The motion event.
-     * @return True if the event was handled, false otherwise.
+     * @param event タッチイベント
+     * @return 処理した場合は true
      */
     @Override
     public boolean onTouchEvent(MotionEvent event) {
@@ -402,14 +414,15 @@ public class AndCanvasView extends View {
             return super.onTouchEvent(event);
         }
         MainViewModel viewModel = this.getViewModel();
-        if (dispMode == 1) {
+        if (getDisplayMode() == 1) {
             float xL = ((int) (-event.getX() * xRMax / xMax)) + 2 + 8;
             float yL = ((int) (event.getY() * yRMax / yMax)) - 1;
             //
             if ((xL <= -4.0f)
-                    && (this.evalTeTableList != null)
-                    && (!this.evalTeTableList.isEmpty())) {
-                int max = this.evalTeTableList.size();
+                    && (this.displayResponse != null)
+                    && (!this.displayResponse.isEmpty())) {
+                int max = this.displayResponse.size();
+                int evalTeTablePos = getEvalTeTablePos();
                 if (yL <= -1.0f) {
                     // ボタンを押した
                     if (-5.0f <= xL) {
@@ -425,18 +438,23 @@ public class AndCanvasView extends View {
                 }
                 viewModel.appendLog("pos=" + evalTeTablePos + " max=" + max);
                 evalTeTablePos = max <= evalTeTablePos ? max - 1 : evalTeTablePos;
-                TeTable teTable = this.evalTeTableList.get(evalTeTablePos);
-                viewModel.setCanvasTeTable(teTable);
+                evalTeTablePos = evalTeTablePos -2;
+                // 0 や 1 のときに -2 すると負になり get() で例外になるので 0 で止める
+                evalTeTablePos = Math.max(0, evalTeTablePos);
+                setEvalTeTablePos(evalTeTablePos);
+                AbstractTable newTable = this.displayResponse.get(evalTeTablePos);
+                OldNewTable oldNewTable = new OldNewTable(null, newTable.table);
+                viewModel.setOldNewTable(oldNewTable);
                 invalidate();
                 return true;
             }
         }
-        TeTable teTable = viewModel.getCanvasTeTable().getValue();
-        if (teTable == null) {
+        OldNewTable oldNewTable = viewModel.getOldNewTable().getValue();
+        if (oldNewTable == null) {
             return false;
         }
         int tableTurn = -1;
-        List<? extends TeTable> x = viewModel.getTeTableList().getValue();
+        List<? extends AbstractTable> x = viewModel.getKifuList().getValue();
         if (x != null) {
             tableTurn = x.size();
         }
@@ -450,13 +468,14 @@ public class AndCanvasView extends View {
             oldY = newY;
             newX = ((int) (-event.getX() * xRMax / xMax)) + 2 + 8;
             newY = ((int) (event.getY() * yRMax / yMax)) - 1;
+            int newPos = ((int) newX) + ((int) newY) * B_MAX;
             //
             if ((newX == 10) && (newY == 8)) {
                 isPromoteFlag = !isPromoteFlag;
                 clearXY(); // クリアする
             } else if ((newX == 9) && (newY == 8)) {
                 // 表示モードを替える
-                dispMode = (dispMode + 1) % 2;
+                setDisplayMode((getDisplayMode() + 1) % 2);
                 clearXY(); // クリアする
             } else if (((oldX == newX) && (oldY == newY))
                     || (newX == -1)
@@ -467,24 +486,24 @@ public class AndCanvasView extends View {
             } else if (oldX < -100) {
                 // x0 のみ設定されているとき
                 //
-                int mySide = teTable.table.getSide();
+                int mySide = oldNewTable.newTable().getSide();
                 if (newX == 10) { // 後手の手のコマ
                     byte piece = (byte)(newY + 1);
-                    if ((mySide == 0) || (teTable.table.getTegoma(piece,mySide) <= 0)) {
+                    if ((mySide == 0) || (oldNewTable.newTable().getTegoma(piece,mySide) <= 0)) {
                         newX = -200.0f;
                         newY = -200.0f;
                     }
                 } else if (newX == -2) { // 先手の手のコマ
                     byte piece = (byte)(newY - 1);
-                    if ((mySide != 0) || (teTable.table.getTegoma(piece,mySide) <= 0)) {
+                    if ((mySide != 0) || (oldNewTable.newTable().getTegoma(piece,mySide) <= 0)) {
                         newX = -200.0f;
                         newY = -200.0f;
                     }
                 } else {
                     // 局面上から選択する
-                    byte piece = teTable.table.getKoma((int) newX, (int) newY);
+                    byte piece = oldNewTable.newTable().getKoma(newPos);
                     if ((piece == TableDefine.pNull)
-                            || (Table.isSideKoma(piece) == mySide)) {
+                            || (Table.isSideKoma(piece) != mySide)) {
                         // 空白 or 持ちコマでない
                         newX = -200.0f;
                         newY = -200.0f;
@@ -494,10 +513,10 @@ public class AndCanvasView extends View {
                 // x0, x1 とも設定されているとき
                 if ((0 <= newX) && (newX < 9) && (0 <= newY) && (newY <= 9)) {
                     // 局面上から選択する
-                    int mySide = teTable.table.getSide();
-                    byte piece = teTable.table.getKoma((int) newX, (int) newY);
+                    int mySide = oldNewTable.newTable().getSide();
+                    byte piece = oldNewTable.newTable().getKoma(newPos);
                     if ((piece != TableDefine.pNull)
-                            && (Table.isSideKoma(piece) != mySide)) {
+                            && (Table.isSideKoma(piece) == mySide)) {
                         // 空白 or 持ちコマでない
                         newX = -200.0f;
                         newY = -200.0f;
@@ -514,19 +533,20 @@ public class AndCanvasView extends View {
                             targetX1 = TableDefine.BEAT;
                             targetY1 = TableDefine.BEAT;
                         } else {
-                            piece = teTable.table.getKoma(targetX1,targetY1);
+                            piece = oldNewTable.newTable().getKoma(targetX1 + targetY1*B_MAX);
                         }
                         //
                         // 成りを考えないとまずい……
                         boolean promoteYes = false;
                         boolean promoteNot = false;
                         //
-                        for (TeTable child : teTable.table.createChild()) {
-                            int oldY = Table.changeTeToOldY(child.te);
-                            int oldX = Table.changeTeToOldX(child.te);
-                            int newY = Table.changeTeToNewY(child.te) ;
-                            int newX = Table.changeTeToNewX(child.te);
-                            byte oldPiece = Table.changeTeToKoma(child.te);
+                        for (AbstractTable child : oldNewTable.newTable().createChild()) {
+                            int te = oldNewTable.newTable().getNewTe(child.table);
+                            int oldY = Table.changeTeToOldY(te);
+                            int oldX = Table.changeTeToOldX(te);
+                            int newY = Table.changeTeToNewY(te) ;
+                            int newX = Table.changeTeToNewX(te);
+                            byte oldPiece = Table.changeTeToKoma(te);
                             if ((targetX1 == oldX)
                                     && (targetY1 == oldY)
                                     && ((int) this.newX == newX)
@@ -550,10 +570,13 @@ public class AndCanvasView extends View {
                             }
                             piece = promoteYes ? Table.addNariKoma(piece) : piece;
                             piece = promoteYes ? Table.addNariKoma(piece) : piece;
-                            int te = Table.changeTeToInt(piece, targetX1, targetY1, (int) newX, (int) newY);
+                            int te = Table.changeTeToInt(
+                                    piece, targetX1, targetY1, (int) newX, (int) newY);
+                            Table nextTable = new Table(oldNewTable.newTable(), te);
                             if (engineRequest != null) {
                                 EngineResponse res = new EngineResponse(
-                                        tableTurn ,te, EngineManual.class,
+                                        tableTurn,
+                                        oldNewTable.newTable(), nextTable, EngineManual.class,
                                         null, 0.5f);
                                 try {
                                     engineRequest.forResult().send(res);
@@ -563,7 +586,10 @@ public class AndCanvasView extends View {
                                 engineRequest = null;
                             } else {
                                 // 手動でテーブル更新
-                                viewModel.setCanvasTeTable(new TeTable(new Table(teTable.table, te), te));
+                                viewModel.setOldNewTable(
+                                        new OldNewTable(
+                                            oldNewTable.newTable(),
+                                            new Table(oldNewTable.newTable(), te)));
                             }
                         } else {
                             clearXY();
@@ -582,22 +608,29 @@ public class AndCanvasView extends View {
         return true;
     }
 
-    /** クリアする */
+    /** クリアする (選んでいる移動元と移動先を消す) */
     public void clearXY() {
         newX = -200.0f;
         newY = -200.0f;
         oldX = -200.0f;
         oldY = -200.0f;
     }
+
     /** 将棋サーバからの局面情報の更新
-     * @param teTable 表示するテーブル
+     * @param oldNewTable 移動前と移動後の局面テーブル
      */
-    public void updateCanvasTeTable(TeTable teTable) {
+    public void updateCanvasTeTable(OldNewTable oldNewTable) {
         //
-        if (teTable == null) {
+        clearXY();
+        if (oldNewTable == null) {
             return;
         }
-        int te = teTable.te;
+        int te;
+        if (oldNewTable.oldTable() == null) {
+            te = TableDefine.LOS;
+        } else {
+            te = oldNewTable.oldTable().getNewTe(oldNewTable.newTable());
+        }
         if ((te == TableDefine.WIN) || (te == TableDefine.LOS)) {
             clearXY();
         } else {
@@ -620,13 +653,12 @@ public class AndCanvasView extends View {
 
     /**
      * 評価関数のリストを取得する
-     * @param evalTeTableList teTableList
+     * @param displayResponse 評価表示用の手テーブルの応答
      */
-    public void updateEvalTeTableList(List<? extends TeTable> evalTeTableList) {
-        this.evalTeTablePos = 0;
-        this.evalTeTableList = evalTeTableList;
-        //
-        dispMode = 1; // 表示をevalTeTable表示モードにする
+    public void updateDisplayResponse(List<? extends AbstractTable> displayResponse) {
+        // 表示モードと位置の初期化は MainViewModel.updateDisplayMessage() で行う
+        // (ここで行うと、画面回転時の再通知でも評価表示モードに戻ってしまう)
+        this.displayResponse = displayResponse;
         //
         // GUIを更新する
         this.invalidate();
@@ -634,7 +666,7 @@ public class AndCanvasView extends View {
 
     /** 手動指しの設定
      *
-     * @param engineRequest engine request
+     * @param engineRequest 将棋エンジンへの要求 (手動指しを止める場合は null)
      */
     public void updateEngineRequest(EngineRequest engineRequest) {
         this.engineRequest = engineRequest;

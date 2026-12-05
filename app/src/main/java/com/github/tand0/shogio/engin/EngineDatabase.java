@@ -1,11 +1,10 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.EvalTeTable;
+import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.Table;
-import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -24,39 +23,43 @@ public class EngineDatabase extends Engine {
         return "engine_database";
     }
 
-    /** ダメなテーブルのセット */
-    private final Set<TeTable> topOpBadTeableSet;
+    /** ダメな手の局面テーブルのセット */
+    private final Set<AbstractTable> topOpBadTeableSet;
 
-    /** 最善手情報 */
+    /** データベース */
     private final MainDatabase db;
 
     /** コンストラクタ
-     * @param db データベース情報
-     * @param topOpBadTeableSet ダメなテーブルのセット
+     * @param db データベース
+     * @param topOpBadTeableSet ダメな手の局面テーブルのセット
      */
-    public EngineDatabase(MainDatabase db, Set<TeTable> topOpBadTeableSet) {
+    public EngineDatabase(MainDatabase db, Set<AbstractTable> topOpBadTeableSet) {
         super();
         this.db = db;
         this.topOpBadTeableSet = topOpBadTeableSet;
     }
 
+    /** 定跡の中で、手番側の勝数が最も多い手を指す
+     * ダメな手は除く。定跡が無い場合は投了する (移動後の局面テーブルを null にする)
+     * @param r 将棋エンジンへの要求
+     */
     @Override
     public void createNow(EngineRequest r) {
-        Table table = r.teTableList().getLast().table;
-        List<TeTable> nextTeTableList = table.createChild();
-        nextTeTableList.removeAll(this.topOpBadTeableSet); // ダメな手は外す
-        List<TeTable> displayTeTableList = (r.display()) ?  new ArrayList<>() : null;
-        int te;
+        Table nowTable = r.addTableList().getLast().table;
+        List<AbstractTable> nextAddTableList = nowTable.createChild();
+        nextAddTableList.removeAll(this.topOpBadTeableSet); // ダメな手は外す
+        List<AbstractTable> displayAddTableList = (r.display()) ?  new ArrayList<>() : null;
+        Table nextTable;
         float eval = 0.5f;
-        int side = table.getSide();
-        if (nextTeTableList.isEmpty()) {
-            te = 0;
+        int side = nowTable.getSide();
+        if (nextAddTableList.isEmpty()) {
+            nextTable = null;
         } else {
-            te = 0;
+            nextTable = null;
             // 単純に指してる手が多い方を選ぶ
             long best = Integer.MIN_VALUE;
-            for (TeTable teTable: nextTeTableList) {
-                TableKey tableKey = new TableKey(teTable.table);
+            for (AbstractTable addTable : nextAddTableList) {
+                TableKey tableKey = new TableKey(addTable.table);
                 long[] key = tableKey.getKey();
                 long[] winLos = db.getData(key);
                 if (winLos != null) {
@@ -65,30 +68,30 @@ public class EngineDatabase extends Engine {
                     long now = (side == 0) ? win : los;
                     if (best < now) {
                         best = now;
-                        te = teTable.te;
+                        nextTable = addTable.table;
                         eval = ((win + los) == 0) ?
                                 0.5f : (float) win / (float) (win + los);
                     }
                     if (r.display()) {
                         // 表示モードの時はこちら
-                        displayTeTableList.add(
-                                new EvalTeTable(teTable.table, teTable.te, win, los));
+                        displayAddTableList.add(
+                                new DatabaseTable(addTable.table, win, los));
                     }
                 }
             }
             if (r.display()) {
                 // 表示モードの時はこちら
-                displayTeTableList = displayTeTableList.stream()
-                        .map(x->(EvalTeTable)x)
+                displayAddTableList = displayAddTableList.stream()
+                        .map(x -> (DatabaseTable) x)
                         .sorted(Comparator.comparing(
-                                x->Integer.MAX_VALUE - x.win - x.los))
+                                x -> Integer.MAX_VALUE - x.win - x.los))
                         .collect(Collectors.toList());
                 // 先頭に前局面を乗せる
-                displayTeTableList.addFirst(new TeTable(table, TableDefine.LOS));
+                displayAddTableList.addFirst(new AbstractTable(nowTable));
             }
         }
         this.setNow(new EngineResponse(
-                r.turn(), te, EngineDatabase.class,
-                displayTeTableList, eval));
+                r.turn(), nowTable, nextTable, EngineDatabase.class,
+                displayAddTableList, eval));
     }
 }

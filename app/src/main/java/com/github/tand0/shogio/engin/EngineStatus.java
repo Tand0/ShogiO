@@ -1,7 +1,5 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.TableDefine;
-
 /** エンジンの状態を保持するためのクラス */
 public class EngineStatus {
     /** エンジン情報 */

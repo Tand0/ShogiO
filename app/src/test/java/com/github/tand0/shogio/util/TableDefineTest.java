@@ -43,7 +43,7 @@ public class TableDefineTest {
     public void testSenteTsumi() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
-            public List<TeTable> createChild() {
+            public List<AbstractTable> createChild() {
                 super.createChild();
                 return new ArrayList<>();
             }
@@ -59,7 +59,7 @@ public class TableDefineTest {
     public void testGoteTsumi() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
-            public List<TeTable> createChild() {
+            public List<AbstractTable> createChild() {
                 return new ArrayList<>();
             }
         }; // 子なし → 詰み
@@ -75,9 +75,9 @@ public class TableDefineTest {
     public void testCheckWinSente() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
-            public List<TeTable> createChild() {
-                List<TeTable> list = new ArrayList<>();
-                list.add(new TeTable(new Table(null,0), TableDefine.WIN));
+            public List<AbstractTable> createChild() {
+                List<AbstractTable> list = new ArrayList<>();
+                list.add(new AbstractTable(new Table(null,0)));
                 return list;
             }
         };
@@ -102,10 +102,10 @@ public class TableDefineTest {
     @Test
     public void testBestEvalSelection() {
         // 子を2つ用意
-        TeTable child1 = new TeTable(new Table(null, 0), 5);
-        TeTable child2 = new TeTable(
+        AbstractTable child1 = new AbstractTable(new Table(null, 0));
+        AbstractTable child2 = new AbstractTable(
                 new Table(child1.table,
-                        Table.changeTeStringToInt("+2726FU")), 5);
+                        Table.changeTeStringToInt("+2726FU")));
         TableKey key2 = new TableKey(child2.table);
 
         Table table = new Table(null, 0);
@@ -130,7 +130,7 @@ public class TableDefineTest {
     public void testChildEmpty() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
-            public List<TeTable> createChild() {
+            public List<AbstractTable> createChild() {
                 return new ArrayList<>();
             }
         };
@@ -142,9 +142,9 @@ public class TableDefineTest {
     public void testCheckWinTrue() {
         Table table = new Table(null, 0)  {
             @SuppressWarnings("unused")
-            public List<TeTable> createChild() {
-                List<TeTable> list = new ArrayList<>();
-                list.add(new TeTable(new Table(null,0), TableDefine.WIN));
+            public List<AbstractTable> createChild() {
+                List<AbstractTable> list = new ArrayList<>();
+                list.add(new AbstractTable(new Table(null,0)));
                 return list;
             }
         };
@@ -158,7 +158,7 @@ public class TableDefineTest {
         MainDatabase base = (key -> null);
         BadMoveResult result = TableDefine.getBadMoveList(base, table);
         Assert.assertNotNull(result);
-        Assert.assertTrue(result.teTableList().isEmpty());
+        Assert.assertTrue(result.tableList().isEmpty());
     }
 
     /** データベースに評価値がある → 先手は最低 rate を選ぶ */

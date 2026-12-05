@@ -1,13 +1,16 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.EvalTeTableMinMax;
+import com.github.tand0.shogio.util.AllBitboard;
+import com.github.tand0.shogio.util.MinMaxEvalTable;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.TensoInterface;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -22,25 +25,25 @@ public class EngineExplorerMinMax extends Engine {
     /** 先手詰まされ評価 */
     public static final float MIN_VALUE = -10.0f;
 
-    /** テーブル最大サイズ */
+    /** 学習する最大局面数 */
     private long maxTableFactory = 100000;
 
-    /** レイヤインタフェース */
+    /** TensorFlow のインタフェース */
     private final TensoInterface tensoInterface;
 
     /** 想定する指し手 */
-    private EvalTeTableMinMax bestMove = null;
+    private MinMaxEvalTable bestMove = null;
 
-    /** ダメなテーブルのリスト */
-    private final HashMap<Table, EvalTeTableMinMax> factory = new HashMap<>();
+    /** 工場 (評価済みの局面テーブルのキャッシュ) */
+    private final HashMap<Table, MinMaxEvalTable> factory = new HashMap<>();
 
-    /** 読みの深さ */
+    /** 読みの深さ (時間制限がない場合に使う。時間制限がある場合は時間いっぱいまで深くする) */
     private int maxLevel = 5;
 
-    /** 読みの最小幅 */
+    /** 読みの最大幅 (1局面で調べる子局面の数。駒を取る手と王手は数えずに必ず読む) */
     private int maxSon = 10;
 
-    /** 指定回数変更がなければ終了 */
+    /** 反復深化で最善手が指定回数の深さ続けて変わらなければ終了 */
     private int maxNoChange = 10;
 
     /** 学習する最大局面数 の設定
@@ -50,52 +53,52 @@ public class EngineExplorerMinMax extends Engine {
         this.maxTableFactory = maxTableFactory;
     }
     /** 学習する最大局面数 の取得
-     * @return maxTableFactory 学習する最大局面数
+     * @return 学習する最大局面数
      */
     public long maxTableFactory() {
         return this.maxTableFactory;
     }
 
-    /** 指定回数 の設定
-     * @param maxNoChange 指定回数
+    /** 最善手が変わらなかったら終了する回数 の設定
+     * @param maxNoChange 最善手が変わらなかったら終了する回数
      */
     public void maxNoChange(int maxNoChange) {
         this.maxNoChange = maxNoChange;
     }
 
-    /** 指定回数 の取得
-     * @return maxNoChange 指定回数
+    /** 最善手が変わらなかったら終了する回数 の取得
+     * @return 最善手が変わらなかったら終了する回数
      */
     public int maxNoChange() {
         return this.maxNoChange;
     }
 
-    /** 変更なしフラグ */
+    /** 反復深化で最善手が続けて変わらなかった深さの数 */
     public int nowNoChange = 0;
 
     /** 読みの深さ の設定
-     * @param maxLevel 読みの深さ (0以下にはできません)
+     * @param maxLevel 読みの深さ (1未満の場合は 1 にする)
      */
     public void maxLevel(int maxLevel) {
         this.maxLevel = Math.max(1,maxLevel);
     }
 
     /** 読みの深さ の取得
-     * @return maxLevel 読みの深さ (0以下にはできません)
+     * @return 読みの深さ
      */
     public int maxLevel() {
         return this.maxLevel;
     }
 
-    /** 読みの最小幅 の設定
-     * @param maxSon 読みの最小幅 (0以下にはできません)
+    /** 読みの最大幅 の設定
+     * @param maxSon 読みの最大幅 (1未満の場合は 1 にする)
      */
     public void maxSon(int maxSon) {
         this.maxSon = Math.max(1,maxSon);
     }
 
-    /** 読みの最小幅 の取得
-     * @return maxSon 読みの最小幅 (0以下にはできません)
+    /** 読みの最大幅 の取得
+     * @return 読みの最大幅
      */
     public int maxSon() {
         return this.maxSon;
@@ -110,57 +113,117 @@ public class EngineExplorerMinMax extends Engine {
     }
 
     /** コンストラクタ
-     * @param tensoInterface レイヤーのインタフェース
-     * @param topOpBadTeableSet ダメなテーブルのセット
+     * @param tensoInterface TensorFlow のインタフェース
+     * @param topOpBadTeableSet ダメな手の局面テーブルのセット
      */
-    public EngineExplorerMinMax(TensoInterface tensoInterface, Set<TeTable> topOpBadTeableSet) {
+    public EngineExplorerMinMax(TensoInterface tensoInterface, Set<AbstractTable> topOpBadTeableSet) {
         super();
         this.tensoInterface = tensoInterface;
-        this.factory.clear();
-        for (TeTable teTable : topOpBadTeableSet) {
-            float eval = teTable.table.getSide() == 0 ?
-                    EngineExplorerMinMax.MIN_VALUE : EngineExplorerMinMax.MAX_VALUE; // ハードルを上げる
-            this.factory.put(
-                    teTable.table,
-                    new EvalTeTableMinMax(teTable.table, TableDefine.LOS, eval,Integer.MAX_VALUE));
+        this.topOpBadTeableSet = topOpBadTeableSet;
+        this.refreshBadTables();
+    }
+
+    /** ダメなテーブルのセット (StatusManager と共有しており、対局後に追加される) */
+    private final Set<AbstractTable> topOpBadTeableSet;
+
+    /** 探索中に参照するダメなテーブル (createNow のたびに topOpBadTeableSet から作り直す) */
+    private final Set<Table> badTables = new HashSet<>();
+
+    /** ダメなテーブルを読み直す */
+    private void refreshBadTables() {
+        badTables.clear();
+        for (AbstractTable addTable : topOpBadTeableSet) {
+            badTables.add(addTable.table);
         }
     }
 
+    /**
+     * ダメなテーブルの評価値。
+     * ダメなテーブルは「その手を指した後の局面」なので、指した側 (= 手番でない側) にとって最悪の値にする。
+     * @param table ダメな手の局面テーブル
+     * @return 手番が後手(先手が指した後)なら MIN_VALUE、手番が先手(後手が指した後)なら MAX_VALUE
+     */
+    static float badEval(Table table) {
+        return (table.getSide() == 1) ? EngineExplorerMinMax.MIN_VALUE : EngineExplorerMinMax.MAX_VALUE;
+    }
+
+    /**
+     * ダメなテーブルか？
+     * @param table 局面テーブル
+     * @return true:ダメなテーブル
+     */
+    public boolean isBadTable(Table table) {
+        return badTables.contains(table);
+    }
+
+    /** 時間制限がある場合の読みの深さの上限 */
+    public static final int MAX_DEPTH = 64;
+
+    /** 静止探索 (駒の取り合い) の最大の深さ */
+    public static final int MAX_QUIESCE_DEPTH = 8;
+
+    /** 現在の深さでの最善手 (反復深化の深さごとに作り直す) */
+    private MinMaxEvalTable iterationBest = null;
+
+    /** 現在の深さでの最善手の評価値 */
+    private float iterationBestScore = 0.5f;
+
+    /** 反復深化で αβ 探索を行い、最善手を指す
+     * <ul>
+     * <li>時間制限がある場合 (targetTime &gt; 0) は、時間いっぱいまで深くする (上限 MAX_DEPTH)。</li>
+     * <li>時間制限がない場合は maxLevel() の深さまで読む。</li>
+     * <li>最善手が maxNoChange() 回の深さ続けて変わらなかったら終了する。</li>
+     * </ul>
+     * 途中の最善手は checkNoChange() で随時 setNow() する
+     * @param r 将棋エンジンへの要求
+     */
     @Override
     public void createNow(EngineRequest r) {
-        TeTable table = r.teTableList().getLast();
+        AbstractTable table = r.addTableList().getLast();
         //
-        List<TeTable> displayList;
+        List<AbstractTable> displayList;
         if (r.display()) {
             // 表示モードの時はこちら
             // 先頭に前局面を乗せる
             displayList = new ArrayList<>();
-            displayList.addFirst(r.teTableList().getFirst());
+            displayList.addFirst(r.addTableList().getFirst());
         } else {
             displayList = null;
         }
         //
-        float alpha = EngineExplorerMinMax.MIN_VALUE;
-        float beta = EngineExplorerMinMax.MAX_VALUE;
-        EvalTeTableMinMax root =
-                new EvalTeTableMinMax(table.table, table.te, 0.5f, r.turn());
+        // 前回の探索結果を消し、ダメなテーブルを読み直す (対局後に追加された分も反映する)
+        factory.clear();
+        pendingList.clear();
+        refreshBadTables();
+        //
+        MinMaxEvalTable root =
+                new MinMaxEvalTable(table.table, 0.5f, r.turn());
         factory.put(root.table, root);
         //
-        nowNoChange = 0;  // 変更なしフラグを立てる
+        nowNoChange = 0;  // 変更なしの回数
         bestMove = null;  // 初めは消す
-        for (int depth  = 1; depth <= this.maxLevel(); depth++) {
-            float eval = alphaBeta(root, r.turn(), depth, alpha, beta, true, displayList);
-            // ここが重要：浅い読みの結果で窓を絞る
-            if (root.table.getSide() == 0) { // 先手
-                alpha = Math.max(alpha, eval);
-            } else { // 後手
-                beta = Math.min(beta, eval);
-            }
+        this.targetTime(r.targetTime());  // run() を通らずに呼ばれた場合も時間制限を効かせる
+        final int lastDepth = (0 < this.targetTime()) ? MAX_DEPTH : this.maxLevel();
+        MinMaxEvalTable prevBest = null;
+        for (int depth  = 1; depth <= lastDepth; depth++) {
+            // 窓は毎回全開にする
+            // (浅い読みの値で窓を絞ると、深く読んで悪くなったときに正しい手が選べない)
+            iterationBest = null;
+            float eval = alphaBeta(root, r.turn(), depth,
+                    EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE,
+                    table.table, displayList);
             //
             // 最後に走らせることで必ず１回は回す
-            if (this.isInterruptOrTimeout()
-                    || (maxNoChange() <= nowNoChange)) {
+            if (this.isInterruptOrTimeout()  // 時間切れ・割り込み (途中の深さの結果は setNow 済み)
+                    || (maxTableFactory() <= factory.size())  // これ以上深く読めない
+                    || (eval <= EngineExplorerMinMax.MIN_VALUE)  // 詰みが見つかった
+                    || (EngineExplorerMinMax.MAX_VALUE <= eval)) {
                 break;
+            }
+            nowNoChange = (bestMove == prevBest) ? (nowNoChange + 1) : 0;
+            prevBest = bestMove;
+            if (maxNoChange() <= nowNoChange) {
+                break;  // 最善手が変わらなくなった
             }
         }
         //
@@ -172,97 +235,209 @@ public class EngineExplorerMinMax extends Engine {
 
     /**
      * αβ狩りをする
-     * @param table テーブル
-     * @param baseLevel 初期手数
-     * @param depth 読み深さ
+     * @param table 探索する局面の評価テーブル
+     * @param baseLevel 手数
+     * @param depth 残りの読み深さ
      * @param alpha α値
      * @param beta β値
-     * @param isFirst true:最初、false:２手目以降
-     * @param displayList GUIでの表示用リスト
+     * @param isFirst ルート局面の局面テーブル (２手目以降は null)
+     * @param displayList GUIでの表示用リスト (表示しない場合は null)
      * @return 評価値
      */
     protected float alphaBeta(
-            EvalTeTableMinMax table,
+            MinMaxEvalTable table,
             int baseLevel,
             int depth,
             float alpha,
             float beta,
-            boolean isFirst,
-            List<TeTable> displayList) {
+            Table isFirst,
+            List<AbstractTable> displayList) {
         //
-        // 終端（勝敗 or 深さ制限）
-        if ((depth <= 0)  // 深さ制限
-                || (maxTableFactory() <= factory.size()))  {  // サイズ制限
-            return table.eval;
+        if ((isFirst == null) && isBadTable(table.table)) {
+            // ダメなテーブルは展開せず、指した側にとって最悪の値を返す (ルートは対象外)
+            return table.staticEval;
+        }
+        if (depth <= 0) {  // 深さ制限: 駒の取り合いだけ読み切る
+            return quiesce(table, baseLevel, alpha, beta, MAX_QUIESCE_DEPTH);
+        }
+        if (maxTableFactory() <= factory.size()) {  // サイズ制限
+            return table.staticEval;
         }
         //
         // 合法手を入手して評価値に替えたあと sorted してリストに返す
-        List<EvalTeTableMinMax> minMaxList = table.table.createChild(
-                (x,te)->
-                    // cloneを使って変更されないようにコピーを取る
-                    findTable(x, te, baseLevel))
-                .stream() // streamを取る
-                .sorted()  // 評価値でソート
-                .toList(); // リストに戻す
+        // [高速化] 反復深化で同じ局面を何度も展開するので、子局面は生成順のままキャッシュする。
+        // 評価値は探索中に更新されるので、ソートは毎回行う。
+        MinMaxEvalTable[] children = table.childCache;
+        if (children == null) {
+            List<MinMaxEvalTable> created = table.table.createChild(
+                    (x) -> findTableDeferred(x, baseLevel)); // findTableDeferred 内で clone を取る
+            evaluatePending(); // 新しく作った子局面をまとめて推論する
+            children = created.toArray(new MinMaxEvalTable[0]);
+            if (this.queueIsEmpty()) {
+                // 割り込みが来ていると findTable が null を返して欠けるのでキャッシュしない
+                table.childCache = children;
+            }
+        } else {
+            children = children.clone(); // キャッシュ側の並びは変えない
+        }
         boolean orNode = table.table.getSide() == 0;  //true:先手, false:後手
         float lowValue = orNode ? EngineExplorerMinMax.MIN_VALUE : EngineExplorerMinMax.MAX_VALUE;
         //
-        if (minMaxList.isEmpty()) {  // 詰んだ
+        // 勝敗の判定はソートの前に行う
+        // (勝ち宣言の子局面は手番が親と同じなので、他の子局面と比較できない)
+        if (children.length == 0) {  // 詰んだ (手番側の負け)
             return lowValue;
         }
-        if (TableDefine.checkWinTeTableList(minMaxList)) {  // 勝利した
-            return lowValue;
+        if (TableDefine.checkWinTeTableList(table.table, Arrays.asList(children))) {
+            // 勝利した (相手玉を取れる、または入玉宣言で手番側の勝ち)
+            return orNode ? EngineExplorerMinMax.MAX_VALUE : EngineExplorerMinMax.MIN_VALUE;
         }
+        Arrays.sort(children); // 評価値でソート (安定ソート)
+        List<MinMaxEvalTable> minMaxList = Arrays.asList(children);
         //
         float value = lowValue;
-        int nowSun = 0;
-        for (EvalTeTableMinMax forTable : minMaxList) {
-            nowSun++; // 幅チェック
+        int quietNum = 0;
+        for (MinMaxEvalTable forTable : minMaxList) {
+            // 幅チェック: 駒を取る手と王手は幅に関係なく必ず読む
+            if (!isTactical(table.table, forTable.table)) {
+                quietNum++;
+                if (maxSon() < quietNum) {
+                    continue;
+                }
+            }
             float score = alphaBeta(
                     forTable, baseLevel + 1, depth - 1,
-                    alpha, beta, false, displayList);
-            forTable.eval = score;
-            checkNoChange(forTable, baseLevel, isFirst, orNode, displayList);
+                    alpha, beta, null, displayList);
+            if (this.isAborted()) {
+                // 途中で止まった読みの値は信用できないので使わない
+                // (ただし、まだ１手も無いなら何もないよりは良いので採用する)
+                if ((isFirst != null) && (bestMove == null)) {
+                    checkNoChange(forTable, score, baseLevel, isFirst, orNode, displayList);
+                }
+                return orNode ? Math.max(value, score) : Math.min(value, score);
+            }
+            forTable.eval = score;  // 次の深さで良い手から読むための並び替え用
+            checkNoChange(forTable, score, baseLevel, isFirst, orNode, displayList);
             if (orNode) { // orノード
                 value = Math.max(value, score);
                 alpha = Math.max(alpha, value);
-                if (beta < alpha) {  // βカット
-                    break;
-                }
-                if ((score == EngineExplorerMinMax.MAX_VALUE)) {
-                    break;  // 勝利なので終了
-                }
             } else {
                 value = Math.min(value, score);
                 beta = Math.min(beta, value);
-                if (beta < alpha) {  // αカット
-                    break;
-                }
-                if ((score == EngineExplorerMinMax.MIN_VALUE)) {
-                    break;  // 勝利なので終了
-                }
             }
-            //
-            // 割り込みチェックを最後にすることで、必ず１回は通させる
-            if (this.isInterruptOrTimeout()
-                    || (maxNoChange() <= nowNoChange)
-                    || (maxSon() < nowSun)) {
+            if (beta <= alpha) {  // αβカット (勝ちが見つかった場合もここで抜ける)
                 break;
             }
         }
         return value;
     }
 
+    /**
+     * 静止探索: 駒を取る手だけを読み、駒の取り合いが落ち着いた局面の評価値を返す
+     * (読みの末端で駒を取られっぱなしになる水平線効果を防ぐ)
+     * @param table 探索する局面の評価テーブル
+     * @param baseLevel 手数
+     * @param alpha α値
+     * @param beta β値
+     * @param qDepth 残りの静止探索の深さ
+     * @return 評価値
+     */
+    protected float quiesce(MinMaxEvalTable table, int baseLevel, float alpha, float beta, int qDepth) {
+        final float standPat = table.staticEval;  // 何も取らない場合の評価値
+        if ((qDepth <= 0)
+                || (maxTableFactory() <= factory.size())
+                || this.isInterruptOrTimeout()) {
+            return standPat;
+        }
+        final Table parent = table.table;
+        final boolean orNode = parent.getSide() == 0;
+        if (orNode) {
+            if (beta <= standPat) {
+                return standPat;
+            }
+            alpha = Math.max(alpha, standPat);
+        } else {
+            if (standPat <= alpha) {
+                return standPat;
+            }
+            beta = Math.min(beta, standPat);
+        }
+        //
+        // 駒を取る手 (手番側の持ち駒が増える手) だけを集める
+        final int mover = parent.getSide();
+        final int handNum = parent.getTegomaNum(mover);
+        List<MinMaxEvalTable> captures = parent.createChild(
+                (x) -> (handNum < x.getTegomaNum(mover)) ? findTableDeferred(x, baseLevel) : null);
+        evaluatePending();
+        if (captures.isEmpty()) {
+            return standPat;
+        }
+        MinMaxEvalTable[] children = captures.toArray(new MinMaxEvalTable[0]);
+        Arrays.sort(children);
+        //
+        float value = standPat;
+        for (MinMaxEvalTable child : children) {
+            float score = quiesce(child, baseLevel + 1, alpha, beta, qDepth - 1);
+            if (orNode) {
+                value = Math.max(value, score);
+                alpha = Math.max(alpha, value);
+            } else {
+                value = Math.min(value, score);
+                beta = Math.min(beta, value);
+            }
+            if ((beta <= alpha) || this.isAborted()) {
+                break;
+            }
+        }
+        return value;
+    }
+
+    /**
+     * 読みを打ち切るべきか？ (時間切れ・割り込み・局面数の上限)
+     * 打ち切った読みの値は浅い評価が混ざって信用できないので、最善手の更新には使わない
+     * @return true: 打ち切る
+     */
+    private boolean isAborted() {
+        return this.isInterruptOrTimeout() || (maxTableFactory() <= factory.size());
+    }
+
+    /**
+     * 駒を取る手、または王手か？ (幅の制限をかけずに必ず読む手)
+     * @param parent 指す前の局面テーブル
+     * @param child 指した後の局面テーブル
+     * @return true: 駒を取る手、または王手
+     */
+    static boolean isTactical(Table parent, Table child) {
+        final int mover = parent.getSide();
+        if (parent.getTegomaNum(mover) < child.getTegomaNum(mover)) {
+            return true;  // 駒を取った
+        }
+        final int ou = child.getMyOu(1 - mover);
+        return (0 <= ou) && (ou < TableDefine.B_MAX * TableDefine.B_MAX)
+                && AllBitboard.isAttacked(child, ou, mover);  // 王手
+    }
+
+    /**
+     * ルート局面の最善手が変わったかチェックする
+     * 現在の深さでの最善手より良ければ最善手を差し替えて setNow() する
+     * @param forTable 評価した子局面の評価テーブル
+     * @param score 子局面を読んだ評価値
+     * @param baseLevel 手数
+     * @param isFirst ルート局面の局面テーブル (２手目以降は null で、その場合は何もしない)
+     * @param orNode true:先手番 (OR ノード)、 false:後手番 (AND ノード)
+     * @param displayList GUIでの表示用リスト (表示しない場合は null)
+     */
     public void checkNoChange(
-            EvalTeTableMinMax forTable, int baseLevel, boolean isFirst, boolean orNode,
-            List<TeTable> displayList) {
-        if (!isFirst) { // 次に指す手だけを考える
+            MinMaxEvalTable forTable, float score, int baseLevel, Table isFirst, boolean orNode,
+            List<AbstractTable> displayList) {
+        if (isFirst == null) { // 次に指す手だけを考える
             return;
         }
-        if ((bestMove == null)
-                || (orNode && (bestMove.eval < forTable.eval))
-                || (!orNode && (forTable.eval < bestMove.eval))) {
-            nowNoChange = 0; // 変化がある
+        if ((iterationBest == null)
+                || (orNode && (iterationBestScore < score))
+                || (!orNode && (score < iterationBestScore))) {
+            iterationBest = forTable;
+            iterationBestScore = score;
             bestMove = forTable; // best moveを差し替える
             //
             if (displayList != null) {
@@ -271,41 +446,63 @@ public class EngineExplorerMinMax extends Engine {
             //
             // 候補として途中結果を入れておく
             this.setNow(new EngineResponse(
-                    baseLevel, bestMove.te, EngineEval.class,
-                    displayList, bestMove.eval));
-            //
-        } else {
-            nowNoChange++;  // 変化がない
+                    baseLevel, isFirst, bestMove.table, EngineExplorerMinMax.class,
+                    displayList, score));
         }
     }
 
+    /** まだ推論していない評価テーブルのリスト (evaluatePending() でまとめて推論する) */
+    private final List<MinMaxEvalTable> pendingList = new ArrayList<>();
 
     /**
-     * テーブルの評価値を得る
-     * @param table テーブル
-     * @param te 手
-     * @param nowLevel 現在手数
-     * @return テーブルの評価値
+     * テーブルの評価値を得る (推論は後でまとめて行う版)
+     * 工場にあればそれを返し、無ければ工場に追加する。
+     * 新しく追加したものは評価値を仮の 0.5f にして pendingList に積むので、
+     * 使う前に evaluatePending() を呼ぶこと
+     * @param child 子局面の局面テーブル
+     * @param nowLevel 手数
+     * @return 子局面の評価テーブル (新しい要求が来ている場合は null)
      */
-    public EvalTeTableMinMax findTable(Table table, int te, int nowLevel) {
+    protected MinMaxEvalTable findTableDeferred(Table child, int nowLevel) {
         if (! this.queueIsEmpty()) {
             return null; // 新しい要求が来たのであれば以降処理はしない
         }
-        EvalTeTableMinMax value = factory.get(table);  // 工場から取って来る
+        MinMaxEvalTable value = factory.get(child);  // 工場から取って来る
         if (value == null) {
-            Table cloneTable = table.clone();  // factoryに突っ込む前に変更されないようcloneを取る
-            float eval = this.tensoInterface.runCompiledModel(cloneTable);  // 評価値に替える
-            value = new EvalTeTableMinMax(cloneTable, te, eval, nowLevel);
-            factory.put(cloneTable, value);
-        } else {
-            if ((te == TableDefine.WIN) && (value.te != TableDefine.WIN)) {
-                // factoryの値が想定と違うので差し替える
-                // WIN値以外は、数手先で同じ盤面がきたときの指し手が違う場合がありえるので替えないこと！
-                Table cloneTable = table.clone();  // factoryに突っ込む前に変更されないようcloneを取る
-                value = new EvalTeTableMinMax(cloneTable, TableDefine.WIN, value.eval, nowLevel);
-                factory.put(cloneTable, value);
+            Table cloneTable = child.clone();  // factoryに突っ込む前に変更されないようcloneを取る
+            if (isBadTable(cloneTable)) {
+                // ダメなテーブルは評価せず最悪の値にする
+                value = new MinMaxEvalTable(cloneTable, badEval(cloneTable), nowLevel);
+            } else {
+                // 評価値は evaluatePending() でまとめて求める
+                value = new MinMaxEvalTable(cloneTable, 0.5f, nowLevel);
+                pendingList.add(value);
             }
+            factory.put(cloneTable, value);
         }
         return value;
+    }
+
+    /**
+     * pendingList にある評価テーブルをまとめて推論して、評価値を設定する
+     * 評価値が取れない (モデルが無い) 場合は 0.5f のままにする
+     */
+    protected void evaluatePending() {
+        if (pendingList.isEmpty()) {
+            return;
+        }
+        List<Table> tables = new ArrayList<>(pendingList.size());
+        for (MinMaxEvalTable pending : pendingList) {
+            tables.add(pending.table);
+        }
+        Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
+        for (int i = 0; i < results.length; i++) {
+            Float result = results[i];
+            if (result != null && (!Float.isNaN(result))) {
+                pendingList.get(i).eval = result;
+                pendingList.get(i).staticEval = result;
+            }
+        }
+        pendingList.clear();
     }
 }

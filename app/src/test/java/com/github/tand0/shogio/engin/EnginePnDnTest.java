@@ -3,11 +3,11 @@ package com.github.tand0.shogio.engin;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 
-import com.github.tand0.shogio.util.EvalTeTable;
+import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.PnDnTable;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -20,9 +20,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** 詰みエンジンが正常に動くかテスト */
-public class EngineMateTest {
+public class EnginePnDnTest {
     /** 詰みエンジン */
-    private static EngineMate mate;
+    private static EnginePnDn mate;
 
     /**
      * クラスのテストが実行される前に１度だけ実行されるもの。
@@ -30,7 +30,7 @@ public class EngineMateTest {
      */
     @BeforeClass
     public static void setUpBeforeClass() {
-        mate = new EngineMate();
+        mate = new EnginePnDn();
     }
 
     /** セットアップができているかテストする */
@@ -52,10 +52,10 @@ public class EngineMateTest {
     public void firstTest() {
         Table table = new Table(null, 0);
         //
-        List<TeTable> teTableList = new ArrayList<>();
-        teTableList.add(new TeTable(table, 0));
+        List<AbstractTable> addTableList = new ArrayList<>();
+        addTableList.add(new AbstractTable(table));
         EngineRequest req = new EngineRequest(
-                null, -1, teTableList, false, 0);
+                null, -1, addTableList, false, 0);
         mate.fail(req);
         mate.createNow(req);
         // 不詰めが取れる
@@ -64,10 +64,10 @@ public class EngineMateTest {
         Assert.assertEquals(TableDefine.LOS, res.te());
         //
         String teString = "+4736FU"; // 一手進める
-        int te = Table.changeTeStringToInt(teString);
-        teTableList.clear();
-        teTableList.add(new TeTable(table,te));
-        req = new EngineRequest(null, -1, teTableList, false, 0);
+        table = new Table(table, Table.changeTeStringToInt(teString));
+        addTableList.clear();
+        addTableList.add(new AbstractTable(table));
+        req = new EngineRequest(null, -1, addTableList, false, 0);
         mate.createNow(req);
         // 不詰めが取れる
         res = mate.getNow();
@@ -117,21 +117,22 @@ public class EngineMateTest {
         file = new File(file, "src/test/assets/mate_engine");
         file = new File(file, fileNameString);
         System.out.println(file.getAbsoluteFile());
-        List<EvalTeTable> eval = new ArrayList<>();
+        List<DatabaseTable> eval = new ArrayList<>();
         //
         // データ構築
         try (FileInputStream fr = new FileInputStream(file)) {
-            TableDefine.runFile(file.getAbsolutePath(), fr, eval, false, 0);
+            boolean result = TableDefine.runFile(file.getAbsolutePath(), fr, eval, false, 0);
+            Assert.assertTrue(result);
         }
         assertNotNull(eval);
         assertFalse(eval.isEmpty());
         Table table = eval.getLast().table;
         //
         // 学習
-        List<TeTable> teTableList = new ArrayList<>();
-        teTableList.add(new TeTable(table, 0));
+        List<AbstractTable> tableList = new ArrayList<>();
+        tableList.add(new AbstractTable(table));
         EngineRequest req = new EngineRequest(
-                null, -1, teTableList, true, 0);
+                null, -1, tableList, true, 0);
         mate.fail(req); // まず失敗状態にする
         mate.createNow(req); // 詰めがあるかチェックする
         //

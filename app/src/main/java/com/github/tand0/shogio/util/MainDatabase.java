@@ -33,8 +33,8 @@ public interface MainDatabase {
 
     /**
      * テーブルキーから 評価値を取得する
-     * @param key 主キー
-     * @return 戻り値(win, los)
+     * @param key 主キー (key1～key4)
+     * @return 戻り値 (先手勝数, 先手負数)
      */
     long[] getData(long[] key);
 }

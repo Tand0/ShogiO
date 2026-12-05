@@ -5,7 +5,7 @@ import java.io.File;
 import java.io.IOException;
 
 /** パイソンを実行する */
-public class A007RunPython {
+public class A008RunPython {
     /**
      * メイン処理
      * @param arg arg
@@ -13,7 +13,7 @@ public class A007RunPython {
      */
     public static void main(String[] arg) throws IOException {
         File file = new File(".").getAbsoluteFile();
-        file = new File(file, "tool/src/main/python");
+        file = new File(file, "tool/src");
         System.out.println(file);
         // インスタンス化
         ProcessBuilder pb = new ProcessBuilder(

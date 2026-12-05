@@ -2,9 +2,9 @@ package com.github.tand0.shogio.util;
 
 import java.util.List;
 
-/** リザルト用
- * @param teTableList teTableList
- * @param win win 値
- * @param los los 値
+/** 悪手の学習用の結果
+ * @param tableList 悪手として学習させる手テーブルのリスト
+ * @param win 先手勝数
+ * @param los 先手負数
  */
-public record BadMoveResult(List<TeTable> teTableList, long win, long los) {}
+public record BadMoveResult(List<AbstractTable> tableList, long win, long los) {}

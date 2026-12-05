@@ -1,16 +1,16 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.EvalTeTable;
+import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TensoInterface;
-import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /** 棋譜上の評価値を表示する */
 public class EngineRecordEval extends Engine {
-    /** レイヤインタフェース */
+    /** TensorFlow のインタフェース */
     private final TensoInterface tensoInterface;
 
     /** engine 名を取得する
@@ -22,13 +22,17 @@ public class EngineRecordEval extends Engine {
     }
 
     /** コンストラクタ
-     * @param tensoInterface レイヤーのインタフェース
+     * @param tensoInterface TensorFlow のインタフェース
      */
     public EngineRecordEval(TensoInterface tensoInterface) {
         super();
         this.tensoInterface = tensoInterface;
     }
 
+    /** 棋譜の各局面の評価値を TensorFlow で求めて表示用リストを作る
+     * 指し手は作らない
+     * @param r 将棋エンジンへの要求
+     */
     @Override
     public void createNow(EngineRequest r) {
         //
@@ -36,27 +40,32 @@ public class EngineRecordEval extends Engine {
             return; // r が入ってなければ終了
         }
         //
-        if (r.teTableList().isEmpty()) {
+        if (r.addTableList().isEmpty()) {
             return; // データ取れない
         }
         //
-        List<TeTable> displayList = r.display() ? new ArrayList<>() : null;
+        List<AbstractTable> displayList = r.display() ? new ArrayList<>() : null;
         if (r.display()) {
             //
-            for (int i = 0 ; i < r.teTableList().size() ; i++) {
-                TeTable teTable = r.teTableList().get(i);
-                Float result = this.tensoInterface.runCompiledModel(teTable.table);
+            // 棋譜の局面をまとめて推論する
+            List<Table> tables = new ArrayList<>(r.addTableList().size());
+            for (AbstractTable addTable : r.addTableList()) {
+                tables.add(addTable.table);
+            }
+            Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
+            for (int i = 0; i < r.addTableList().size() ; i++) {
+                AbstractTable addTable = r.addTableList().get(i);
+                Float result = results[i];
                 if (result == null) {
                     continue; // 初期化が終わってない
                 }
-                long win = (int) (result * 1000f);
-                long los = (int) ((1.0f - result) * 1000f);
-                EvalTeTable eTable = new EvalTeTable(teTable.table, teTable.te, result, win,los);
+                MinMaxEvalTable eTable = new MinMaxEvalTable(
+                        addTable.table, result, r.turn());
                 displayList.add(eTable);
             }
         }
         this.setNow(new EngineResponse(
-                r.turn(), TableDefine.LOS, EngineDatabase.class,
+                r.turn(), r.addTableList().getLast().table, null, EngineDatabase.class,
                 displayList, 0.5f));
     }
 }

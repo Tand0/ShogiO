@@ -2,6 +2,7 @@ package com.github.tand0.shogio.tool;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeMap;
@@ -32,6 +33,28 @@ public class MyPropertiesAccess {
             return key;
         }
         return result;
+    }
+
+    /** Linux (WSL を含む) で動いているか
+     * @return true:Linux
+     */
+    public static boolean isLinux() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");
+    }
+
+    /** Windows のパス (E:/xxx や E:\xxx) を、実行している OS で使えるパスに変換する。
+     * Linux (WSL) で動いている場合は /mnt/e/xxx にする。それ以外はそのまま返す
+     * @param path パス (null の場合は null)
+     * @return 実行している OS で使えるパス
+     */
+    public static String toLocalPath(String path) {
+        if (path == null) {
+            return null;
+        }
+        if (isLinux() && path.matches("^[A-Za-z]:[/\\\\].*")) {
+            return "/mnt/" + Character.toLowerCase(path.charAt(0)) + path.substring(2).replace('\\', '/');
+        }
+        return path;
     }
 
     /** プロパティの取得

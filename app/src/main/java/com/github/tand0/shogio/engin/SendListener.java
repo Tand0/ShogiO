@@ -6,7 +6,7 @@ package com.github.tand0.shogio.engin;
 public interface SendListener {
     /** スレッドへの要求を送る。
      * @param x 要求された処理内容
-     * @throws InterruptedException 処理できないときの例外
+     * @throws InterruptedException 割り込まれた場合
      */
     void send(Object x) throws InterruptedException;
 }

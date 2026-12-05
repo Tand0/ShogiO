@@ -14,6 +14,11 @@
         android:roundIcon="@mipmap/ic_solo_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.ShogiO">
+        <!-- LiteRT の GPU (OpenCL) を使うため、端末のネイティブライブラリを読めるようにする -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-car.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

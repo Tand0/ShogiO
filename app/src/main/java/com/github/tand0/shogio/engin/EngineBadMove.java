@@ -1,11 +1,11 @@
 package com.github.tand0.shogio.engin;
 
 import com.github.tand0.shogio.util.BadMoveResult;
-import com.github.tand0.shogio.util.EvalTeTable;
+import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,39 +23,43 @@ public class EngineBadMove extends Engine {
     }
 
 
-    /** 最善手情報 */
+    /** データベース */
     private final MainDatabase db;
 
     /** コンストラクタ
-     * @param db データベース情報
+     * @param db データベース
      */
     public EngineBadMove(MainDatabase db) {
         this.db = db;
     }
 
+    /** 悪手の候補を表示用リストにする
+     * 指し手は作らない
+     * @param r 将棋エンジンへの要求
+     */
     @Override
     public void createNow(EngineRequest r) {
-        Table table = r.teTableList().getLast().table;
+        Table table = r.addTableList().getLast().table;
         BadMoveResult b = TableDefine.getBadMoveList(db, table);
-        List<TeTable> displayTeTableList;
+        List<AbstractTable> displayAddTableList;
         if (r.display()) {
-            displayTeTableList = new ArrayList<>();
+            displayAddTableList = new ArrayList<>();
             //
             // もとに戻す手を先頭の乗せておく
-            displayTeTableList.addFirst(new TeTable(table,TableDefine.LOS));
+            displayAddTableList.addFirst(new AbstractTable(table));
             //
             if (b != null) {
-                for (TeTable teTable : b.teTableList()) {
-                    EvalTeTable eTable = new EvalTeTable(teTable.table, teTable.te, b.win(), b.los());
-                    displayTeTableList.add(eTable);
+                for (AbstractTable addTable : b.tableList()) {
+                    DatabaseTable eTable = new DatabaseTable(addTable.table, b.win(), b.los());
+                    displayAddTableList.add(eTable);
                 }
             }
         } else {
             // 空を返す
-            displayTeTableList = null;
+            displayAddTableList = null;
         }
         this.setNow(new EngineResponse(
-                r.turn(), TableDefine.LOS, EngineDatabase.class,
-                displayTeTableList, 0.5f));
+                r.turn(), table, null, EngineDatabase.class,
+                displayAddTableList, 0.5f));
     }
 }

@@ -1,12 +1,13 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.util.EvalTeTable;
+import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
 
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry;
 import org.apache.commons.compress.archivers.sevenz.SevenZFile;
+import org.sqlite.SQLiteConfig;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -33,21 +34,6 @@ import java.util.zip.ZipFile;
 /** 棋譜を参照してDBを作る
  */
 public class A001DBCreate extends MyTimer {
-    /** 投入する SQL winとlosが1以外で同じなら加算する */
-    public static final String INSERT_SQL = """
-        INSERT INTO mytable (key1, key2, key3, key4, win, los)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(key1, key2, key3, key4)
-                DO UPDATE SET
-                    win = CASE
-                              WHEN excluded.win = 1 THEN mytable.win
-                              ELSE mytable.win + excluded.win
-                          END,
-                    los = CASE
-                              WHEN excluded.los = 1 THEN mytable.los
-                              ELSE mytable.los + excluded.los
-                          END;
-        """;
 
     /** カウントの現在地 */
     private long fileCountSum = 0;
@@ -106,54 +92,16 @@ public class A001DBCreate extends MyTimer {
                     // テーブルがなければ生成する
                     this.createSQL(stmt);
                 }
-                try (PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
-                    runTarget(targetZip, conn, ps, rate);
+                try (PreparedStatement ps1 = conn.prepareStatement(INSERT_SQL);
+                     PreparedStatement ps2 = conn.prepareStatement(INSERT_TURN_SQL)) {
+                    runTarget(targetZip, conn, ps1, ps2, rate);
                 }
                 conn.commit();
             }
         }
-        File dbFile = new File(targetDb);
-        if (dbFile.exists()) {
-            System.out.println("skipping f=" + dbFile.getAbsolutePath());
-            return;
-        }
         //
-        // SQLを開いていく
-        System.out.println("creating f=" + targetDb);
-        System.out.println(dbFile.getAbsoluteFile());
-        String url = "jdbc:sqlite:" + dbFile.getAbsolutePath();
-        try (Connection conn = DriverManager.getConnection(url)) {
-            try (Statement stmt = conn.createStatement()) {
-                for (String targetZip : list) {
-                    String targetZipDB = getTargetZipDB(folder,targetZip);
-                    System.out.println("attach f=" + targetZipDB);
-                    // テーブルがなければ生成する
-                    this.createSQL(stmt);
-                    // 統合元 DB を attach
-                    stmt.execute("ATTACH DATABASE '" + targetZipDB + "' AS a");
-                    // myTable を集約
-                    stmt.execute("""
-                            INSERT INTO mytable (key1, key2, key3, key4, win, los)
-                                SELECT key1, key2, key3, key4, win, los FROM a.mytable
-                                WHERE true
-                                ON CONFLICT(key1, key2, key3, key4)
-                                DO UPDATE SET
-                                    win = CASE
-                                              WHEN excluded.win = 1 THEN mytable.win
-                                              ELSE mytable.win + excluded.win
-                                          END,
-                                    los = CASE
-                                              WHEN excluded.los = 1 THEN mytable.los
-                                              ELSE mytable.los + excluded.los
-                                          END;
-                            """);
-                    // detach
-                    stmt.execute("DETACH DATABASE a");
-                }
-            }
-
-        }
-        System.out.println("run over!");
+        // データベース同士を結合する
+        this.attachDatabase(targetDb, list, folder);
     }
 
     /**
@@ -189,13 +137,16 @@ public class A001DBCreate extends MyTimer {
      * ログフォルダにあるファイルを読み込んでDBに押し込む(フォルダ別)
      * @param targetZipFile 対象フォルダ
      * @param conn データベースのコネクション
-     * @param ps データベースのセッション
+     * @param ps1 データベースのセッション
+     * @param ps2 データベースのセッション
      * @param rate 0:レートは考慮しない、1以上:レート以下は無視する
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
     public void runTarget(
-            String targetZipFile, Connection conn, PreparedStatement ps, int rate)
+            String targetZipFile, Connection conn,
+            PreparedStatement ps1, PreparedStatement ps2,
+            int rate)
             throws SQLException, IOException {
         System.out.println("targetZipFile=" + targetZipFile);
         if (checkSkipString(targetZipFile)) {
@@ -203,9 +154,9 @@ public class A001DBCreate extends MyTimer {
         }
         String extension = TableDefine.getExtension(targetZipFile);
         if ("zip".equals(extension)) {
-            runTargetZip(targetZipFile, conn, ps, rate);
+            runTargetZip(targetZipFile, conn, ps1, ps2, rate);
         } else if ("7z".equals(extension)) {
-            runTarget7Z(targetZipFile, conn, ps, rate);
+            runTarget7Z(targetZipFile, conn, ps1, ps2, rate);
         } else {
             throw new IOException("Unsupported extension ex=" + extension);
         }
@@ -215,13 +166,17 @@ public class A001DBCreate extends MyTimer {
      * ログフォルダにあるファイルを読み込んでDBに押し込む(フォルダ別)
      * @param targetZipFile 対象フォルダ
      * @param conn データベースのコネクション
-     * @param ps データベースのセッション
+     * @param ps1 データベースのセッション
+     * @param ps2 データベースのセッション
      * @param rate 0:レートは考慮しない、1以上:レート以下は無視する
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
     public void runTargetZip(
-            String targetZipFile, Connection conn, PreparedStatement ps, int rate)
+            String targetZipFile, Connection conn,
+            PreparedStatement ps1,
+            PreparedStatement ps2,
+            int rate)
             throws SQLException, IOException {
         //
         File file = new File(targetZipFile);
@@ -244,7 +199,7 @@ public class A001DBCreate extends MyTimer {
                 try (InputStream is = zipFile.getInputStream(entry)) {
                     //
                     // 学習のメイン部分
-                    this.runFile(fileName, is, learn, conn, ps, rate);
+                    this.runFile(fileName, is, learn, conn, ps1, ps2, rate);
                 }
             }
         }
@@ -254,13 +209,17 @@ public class A001DBCreate extends MyTimer {
      * ログフォルダにあるファイルを読み込んでDBに押し込む(フォルダ別)
      * @param target7zFile 対象フォルダ
      * @param conn データベースのコネクション
-     * @param ps データベースのセッション
+     * @param ps1 データベースのセッション
+     * @param ps2 データベースのセッション
      * @param rate 0:レートは考慮しない、1以上:レート以下は無視する
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
     public void runTarget7Z(
-            String target7zFile, Connection conn, PreparedStatement ps, int rate)
+            String target7zFile, Connection conn,
+            PreparedStatement ps1,
+            PreparedStatement ps2,
+            int rate)
             throws SQLException, IOException {
         //
         boolean learn = true; // 学習フラグを立てる
@@ -270,21 +229,22 @@ public class A001DBCreate extends MyTimer {
             long fileCount = StreamSupport.stream(sevenZFile.getEntries().spliterator(), false)
                     .count();
             super.setCountMax(fileCount); // カウント設定
+            fileCountSum = 0;
             //
             SevenZArchiveEntry entry;
             while ((entry = sevenZFile.getNextEntry()) != null) {
                 fileCountSum++; // カウントアップ
                 if (entry.isDirectory()) continue;
-
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                //
+                ByteArrayOutputStream bStream = new ByteArrayOutputStream();
                 byte[] tmp = new byte[8192];
                 int n;
                 while ((n = sevenZFile.read(tmp)) > 0) {
-                    baos.write(tmp, 0, n);
+                    bStream.write(tmp, 0, n);
                 }
-                try (InputStream is = new ByteArrayInputStream(baos.toByteArray())) {
+                try (InputStream is = new ByteArrayInputStream(bStream.toByteArray())) {
                     // 学習のメイン部分
-                    this.runFile(entry.getName(), is, learn, conn, ps, rate);
+                    this.runFile(entry.getName(), is, learn, conn, ps1, ps2, rate);
                 }
             }
         }
@@ -304,42 +264,114 @@ public class A001DBCreate extends MyTimer {
      * @param learn true:学習用にデータを読み込む場合(最後勝者が分からないとデータ全捨てします)、
      *              false:データをとにかく吸出したいとき
      * @param conn コネクション
-     * @param ps 学習情報
+     * @param ps1 学習情報
+     * @param ps2 学習情報
      * @param rate レート
      * @throws IOException 例外
      * @throws SQLException SQL例外
      */
     public void runFile(
-            String fileName, InputStream stream, boolean learn, Connection conn, PreparedStatement ps, int rate)
+            String fileName, InputStream stream, boolean learn, Connection conn,
+            PreparedStatement ps1,
+            PreparedStatement ps2,
+            int rate)
             throws IOException,SQLException {
         //
         // ロードする
-        final List<EvalTeTable> evalList = new ArrayList<>();
-        TableDefine.runFile(fileName, stream, evalList, learn, rate);
+        final List<DatabaseTable> evalList = new ArrayList<>();
+        final boolean isCsa = TableDefine.runFile(fileName, stream, evalList, learn, rate);
         if (evalList.isEmpty()) {
             return; // 空なら処理しない
         }
         //
         // 学習する
-        for (EvalTeTable eval : evalList) {
+        final long max = isCsa ? evalList.size() : 1;
+        long turn = -1;
+        for (DatabaseTable eval : evalList) {
+            turn = isCsa ? turn + 1: 0;
             //
             // テーブル更新
-            long[] key = (new TableKey(eval.table)).getKey();
-            ps.setLong(1, key[0]);
-            ps.setLong(2, key[1]);
-            ps.setLong(3, key[2]);
-            ps.setLong(4, key[3]);
-            ps.setLong(5, eval.win);
-            ps.setLong(6, eval.los);
-            ps.addBatch();
+            final long[] key = (new TableKey(eval.table)).getKey();
+            ps1.setLong(1, key[0]);
+            ps1.setLong(2, key[1]);
+            ps1.setLong(3, key[2]);
+            ps1.setLong(4, key[3]);
+            ps1.setLong(5, eval.win);
+            ps1.setLong(6, eval.los);
+            ps1.addBatch();
+            //
+            ps2.setLong(1, key[0]);
+            ps2.setLong(2, key[1]);
+            ps2.setLong(3, key[2]);
+            ps2.setLong(4, key[3]);
+            ps2.setLong(5, turn);
+            ps2.setLong(6, max);
+            ps2.addBatch();
             addBatchCounter++;
             if (addBatchCounterMax < addBatchCounter) {
-                commit(conn, ps); // ある程度いったらコミットする
+                commit(conn, ps1, ps2); // ある程度いったらコミットする
                 addBatchCounter = 0;
             }
         }
         //
         // 途中経過をx分おきに表示する
-        printTimer(fileCountSum, conn, ps);
+        printTimer(fileCountSum, conn, ps1, ps2, fileName);
+    }
+
+    /**
+     * データベース同士を結合する
+     * @param targetDb DB名
+     * @param list 結合するデータベースのリスト
+     * @param folder 配置するフォルダ
+     * @throws SQLException 発生する例外
+     */
+    public void attachDatabase(
+            String targetDb, List<String> list, String folder)
+            throws SQLException {
+        File dbFile = new File(targetDb);
+        if (dbFile.exists()) {
+            System.out.println("skipping f=" + dbFile.getAbsolutePath());
+            return;
+        }
+        System.out.println("creating f=" + targetDb);
+        // SQLを開いていく
+        System.out.println(dbFile.getAbsoluteFile());
+        String url = "jdbc:sqlite:" + dbFile.getAbsolutePath();
+        SQLiteConfig config = new SQLiteConfig();
+        // WAL モードにする // ディスクへの書き込みを高速化
+        config.setJournalMode(SQLiteConfig.JournalMode.WAL);
+        // OSのディスク書き込み完了を待たずに、次の処理へ進む
+        config.setSynchronous(SQLiteConfig.SynchronousMode.OFF);
+        // 一時的な作業データを、ディスクではなくメモリ（RAM）上で処理する
+        config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+        try (Connection conn = DriverManager.getConnection(url,
+                config.toProperties())) {
+            conn.setAutoCommit(false);
+            try (Statement stmt = conn.createStatement()) {
+                this.createSQL(stmt);
+                super.setCountMax(list.size()); // カウント設定
+                fileCountSum = 0;
+                for (String targetZip : list) {
+                    fileCountSum++;
+                    String targetZipDB = getTargetZipDB(folder,targetZip);
+                    System.out.println("attach f=" + targetZipDB);
+                    // テーブルがなければ生成する
+                    // 統合元 DB を attach
+                    stmt.executeUpdate("ATTACH DATABASE '" + targetZipDB + "' AS a");
+                    // myTable を集約
+                    stmt.executeUpdate(ATTACH_DATABASE);
+                    // turnTable を集約
+                    stmt.executeUpdate(ATTACH_TURN_DATABASE);
+                    // 1回ごとにコミットする
+                    conn.commit();
+                    // detach
+                    stmt.executeUpdate("DETACH DATABASE a");
+                    //
+                    printTimer(fileCountSum, null, null, null, targetZip);
+                }
+            }
+            // 念押しで終了コミットを打つ
+            conn.commit();
+        }
     }
 }

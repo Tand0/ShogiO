@@ -8,8 +8,9 @@ import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 
 import com.github.tand0.shogio.engin.SendListener;
+import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 
 import java.util.List;
 
@@ -18,36 +19,23 @@ import java.util.List;
  */
 public class MainViewModel extends ViewModel {
     /**
-     * log area
+     * ログ (最大 20000 文字)
      */
     private final MutableLiveData<String> log = new MutableLiveData<>();
 
-
-    /**
-     * 学習結果の手テーブルのリスト
-     */
-    private final MutableLiveData<List<? extends TeTable>> evalTeTableList = new MutableLiveData<>();
-
-    /** キャンバス用の手テーブル */
-    private final MutableLiveData<TeTable> canvasTeTable = new MutableLiveData<>();
-
-    /**
-     * 手テーブルのリスト
-     */
-    private final MutableLiveData<List<? extends TeTable>> teTableList = new MutableLiveData<>();
-
-    /** ステータス */
+    /** 状態管理 (StatusManager) への要求先 */
     private SendListener status;
 
     /**
      * コンストラクタ
+     * キャンバス用の手テーブルに初期局面を設定する
      */
     public MainViewModel() {
-        this.setCanvasTeTable(new TeTable(new Table(null, 0),0));
+        this.setOldNewTable(new OldNewTable(null, new Table(null, 0)));
     }
     /**
-     * ログを追加する。スレッド考慮しない
-     * @param message message
+     * ログを追加する。どのスレッドから呼んでも良い (UIスレッドの外からの場合は UIスレッドに渡す)
+     * @param message メッセージ
      */
     public void appendLog(String message) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -79,14 +67,6 @@ public class MainViewModel extends ViewModel {
         this.log.setValue(work);
     }
 
-
-    /** 学習結果の手テーブルのリストの取得
-     * @return 手テーブルのリスト
-     */
-    public LiveData<List<? extends TeTable>> getEvalTeTableList() {
-        return this.evalTeTableList;
-    }
-
     /**
      * ログの取得
      * @return ログ
@@ -95,54 +75,129 @@ public class MainViewModel extends ViewModel {
         return this.log;
     }
 
-    /** 手テーブルのリストの取得
-     * @return 手テーブルの知ると
+    /**
+     * 手テーブルのリスト
      */
-    public LiveData<List<? extends TeTable>> getTeTableList() {
-        return this.teTableList;
+    private final MutableLiveData<List<? extends AbstractTable>> kifuList = new MutableLiveData<>();
+
+    /** 手テーブルのリストの取得
+     * @return 手テーブルのリスト (棋譜)
+     */
+    public LiveData<List<? extends AbstractTable>> getKifuList() {
+        return this.kifuList;
     }
 
     /** 手テーブルのリストの更新
      *
-     * @param teTableList 手テーブルのリスト
+     * @param kifuList 手テーブルのリスト (棋譜)
      */
-    public void updateTeTableList(List<TeTable> teTableList) {
-        this.teTableList.postValue(teTableList);
+    public void updateKifuList(List<? extends AbstractTable> kifuList) {
+        setOrPostValue(this.kifuList, kifuList);
+    }
+
+    /**
+     * 学習結果の手テーブルのリスト
+     */
+    private final MutableLiveData<List<? extends AbstractTable>> displayMessage = new MutableLiveData<>();
+
+    /** 学習結果の手テーブルのリストの取得
+     * @return 評価表示用の手テーブルの応答
+     */
+    public LiveData<List<? extends AbstractTable>> getDisplayMessage() {
+        return this.displayMessage;
     }
 
     /** 学習結果の手テーブルのリストの更新
+     * キャンバスを評価表示モードにして、選択位置を先頭に戻す
      *
-     * @param teTableList 手テーブルのリスト
+     * @param displayMessage 評価表示用の手テーブルの応答
      */
-    public void updateEvalTeTableList(List<? extends TeTable> teTableList) {
-        this.evalTeTableList.postValue(teTableList);
+    public void updateDisplayMessage(List<? extends AbstractTable> displayMessage) {
+        // 新しい評価リストが来たときだけ評価表示モードにする
+        // (オブザーバ側で切り替えると、画面回転時の再通知でも切り替わってしまう)
+        this.canvasDisplayMode = 1;
+        this.evalTeTablePos = 0;
+        setOrPostValue(this.displayMessage, displayMessage);
+    }
+
+    /** キャンバスの表示モード (0:通常, 1:評価表示) */
+    private int canvasDisplayMode = 0;
+
+    /** 評価表示で選択している位置 */
+    private int evalTeTablePos = 0;
+
+    /** キャンバスの表示モードの取得
+     * @return 表示モード (0:通常, 1:評価表示)
+     */
+    public int getCanvasDisplayMode() {
+        return this.canvasDisplayMode;
+    }
+
+    /** キャンバスの表示モードの設定
+     * @param canvasDisplayMode 表示モード (0:通常, 1:評価表示)
+     */
+    public void setCanvasDisplayMode(int canvasDisplayMode) {
+        this.canvasDisplayMode = canvasDisplayMode;
+    }
+
+    /** 評価表示で選択している位置の取得
+     * @return 評価表示で選択している位置 (手テーブルのリストの添字)
+     */
+    public int getEvalTeTablePos() {
+        return this.evalTeTablePos;
+    }
+
+    /** 評価表示で選択している位置の設定
+     * @param evalTeTablePos 評価表示で選択している位置 (手テーブルのリストの添字)
+     */
+    public void setEvalTeTablePos(int evalTeTablePos) {
+        this.evalTeTablePos = evalTeTablePos;
+    }
+
+    /** キャンバス用の手テーブル */
+    private final MutableLiveData<OldNewTable> oldNewTable = new MutableLiveData<>();
+
+    /**
+     * キャンバス用の手テーブルの設定
+     * @param canvasTable 移動前と移動後の局面テーブル
+     */
+    public void setOldNewTable(OldNewTable canvasTable) {
+        setOrPostValue(this.oldNewTable, canvasTable);
+    }
+
+    /**
+     * LiveData に値を設定する
+     * UIスレッドからは setValue() ですぐ反映し、それ以外からは postValue() で UIスレッドに渡す
+     * (postValue() は反映が遅れ、連続で呼ぶと最後の値しか届かないため)
+     * @param liveData 設定先
+     * @param value 値
+     * @param <T> 値の型
+     */
+    private static <T> void setOrPostValue(MutableLiveData<T> liveData, T value) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            liveData.setValue(value);
+        } else {
+            liveData.postValue(value);
+        }
     }
 
     /**
      * キャンバス用の手テーブルの取得
-     * @return 手テーブル
+     * @return 移動前と移動後の局面テーブル
      */
-    public LiveData<TeTable> getCanvasTeTable() {
-        return this.canvasTeTable;
-    }
-
-    /**
-     * キャンバス用の手テーブルの設定
-     * @param canvasTeTable 手テーブル
-     */
-    public void setCanvasTeTable(TeTable canvasTeTable) {
-        this.canvasTeTable.postValue(canvasTeTable);
+    public LiveData<OldNewTable> getOldNewTable() {
+        return this.oldNewTable;
     }
 
     /** ステータスの設定
-     * @param status ステータス
+     * @param status 状態管理 (StatusManager) への要求先
      */
     public void setStatus(SendListener status) {
         this.status = status;
     }
 
     /** ステータスの取得
-     * @return ステータス
+     * @return 状態管理 (StatusManager) への要求先
      */
     public SendListener getStatus() {
         return this.status;

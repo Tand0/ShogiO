@@ -1,5 +1,10 @@
 import sqlite3
 from contextlib import closing
+
+# tool/src/main/python を import の検索先に追加
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
 from prop import to_wsl_path
 
 

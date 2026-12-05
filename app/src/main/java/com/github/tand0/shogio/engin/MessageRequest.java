@@ -7,7 +7,7 @@ package com.github.tand0.shogio.engin;
 public abstract class MessageRequest {
     /** 要求する処理の中身
      * @param manager 状態管理
-     * @throws InterruptedException Interrupted Exception
+     * @throws InterruptedException 割り込まれた場合
      */
     public abstract void run(StatusManager manager) throws InterruptedException;
 }

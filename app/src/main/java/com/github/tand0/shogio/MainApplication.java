@@ -17,8 +17,8 @@ public class MainApplication extends Application {
 
     /** プロパティの stream を取る
      *
-     * @return Input Stream
-     * @throws IOException IO Exception
+     * @return プロパティファイルの入力ストリーム
+     * @throws IOException ファイルの読み込みに失敗した場合
      */
     protected InputStream getPropertiesStream() throws IOException{
         return this.getAssets().open(PROPERTIES);
@@ -26,6 +26,9 @@ public class MainApplication extends Application {
     /** コンストラクタ */
     public MainApplication() {
     }
+    /** アプリケーションの生成
+     * プロパティファイルを読み込む (読み込めない場合は空のまま)
+     */
     @Override
     public void onCreate() {
         super.onCreate();
@@ -37,9 +40,9 @@ public class MainApplication extends Application {
     }
     /**
      * プロパティの取得
-     * @param key 名前
+     * @param key プロパティの名前 (PropertyDefine の値)
      * @param defaultValue デフォルト値
-     * @return 結果
+     * @return プロパティの値 (無い場合はデフォルト値)
      */
     public String getString(String key, String defaultValue) {
         if (properties == null) {
@@ -49,10 +52,10 @@ public class MainApplication extends Application {
     }
 
     /**
-     * プロパティの取得
-     * @param key 名前
+     * プロパティの取得 (数値)
+     * @param key プロパティの名前 (PropertyDefine の値)
      * @param defaultValue デフォルト値
-     * @return 結果
+     * @return プロパティの値 (無い場合や数値でない場合はデフォルト値)
      */
     public int getInt(String key, int defaultValue) {
         String string =  getString(key, "" + defaultValue);

@@ -24,7 +24,7 @@ public class XYFlagTest {
         Assert.assertEquals(5, xy.x());
     }
 
-    /** y(teban): 手番0はそのまま、手番1は反転 */
+    /** y(side): 手番0はそのまま、手番1は反転 */
     @Test
     public void testY() {
         XYFlag xy = new XYFlag(0, 4, false);

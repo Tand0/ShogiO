@@ -16,16 +16,18 @@ public class AndFragmentAdapter extends FragmentStateAdapter {
 
     /**
      * コンストラクタ
-     * @param fragmentManager fragment manager
-     * @param lifecycle life cycle
+     * @param fragmentManager フラグメントマネージャ
+     * @param lifecycle ライフサイクル
      */
     public AndFragmentAdapter(FragmentManager fragmentManager, Lifecycle lifecycle) {
         super(fragmentManager, lifecycle);
     }
     /**
-     * create fragment
-     * @param position fragment position
-     * @return fragment
+     * タブの位置に合わせたフラグメントを作る
+     * (0:ログ, 1:設定, 2:指し手, 3:選択, 4:評価)
+     * @param position タブの位置
+     * @return フラグメント
+     * @throws UnsupportedOperationException タブの位置が範囲外の場合
      */
     @NonNull
     @Override
@@ -35,19 +37,19 @@ public class AndFragmentAdapter extends FragmentStateAdapter {
         } else if (position == 1) {
             return new AndSettingFragment();
         } else if (position == 2) {
-            return new AndTurnFragment();
+            return new AndTurnListFragment();
         } else if (position == 3) {
             return new AndButtonFragment();
         } else if (position == 4) {
-            return new AndEvalFragment();
+            return new AndEvalListFragment();
         }
         throw new java.lang.UnsupportedOperationException("createFragment");
     }
 
     /** タブに出力する文字のID
      *
-     * @param position fragment position
-     * @return string id
+     * @param position タブの位置
+     * @return タブに出力する文字列のリソース ID
      */
     public int getText(int position) {
         if (position == 0) {
@@ -63,8 +65,8 @@ public class AndFragmentAdapter extends FragmentStateAdapter {
         }
     }
     /**
-     * get item count
-     * @return item count
+     * タブの数の取得
+     * @return タブの数
      */
     @Override
     public int getItemCount() {

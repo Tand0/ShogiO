@@ -26,6 +26,10 @@ public class AndLogFragment extends Fragment {
         super(R.layout.fragment_log);
     }
 
+    /**
+     * フラグメントの生成
+     * @param savedInstanceState 再生成時に保存された状態 (初回は null)
+     */
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -34,6 +38,12 @@ public class AndLogFragment extends Fragment {
     /** ログオブザーバ */
     private Observer<String> logObserver;
 
+    /**
+     * View の生成後の処理
+     * ログが更新されたら表示して、最下部までスクロールするオブザーバを登録する
+     * @param view onCreateView() で生成された View
+     * @param savedInstanceState 再生成時に保存された状態 (初回は null)
+     */
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
@@ -50,6 +60,10 @@ public class AndLogFragment extends Fragment {
         };
         viewModel.getLog().observe(getViewLifecycleOwner(), logObserver);
     }
+    /**
+     * View の破棄
+     * ログオブザーバを解除する
+     */
     @Override
     public void onDestroyView() {
         super.onDestroyView();

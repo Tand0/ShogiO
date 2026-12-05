@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import kotlin.jvm.functions.Function2;
+import kotlin.jvm.functions.Function1;
 
 /**
  * 局面情報検索
@@ -60,11 +60,11 @@ import kotlin.jvm.functions.Function2;
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  *4| 79koma| 78koma| 77koma| 76koma| 75koma| 74koma| 73koma| 72koma| 71koma| 70koma| 69koma| 68koma| 67koma| 66koma| 65koma| 64koma|
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- *5|t|-|senOuX |senOuX |goteOuX|goteOuY|           |- l -|- L -|- n -|- N -|- s -|- S -|- g -|- G -|- b -|- B -|- r -|- R -| 80koma|
+ *5|                       | --- p --- |- l -|- n -|- s -|- g -|- b -|- r -| --- P --- |- L -|- N -|- S -|- G -|- B -|- R -| 80koma|
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  *6| sen  bit board 63--0                                                                                                          |
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- *7| --- p --- | --- p --- |                               | gote  bit board 80--64        | sen  bit board 80--64                 |
+ *7|t|-|senOuX |senOuX |goteOuX|goteOuY|                   | gote  bit board 80--64        | sen  bit board 80--64                 |
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  *8| gote bit board 63--0                                                                                                          |
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
@@ -90,75 +90,90 @@ import kotlin.jvm.functions.Function2;
 public class Table implements Comparable<Table> {
 
     /** 局面情報 */
-    private final long[] vanmen = new long[B_MAX];
+    private final long[] vanmen;
 
     /** 初期化しないテーブルを特別に作る
-      * @return 初期化されたテーブル
+      * @return 局面データがすべて 0 の局面テーブル
      */
-    static Table createNullTable() {
+    public static Table createNullTable() {
         return new Table();
+    }
+
+    /** コンストラクタ(局面データで復元)
+     * 渡された配列はコピーせずにそのまま使う
+     * @param undo 局面データ
+     */
+    public Table(long[] undo) {
+        this.vanmen = undo;
+        hashValid = false;
     }
 
     /** 次の手番(中身が空なのでコピーしないといけない)
      */
     private Table() {
+        this.vanmen = new long[B_MAX];
+        hashValid = false;
     }
     /** 次の手番
-     * @param old 一手前の局面
-     * @param te 指す手
+     * 一手前の局面テーブルに指し手を適用した局面テーブルを作る。
+     * old が null の場合は平手の初期局面を作る。
+     * te が WIN / LOS の場合は一手前の局面テーブルをそのままコピーする。
+     * @param old 一手前の局面テーブル (null の場合は初期局面)
+     * @param te 指し手
      */
     public Table(Table old, int te) {
+        this();
         if (old == null) {
             this.setSide(0);// 次が先手なので後手にしておく
             //
             // 後手
-            setKoma(pl, 0, 0);
-            setKoma(pn,2 - 1, 0);
-            setKoma(ps,3 - 1, 0);
-            setKoma(pg,4 - 1, 0);
-            setKoma(pk,5 - 1, 0);
-            setKoma(pg,6 - 1, 0);
-            setKoma(ps,7 - 1, 0);
-            setKoma(pn,8 - 1, 0);
-            setKoma(pl,9 - 1, 0);
+            setKoma(pl, 0);
+            setKoma(pn,2 - 1);
+            setKoma(ps,3 - 1);
+            setKoma(pg,4 - 1);
+            setKoma(pk,5 - 1);
+            setKoma(pg,6 - 1);
+            setKoma(ps,7 - 1);
+            setKoma(pn,8 - 1);
+            setKoma(pl,9 - 1);
             //
-            setKoma(pb,2 - 1, 2 - 1);
-            setKoma(pr,8 - 1, 2 - 1);
+            setKoma(pb,2 - 1 + B_MAX);
+            setKoma(pr,8 - 1 + B_MAX);
             //;
-            setKoma(pp, 0, 3 - 1);
-            setKoma(pp,2 - 1, 3 - 1);
-            setKoma(pp,3 - 1, 3 - 1);
-            setKoma(pp,4 - 1, 3 - 1);
-            setKoma(pp,5 - 1, 3 - 1);
-            setKoma(pp,6 - 1, 3 - 1);
-            setKoma(pp,7 - 1, 3 - 1);
-            setKoma(pp,8 - 1, 3 - 1);
-            setKoma(pp,9 - 1, 3 - 1);
+            setKoma(pp, (3 - 1) * B_MAX);
+            setKoma(pp,2 - 1 + (3 - 1) * B_MAX);
+            setKoma(pp,3 - 1 + (3 - 1) * B_MAX);
+            setKoma(pp,4 - 1 + (3 - 1) * B_MAX);
+            setKoma(pp,5 - 1 + (3 - 1) * B_MAX);
+            setKoma(pp,6 - 1 + (3 - 1) * B_MAX);
+            setKoma(pp,7 - 1 + (3 - 1) * B_MAX);
+            setKoma(pp,8 - 1 + (3 - 1) * B_MAX);
+            setKoma(pp,9 - 1 + (3 - 1) * B_MAX);
             //
             //
             // 先手
-            setKoma(pL, 0, 9 - 1);
-            setKoma(pN,2 - 1, 9 - 1);
-            setKoma(pS,3 - 1, 9 - 1);
-            setKoma(pG,4 - 1, 9 - 1);
-            setKoma(pK,5 - 1, 9 - 1);
-            setKoma(pG,6 - 1, 9 - 1);
-            setKoma(pS,7 - 1, 9 - 1);
-            setKoma(pN,8 - 1, 9 - 1);
-            setKoma(pL,9 - 1, 9 - 1);
+            setKoma(pL, (9 - 1) * B_MAX);
+            setKoma(pN,2 - 1 + (9 - 1) * B_MAX);
+            setKoma(pS,3 - 1 + (9 - 1) * B_MAX);
+            setKoma(pG,4 - 1 + (9 - 1) * B_MAX);
+            setKoma(pK,5 - 1 + (9 - 1) * B_MAX);
+            setKoma(pG,6 - 1 + (9 - 1) * B_MAX);
+            setKoma(pS,7 - 1 + (9 - 1) * B_MAX);
+            setKoma(pN,8 - 1 + (9 - 1) * B_MAX);
+            setKoma(pL,9 - 1 + (9 - 1) * B_MAX);
             //
-            setKoma(pB,8 - 1, 8 - 1);
-            setKoma(pR,2 - 1, 8 - 1);
+            setKoma(pB,8 - 1 + (8 - 1) * B_MAX);
+            setKoma(pR,2 - 1 + (8 - 1) * B_MAX);
             //
-            setKoma(pP, 0, 7 - 1);
-            setKoma(pP,2 - 1, 7 - 1);
-            setKoma(pP,3 - 1, 7 - 1);
-            setKoma(pP,4 - 1, 7 - 1);
-            setKoma(pP,5 - 1, 7 - 1);
-            setKoma(pP,6 - 1, 7 - 1);
-            setKoma(pP,7 - 1, 7 - 1);
-            setKoma(pP,8 - 1, 7 - 1);
-            setKoma(pP,9 - 1, 7 - 1);
+            setKoma(pP, (7 - 1) * B_MAX);
+            setKoma(pP,2 - 1 + (7 - 1) * B_MAX);
+            setKoma(pP,3 - 1 + (7 - 1) * B_MAX);
+            setKoma(pP,4 - 1 + (7 - 1) * B_MAX);
+            setKoma(pP,5 - 1 + (7 - 1) * B_MAX);
+            setKoma(pP,6 - 1 + (7 - 1) * B_MAX);
+            setKoma(pP,7 - 1 + (7 - 1) * B_MAX);
+            setKoma(pP,8 - 1 + (7 - 1) * B_MAX);
+            setKoma(pP,9 - 1 + (7 - 1) * B_MAX);
         } else {
             System.arraycopy(old.vanmen, 0, vanmen, 0, vanmen.length);
             if ((te != TableDefine.WIN) && (te != TableDefine.LOS)) {
@@ -176,9 +191,11 @@ public class Table implements Comparable<Table> {
     /**
      * sfen形式の文字列を Table に変える
      * sfen lnsgk1snl/1r4gb1/p1ppppppp/9/1p5P1/2P6/PP1PPPP1P/1B5R1/LNSGKGSNL b - 7
+     * 形式が不正な場合は局面データがすべて 0 の局面テーブルになる。
      * @param sfn  sfen形式の文字列
      */
     public Table(String sfn) {
+        this();
         String[] split = sfn.split(" ");
         if ((split.length < 4) || (!split[0].equals("sfen"))) {
             return; // 不明なので初期局面を入れる
@@ -216,9 +233,11 @@ public class Table implements Comparable<Table> {
                 byte koma = addNariKoma(TableDefine.getUsiKomaToKoma(at), nariFlag);
                 nariFlag = 0;
                 // コマを配置する
-                this.setKoma(koma, x, y);
+                this.setKoma(koma, x + y * B_MAX);
                 //  後手の持ちコマを１つ減らす
-                this.setTegoma(koma, 1, Math.max(0, this.getTegoma(koma, 1) - 1));
+                if (getKomaOnly(koma) != pK ) {
+                    this.setTegoma(koma, 1, Math.max(0, this.getTegoma(koma, 1) - 1));
+                }
             }
         }
         target = split[3]; // 持ちコマ
@@ -257,8 +276,8 @@ public class Table implements Comparable<Table> {
         this.endForCSAProtocol();
     }
 
-    /** クローンを作る
-     * @return Tableのデータ
+    /** 局面データのコピーを作る
+     * @return 局面データのコピー
      */
     public long[] createUndo() {
         final long[] undo = new long[B_MAX];
@@ -266,18 +285,18 @@ public class Table implements Comparable<Table> {
         return undo;
     }
 
-    /** クローンを作る
-     * @param undo テーブルのデータ
-     */
-    public void setUndo(long[] undo) {
-        System.arraycopy(undo, 0, this.vanmen, 0, this.vanmen.length);
+    /** 局面データをすべて 0 にする (createNullTable() と同じ状態にする) */
+    private void clearAll() {
+        hashValid = false; // 中身が変わるのでハッシュ値をクリア
+        Arrays.fill(this.vanmen, 0L);
     }
 
-    /** コンストラクタ(テーブルで復元)
-     * @param undo テーブルのデータ
+    /** 局面データを復元する(配列の中身をコピーする)
+     * @param undo 局面データ
      */
-    public Table(long[] undo) {
-        setUndo(undo);
+    public void setUndo(long[] undo) {
+        hashValid = false; // 中身が変わるのでハッシュ値をクリア
+        System.arraycopy(undo, 0, this.vanmen, 0, this.vanmen.length);
     }
 
     /** 持ち駒を除いた盤面は同じか？
@@ -292,91 +311,114 @@ public class Table implements Comparable<Table> {
                 && (((this.vanmen[2] ^ table.vanmen[2])) == 0)
                 && (((this.vanmen[3] ^ table.vanmen[3])) == 0)
                 && (((this.vanmen[4] ^ table.vanmen[4])) == 0)
-                && (((this.vanmen[5] ^ table.vanmen[5]) & 0x800000000000000FL) == 0)
+                && (((this.vanmen[5] ^ table.vanmen[5]) & 0x000000000000000FL) == 0)
                 && (((this.vanmen[6] ^ table.vanmen[6])) == 0)
-                && (((this.vanmen[7] ^ table.vanmen[7]) & 0x000FFFFFFFFFFFFFL) == 0)
+                && (((this.vanmen[7] ^ table.vanmen[7]) & 0x8000000FFFFFFFFFL) == 0)
                 && (((this.vanmen[8] ^ table.vanmen[8])) == 0);
     }
 
+    /** 局面テーブルを比較する
+     * ハッシュコードで比較し、同じ場合は局面データで比較する
+     * @param x 比較対象の局面テーブル
+     * @return 小さい場合は負、同じ場合は 0、大きい場合は正
+     */
     @Override
-    public int compareTo(Table o) {
-        return Arrays.compare(this.vanmen, o.vanmen);
+    public int compareTo(Table x) {
+        if (x == this) {
+            return 0;
+        }
+        int hashA = this.hashCode();
+        int hashX = x.hashCode();
+        return (hashA != hashX) ?
+                Integer.compare(hashA, hashX): // hashで差異がある (引き算はオーバーフローするので使わない)
+                Arrays.compare(this.vanmen, x.vanmen);  // hashで差異がない
     }
 
-    /** クローンを取得する */
+    /** クローンを取得する
+     * @return 局面データをコピーした局面テーブル
+     */
     @SuppressWarnings("CloneDoesntCallSuperClone")
     @Override
     public @NotNull Table clone() {
         return new Table(createUndo());
     }
 
-    /** 同じ局面か？(評価値と差し手は無視する
+    /** 同じ局面か？(評価値と指し手は無視する)
+     * @param x 比較対象
+     * @return true:同じ、 false:同じでない
      */
     @Override
-    public boolean equals(Object anObject) {
-        return (anObject instanceof Table table)
-                && (this.vanmen[0] == table.vanmen[0])
-                && (this.vanmen[1] == table.vanmen[1])
-                && (this.vanmen[2] == table.vanmen[2])
-                && (this.vanmen[3] == table.vanmen[3])
-                && (this.vanmen[4] == table.vanmen[4])
-                && (this.vanmen[5] == table.vanmen[5])
-                && (this.vanmen[6] == table.vanmen[6])
-                && (this.vanmen[7] == table.vanmen[7])
-                && (this.vanmen[8] == table.vanmen[8]);
+    public boolean equals(Object x) {
+        return (x == this)
+                || ((x instanceof Table table)
+                && (this.hashCode() == table.hashCode()) // まずここで引っかかって落ちるはず
+                && Arrays.equals(this.vanmen, table.vanmen));
     }
+
+    /** ハッシュデータ本体 */
+    private int hashData;
+
+    /** true: hashData が有効 (Integer のボクシングを避けるためフラグで管理する) */
+    private boolean hashValid;
 
     /**ハッシュコード
      * @return ハッシュコード
      */
     @Override
     public int hashCode() {
-        return Arrays.hashCode(vanmen);
+        if (!hashValid) {
+            hashData = Arrays.hashCode(vanmen);
+            hashValid = true;
+        }
+        return hashData;
     }
 
     /**
      * 手番を設定する
      *
-     * @param side 先手=0, 後手=1
+     * @param side 手番 (0:先手, 1:後手)
      */
     public void setSide(int side) {
-        vanmen[5] = (vanmen[5] & (~0x8000000000000000L)) | ( ((long)side) << 63);
+        hashValid = false; // ハッシュ値をクリア
+        vanmen[7] = (vanmen[7] & (~0x8000000000000000L)) | ( ((long)side) << 63);
     }
 
     /**
      * 手番を取得する
      *
-     * @return 先手=0, 後手=1
+     * @return 手番 (0:先手, 1:後手)
      */
     public int getSide() {
-        return (vanmen[5] & 0x8000000000000000L) == 0 ? 0 : 1;
+        return (vanmen[7] & 0x8000000000000000L) == 0 ? 0 : 1;
     }
 
     /** x,yの位置にコマを移動する
+     * 取ったコマは手ゴマに加え、最後に手番を入れ替える
      *
      * @param koma コマ
-     * @param oldX 打つ前の位置、手ゴマから出す場合は BEAT
-     * @param oldY 打つ前の位置、手ゴマから出す場合は BEAT
-     * @param newX 打つ先の位置
-     * @param newY 打つ先の位置
+     * @param oldX 移動前の x 位置 (手ゴマから打つ場合は BEAT)
+     * @param oldY 移動前の y 位置 (手ゴマから打つ場合は BEAT)
+     * @param newX 移動先の x 位置
+     * @param newY 移動先の y 位置
      */
-    protected void moveKoma(byte koma, int oldX, int oldY, int newX, int newY) {
+    public void moveKoma(byte koma, int oldX, int oldY, int newX, int newY) {
         int side = this.getSide();
+        int newPos = (newY * B_MAX) + newX;
         if (oldX == BEAT) {
             // 打った
             int now = getTegoma(koma, side) ;
             this.setTegoma(koma, side, Math.max(0, now - 1));
         } else {
             // 単なる移動だ
-            this.setKoma(pNull,oldX, oldY);
-            byte newKomaOnly = getKomaOnly(getKoma(newX, newY)); // 成っていたらいたら戻す
+            this.setKoma(pNull, oldX + oldY * B_MAX);
+            byte newKomaOnly = getKomaOnly(getKoma(newPos)); // 成っていたらいたら戻す
             if (newKomaOnly != pNull) {
                 int now = getTegoma(newKomaOnly, side);
                 this.setTegoma(newKomaOnly, side, now + 1);
             }
         }
         koma = addSideKoma(koma, side);
-        this.setKoma(koma, newX, newY);
+        this.setKoma(koma, newPos);
         this.setSide(1 - side);
     }
 
@@ -393,7 +435,7 @@ public class Table implements Comparable<Table> {
     /**
      * コマに成り属性があるかチェックする
      * @param koma コマ
-     * @return 成ったコマ
+     * @return true:成っている、 false:成っていない
      */
     public static boolean isNariKoma(byte koma) {
         return pK < (koma & 0x1F);
@@ -402,35 +444,36 @@ public class Table implements Comparable<Table> {
     /**
      * コマの先手／後手をチェックする
      * @param koma コマ
-     * @return side (0:先手, 1:後手)
+     * @return 手番 (0:先手, 1:後手)
      */
     public static int isSideKoma(byte koma) {
         return (koma / 0x20) & 0x1;
     }
 
     /**
-     * コマを設定する
+     * コマに先手と後手情報を追加する
      * @param koma コマ
-     * @return 0:先手, 1:後手
+     * @param side 手番 (0:先手, 1:後手)
+     * @return 手番の情報を付けたコマ
      */
     public static byte addSideKoma(byte koma, int side) {
-        return (byte) (side == 0? removeSideKoma(koma) : (0x20 | koma));
+        return (byte) (side == 0? getKomaNari(koma) : (0x20 | koma));
     }
 
     /**
      * コマから先手／後手のみ削除し、成り情報を残したコマを得る
      * @param koma コマ
-     * @return 0:先手, 1:後手
+     * @return 手番の情報を削除したコマ
      */
-    public static byte removeSideKoma(byte koma) {
+    public static byte getKomaNari(byte koma) {
         return (byte) (koma & 0x1F);
     }
 
     /**
      * コマに成り属性を付け加える。または消す
      * @param koma コマ
-     * @param flag 0:成り属性を付けない。1: 成り属性を付ける
-     * @return 成ったコマ
+     * @param flag 0:成り属性を消す。1: 成り属性を付ける
+     * @return 成り属性を付けた、または消したコマ
      */
     public static byte addNariKoma(byte koma, int flag) {
         if (flag == 0) {
@@ -453,13 +496,14 @@ public class Table implements Comparable<Table> {
     }
 
     /** x,yの位置にコマを配置する
+     * ビットボードと王の位置も合わせて更新する
      *
      * @param koma コマ
-     * @param x 配置する先
-     * @param y 配置する先
+     * @param pos 盤面の位置 (x + y * B_MAX)
      */
-    public void setKoma(byte koma, int x, int y) {
-        int pos = (y * B_MAX) + x;
+    public void setKoma(byte koma, int pos) {
+        hashValid = false; // ハッシュ値をクリア
+        //
         int side = (koma >>> 5) & 1;
         long newKoma = koma & 0x1F;
         //
@@ -483,19 +527,16 @@ public class Table implements Comparable<Table> {
         // 王の位置更新
         if (newKoma == TableDefine.pK) {
             int mv = (side == 0) ? 54 : 46;
-            vanmen[5] = (vanmen[5] & ~(0xFFL << mv)) | ((long)pos << mv);
+            vanmen[7] = (vanmen[7] & ~(0xFFL << mv)) | ((long)pos << mv);
         }
     }
 
     /** x,yの位置にあるコマを確認する
      *
-     * @param x 配置元の位置
-     * @param y 配置元の位置
-     * @return コマ
+     * @param pos 盤面の位置 (x + y * B_MAX)
+     * @return 手番の情報を付けたコマ (コマがない場合は pNull)
      */
-    public byte getKoma(int x, int y) {
-        // コマの種類を確認する
-        final int pos = y * B_MAX + x;
+    public byte getKoma(int pos) {
         //
         // 位置の4bitを取り出す（乗算削減）
         final int idx = pos >> 4;          // pos / 16
@@ -520,7 +561,7 @@ public class Table implements Comparable<Table> {
      * @return CSA文字
      */
     public static String getKomaToString(byte koma) {
-        koma = getKomaOnly(koma);
+        koma = getKomaNari(koma);  // 先後フラグだけ消す (成り情報は残す)
         return switch (koma) {
             case pP -> "FU";  // 歩
             case pL -> "KY";  // 香
@@ -544,10 +585,10 @@ public class Table implements Comparable<Table> {
     /** コマを 漢字に変換
      *
      * @param koma コマ
-     * @return CSA文字
+     * @return 漢字の文字列
      */
     public static String getKomaToKanji(byte koma) {
-        koma = getKomaOnly(koma);
+        koma = getKomaNari(koma);
         return switch (koma) {
             case pP -> "歩";// 歩
             case pL -> "香";// 香
@@ -568,36 +609,43 @@ public class Table implements Comparable<Table> {
         };
     }
 
-    /** CSA文字をコマに変換
-     *
-     * @param komaString CSA文字
+    /** CSA文字をコマに変換。
+     * 速度高速化のためにcharで渡します
+     * @param ch1 CSA文字。１文字目
+     * @param ch2 CSA文字。２文字目
      * @return コマ
      */
-    public static byte changeStringToKoma(String komaString) {
-        return switch (komaString.toUpperCase()) {
-            case "FU" -> pP;
-            case "KY" -> pL;// 香
-            case "KE" -> pN;// 桂
-            case "GI" -> pS;// 銀
-            case "KI" -> pG;// 金
-            case "KA" -> pB;// 角
-            case "HI" -> pR;// 飛
-            case "OU" -> pK;// 玉
-            case "TO" -> Table.addNariKoma(pP);// と
-            case "NY" -> Table.addNariKoma(pL);// 香成
-            case "NK" -> Table.addNariKoma(pN);// 桂成
-            case "NG" -> Table.addNariKoma(pS);// 銀成
-            case "UM" -> Table.addNariKoma(pB);// 馬
-            case "RY" -> Table.addNariKoma(pR);// 竜
+    public static byte changeStringToKoma(char ch1, char ch2) {
+        return switch (ch1) {
+            case 'F' -> pP;  // 歩
+            case 'K' -> switch (ch2) {
+                case 'Y' -> pL;  // 香
+                case 'E' -> pN;  // 桂
+                case 'I' -> pG;  // 銀
+                case 'A' -> pB;  // 角
+                default -> pNull;
+            };
+            case 'G' -> pS;  // 銀
+            case 'H' -> pR;  // 飛
+            case 'O' -> pK;  // 玉
+            case 'T' -> Table.addNariKoma(pP);// と
+            case 'N' -> switch (ch2) {
+                case 'Y' -> Table.addNariKoma(pL);  // 香成
+                case 'K' -> Table.addNariKoma(pN);  // 桂成
+                case 'G' -> Table.addNariKoma(pS);  // 銀成
+                default -> pNull;
+            };
+            case 'U' -> Table.addNariKoma(pB);// 馬
+            case 'R' -> Table.addNariKoma(pR);// 竜
             default -> pNull;
         };
     }
 
 
-    /** 変更する
+    /** 指し手を CSA 形式の文字列に変換する (例: +7776FU)
      *
-     * @param te 手
-     * @return CSA文字
+     * @param te 指し手
+     * @return CSA 形式の文字列 (LOS / WIN の場合は STRING_LOS / STRING_WIN)
      */
     public static String changeTeIntToString(int te) {
         if (te == TableDefine.LOS) { // 次に指す手がない
@@ -625,16 +673,16 @@ public class Table implements Comparable<Table> {
         return buff.toString();
     }
 
-    /** 変更する
+    /** 指し手を漢字の文字列に変換する (例: 先手▲７六歩＿)
      *
-     * @param te 手
-     * @return CSA文字
+     * @param te 指し手
+     * @return 漢字の文字列 (LOS / WIN の場合は STRING_LOS / STRING_WIN)
      */
     public static String changeTeIntToKangiString(int te) {
         if (te == TableDefine.LOS) { // 次に指す手がない
-            return "%TORYO";
+            return STRING_LOS;
         } else if (te == TableDefine.WIN) { // 入玉勝ち
-            return "%KACHI";
+            return STRING_WIN;
         }
         int index;
         StringBuilder buff = new StringBuilder();
@@ -657,17 +705,18 @@ public class Table implements Comparable<Table> {
         }
         return buff.toString();
     }
-    /** 変更する
+    /** CSA 形式の文字列を指し手に変換する
      *
-     * @param csaTe CSA文字
-     * @return 手
+     * @param csaTe CSA 形式の指し手の文字列 (例: +7776FU)
+     * @return 指し手 (7文字未満の場合は 0)
      */
     public static int changeTeStringToInt(String csaTe) {
         if (csaTe.length() < 7) {
             return 0;
         }
         int side = csaTe.charAt(0) == '+' ? 0 : 1;
-        String komaString = csaTe.substring(5, 7);
+        char komaCh1 = csaTe.charAt(5);
+        char komaCh2 = csaTe.charAt(6);
         int oldX = csaTe.charAt(1);
         int oldY = csaTe.charAt(2);
         if (oldY == '0') {
@@ -679,14 +728,14 @@ public class Table implements Comparable<Table> {
         }
         int newX = csaTe.charAt(3) - '1';
         int newY = csaTe.charAt(4) - '1';
-        byte koma = Table.changeStringToKoma(komaString);
+        byte koma = Table.changeStringToKoma(komaCh1, komaCh2);
         byte nextKoma = addSideKoma(koma, side);
         return changeTeToInt(nextKoma, oldX, oldY, newX, newY);
     }
-    /** 変更する。
+    /** CSA 形式の文字列から消費時間を取り出す。
      * 入力を -3333FU,T12 としたとき、12秒になる。
-     * @param csaTe CSA文字
-     * @return 経過時間
+     * @param csaTe CSA 形式の指し手の文字列 (例: +7776FU)
+     * @return 経過時間 (秒)。取り出せない場合は 0
      */
     public static int changeTeStringToTime(String csaTe) {
         final Pattern pattern = Pattern.compile(",T(\\d+)");
@@ -707,66 +756,66 @@ public class Table implements Comparable<Table> {
         return time;
     }
 
-    /** 変更する
+    /** コマと移動元・移動先から指し手を作る
      *
      * @param koma コマ
-     * @param oldX 移動前x、打つ場合は BEAT
-     * @param oldY 移動前y
-     * @param newX 移動後x
-     * @param newY 移動後y
-     * @return 手
+     * @param oldX 移動前の x 位置 (手ゴマから打つ場合は BEAT)
+     * @param oldY 移動前の y 位置 (手ゴマから打つ場合は BEAT)
+     * @param newX 移動先の x 位置
+     * @param newY 移動先の y 位置
+     * @return 指し手
      */
     public static int changeTeToInt(byte koma, int oldX, int oldY, int newX, int newY) {
         return oldY | (oldX << 6) | (newY << (6 * 2)) | (newX << (6 * 3)) | (koma << (6 * 4));
     }
 
     /**
-     * 手から oldY を取得する
-     * @param te 手
-     * @return old Y
+     * 指し手から oldY を取得する
+     * @param te 指し手
+     * @return 移動前の y 位置 (手ゴマから打つ場合は BEAT)
      */
     public static int changeTeToOldY(int te) {
         return te & 0x1F;
     }
 
     /**
-     * 手から oldX を取得する
-     * @param te 手
-     * @return old X
+     * 指し手から oldX を取得する
+     * @param te 指し手
+     * @return 移動前の x 位置 (手ゴマから打つ場合は BEAT)
      */
     public static int changeTeToOldX(int te) {
         return (te >>> 6) & 0x1F;
     }
 
     /**
-     * 手から newY を取得する
-     * @param te 手
-     * @return new Y
+     * 指し手から newY を取得する
+     * @param te 指し手
+     * @return 移動先の y 位置
      */
     public static int changeTeToNewY(int te) {
         return (te >>> (6 * 2)) & 0x1F;
     }
 
     /**
-     * 手から newX を取得する
-     * @param te 手
-     * @return new X
+     * 指し手から newX を取得する
+     * @param te 指し手
+     * @return 移動先の x 位置
      */
     public static int changeTeToNewX(int te) {
         return (te >>> (6 * 3)) & 0x1F;
     }
 
     /**
-     * 手からコマを取得する
-     * @param te 手
-     * @return コマ
+     * 指し手からコマを取得する
+     * @param te 指し手
+     * @return 手番の情報を付けたコマ
      */
     public static byte changeTeToKoma(int te) {
         return (byte) ((te >>> (6 * 4)) & 0x3F);
     }
 
     /** 手コマの合計を数える
-     * @param side 手番
+     * @param side 手番 (0:先手, 1:後手)
      * @return 手コマの数
      */
     public int getTegomaNum(int side) {
@@ -782,77 +831,131 @@ public class Table implements Comparable<Table> {
     /** 手ゴマの数を取得する
      *
      * @param koma コマ
-     * @param side 手番
+     * @param side 手番 (0:先手, 1:後手)
      * @return 手ゴマの数
      */
     public int getTegoma(byte koma, int side) {
         koma = getKomaOnly(koma);
-        return (int) ((koma == pP) ?
-                (vanmen[7] >>> (52 + (side*6))) & 0x3FL:
-                ((vanmen[5] >>> (4 + ((koma - 2)*2 + side) * 3))) & 0x7L);
+        if (koma == pK) {
+            return 0;
+        }
+        long mask = (koma == pP) ? 0x1FL: 0x7L;
+        int pos = ((koma-pP) * 3) + ((koma == pP) ? 0: 3) + (side*24) + 4;
+        return (int) ((vanmen[5] >>> pos) & mask);
     }
 
     /** 手ゴマをセットする
      *
      * @param koma コマ
-     * @param side 手番
+     * @param side 手番 (0:先手, 1:後手)
      * @param now 手ゴマの数
      */
     public void setTegoma(byte koma, int side, int now) {
+        hashValid = false; // ハッシュ値をクリア
         koma = getKomaOnly(koma);
-        if (koma == pP) {
-            int pos = 52 + (side*6);
-            vanmen[7] = (vanmen[7] & ~(0x3FL << pos)) | ((now & 0x3FL) << pos);
+        if (koma == pK) {
+            return;
+        }
+        long mask = (koma == pP) ? 0x1FL: 0x7L;
+        int pos = ((koma-pP) * 3) + ((koma == pP) ? 0: 3) + (side*24) + 4;
+        vanmen[5] = (vanmen[5] & ~(mask << pos)) | ((now & mask) << pos);
+    }
+
+    /** 次に持っている手ゴマの種類を取得する
+     * koma より後ろの種類で、手ゴマが 1 枚以上あるものを返す
+     *
+     * @param koma 現在のコマ (pNullの時は最初から探す)
+     * @param side 手番 (0:先手, 1:後手)
+     * @return 次の手ゴマのコマ (もう無い場合は pK)
+     */
+    public byte iterateTegoma(byte koma, int side) {
+        koma++;
+        int pos = ((koma-pP) * 3) + ((koma == pP) ? 0: 3) ;
+        int x = Long.numberOfTrailingZeros(vanmen[5] >>> (pos + (side*24) + 4)) + pos;
+        //
+        int y = (~((23 - x) >> 31) & (x / 3)) + (((23 - x) >>> 31) << 3);
+        return (byte) Math.max(1, y);
+    }
+
+    /** 先手と後手のコマがあるマスのbitboardの取得
+     * @param bitboard 先手と後手のコマがあるマスのbitboard
+     */
+    public void occupiedBoard(long[] bitboard) {
+        bitboard[0] = occupiedLo();
+        bitboard[1] = occupiedHi();
+    }
+
+
+    /** 先手と後手のコマがあるマス 下位64bit (配列を作らない版)
+     * @return コマがあるマスの bit
+     */
+    long occupiedLo() {
+        return vanmen[6] | vanmen[8];
+    }
+
+    /** 先手と後手のコマがあるマス 上位17bit (配列を作らない版)
+     * @return コマがあるマスの bit
+     */
+    long occupiedHi() {
+        return (vanmen[7] | (vanmen[7] >>> 18)) & 0x1FFFFL;
+    }
+
+
+    /** bitboard を取得する
+     * @param bitboard ビットボード
+     * @param side 手番 (0:先手, 1:後手)
+     */
+    public void getBitboard(long[] bitboard, int side) {
+        if (side == 0) {
+            this.getBitboardBlack(bitboard);
         } else {
-            int pos = (4 + ((koma -2)*2 + side)*3);
-            vanmen[5] = (vanmen[5] & ~(0x7L << pos)) | ((now & 0x7L)<< pos);
+            this.getBitboardWhite(bitboard);
         }
     }
 
     /** 先手のビットボードを取得する
-     * @return 先手のビットボード
+     * @param board ビットボード
      */
-    public long[] getBitboardBlack() {
-        long[] board = new long[2];
+    public void getBitboardBlack(long[] board) {
         board[0] = vanmen[6];
         board[1] = vanmen[7] & 0x3FFFFL;
-        return board;
     }
 
     /** 後手のビットボードを取得する
-     * @return 後手のビットボード
+     * @param board 後手のビットボード
      */
-    public long[] getBitboardWhite() {
-        long[] board = new long[2];
+    public void getBitboardWhite(long[] board) {
         board[0] = vanmen[8];
         board[1] = (vanmen[7] >>> 18) & 0x3FFFFL;
-        return board;
     }
     /**
-     *  先手王x の取得
-     * @return 先手王x
+     *  先手の王の位置の取得
+     * @return 先手の王の盤面の位置 (x + y * B_MAX)
      */
     public int getSenteOu() {
-        return (int) ((vanmen[5] >>> 54) & 0b11111111L);
+        return (int) ((vanmen[7] >>> 54) & 0b11111111L);
     }
     /**
-     * 後手王yの取得
-     * @return 後手王y
+     * 後手の王の位置の取得
+     * @return 後手の王の盤面の位置 (x + y * B_MAX)
      */
     public int getGoteOu() {
-        return (int) ((vanmen[5] >>> 46) & 0b11111111L);
+        return (int) ((vanmen[7] >>> 46) & 0b11111111L);
     }
 
     /**
-     *  自分の手の王 X座標
-     * @param side 0:先手、0以外:後手
-     * @return 先手王x
+     *  自分の王の位置の取得
+     * @param side 手番 (0:先手, 0以外:後手)
+     * @return 自分の王の盤面の位置 (x + y * B_MAX)
      */
     public int getMyOu(int side) {
         return ((side == 0) ? getSenteOu() : getGoteOu());
     }
 
-    /** デバッグ用 */
+    /** デバッグ用
+     * CSA 形式に近い表記で盤面、手ゴマ、手番を出力する
+     * @return 局面テーブルの文字列表現
+     */
     @Override
     public @NotNull String toString() {
         StringBuilder buffer = new StringBuilder();
@@ -861,7 +964,7 @@ public class Table implements Comparable<Table> {
             buffer.append('P');
             buffer.append((y+1));
             for (int x = vanmen.length - 1; 0 <= x; x--) {
-                byte koma = getKoma(x,y);
+                byte koma = getKoma(x + y * B_MAX);
                 if (koma == pNull) {
                     buffer.append(' ');
                 } else if (isSideKoma(koma) == 0) {
@@ -874,14 +977,12 @@ public class Table implements Comparable<Table> {
             buffer.append(String.format(" 0x%016x", vanmen[y]));
             buffer.append("\n");
         }
-        for (int i = 0; i < 2; i++) {
-            buffer.append((i == 0) ? "P+" : "P-");
-            for (byte koma = pP; koma <= pK; koma++) {
-                int num = getTegoma(koma, i);
-                for (int j = 0 ; j < num ; j++) {
-                    buffer.append("00");
-                    buffer.append(getKomaToString(koma));
-                }
+        for (int tegomaSide = 0; tegomaSide < 2; tegomaSide++) {
+            buffer.append((tegomaSide == 0) ? "P+" : "P-");
+            byte koma = pNull;
+            while ((koma = this.iterateTegoma(koma, tegomaSide)) < pK) {
+                int num = getTegoma(koma, tegomaSide);
+                buffer.append(("00" + getKomaToString(koma)).repeat(Math.max(0, num)));
             }
             buffer.append("\n");
         }
@@ -892,31 +993,28 @@ public class Table implements Comparable<Table> {
     /** 合法手のリストの取得
      * @return 合法手のリスト
      */
-    public List<TeTable> createChild() {
-        return createChild((table,te) -> {
-            return new TeTable(table.clone(), te); // cloneを使って変更されないようにコピーを取る
-        });
+    public List<AbstractTable> createChild() {
+        return this.createChild((table) ->
+                // TODO: table をそのまま渡した方がメモリ節約できそうだなぁ……
+                //       でもそうするとコードの修正量がすごい量になりそうだなぁ……
+            new AbstractTable(table.clone()) // cloneを使って変更されないようにコピーを取る
+        );
     }
+
     /** 合法手のリストの取得
+     * @param creator 合法手を指した後の局面テーブルから要素を作る関数 (null を返すと追加しない)
+     * @param <T> リストの要素の型
      * @return 合法手のリスト
      */
-    public  <T extends TeTable> List<T> createChild(Function2<Table, Integer, T> creator) {
+    public  <T extends AbstractTable> List<T> createChild(Function1<Table, T> creator) {
         List<T> list = new ArrayList<>();
         int te = LOS; // 初期値を設定する
         final long[] undo = this.createUndo(); // cloneを作って戻せるようにする
         AllBitboard all = new AllBitboard(this);
         Table target = this.clone(); // 壊れても良いように元情報からcloneを作る
-        while (true) {
-            te = target.iterate(te, undo, all);
-            if (te == LOS) {
-                break;
-            } else if (te == WIN) {
-                // new TeTable(this,TableDefine.WIN) を型変換のために↓に変更した
-                list.add(creator.invoke(target, TableDefine.WIN));
-                break;
-            }
+        while (((te = target.iterate(te, undo, all)) != LOS) && (te != WIN)) {
             // new TeTable(target,te) を型変換のために↓に変更した
-            T createResult = creator.invoke(target,te);
+            T createResult = creator.invoke(target);
             if (createResult != null) {  // 不要でなければ追加する
                 list.add(createResult);
             }
@@ -924,15 +1022,20 @@ public class Table implements Comparable<Table> {
             // whileから戻ってくると指した後に手になっているので戻す
             target.setUndo(undo);
         }
+        if (te == WIN) {
+            // new TeTable(this,TableDefine.WIN) を型変換のために↓に変更した
+            list.add(creator.invoke(target));
+        }
         return list;
     }
 
     /** 次の手を生成する
+     * 呼び出し後、この局面テーブルは生成した指し手を指した後の局面になる
      *
-     * @param te 現在の手
-     * @param undo 失敗時に戻す用
-     * @param all ビットボード
-     * @return 次の手
+     * @param te 現在の指し手 (LOS / WIN の場合は最初から探す)
+     * @param undo 元に戻すための局面データ
+     * @param all 局面テーブルのビットボード
+     * @return 次の指し手 (もう無い場合は LOS、勝ちの場合は WIN)
      */
     public int iterate(final int te, long[] undo, AllBitboard all) {
         //
@@ -947,7 +1050,7 @@ public class Table implements Comparable<Table> {
         int oldX;
         int oldY;
         if ((te == LOS) || (te == WIN)) {
-            if (this.checkSelfMate(1 - side, all)) {
+            if (all.isKingAttacked(1 - side)) {
                 return WIN;  // すでに詰ましている
             }
             int ans = this.isKingWin(side, all);
@@ -976,23 +1079,19 @@ public class Table implements Comparable<Table> {
             }
         }
         int result = LOS;
-        if (this.checkSelfMate(side, all)) {
+        if (all.isKingAttacked(side)) {
             // 王手用の処理
             return iterateOute(koma, side, oldX, oldY, newX, newY, undo, all);
         }
         // 王手でない時の処理
         long[] board = new long[2];
-        AllBitboard.cpBit(board, all.getBitboard(1 - this.getSide()));  // 後手コピー
+        this.getBitboard(board, 1 - this.getSide());  // 後手コピー
         AllBitboard.notBit(board);  // 反転するので空白は先手になる
         int pos =  (oldY * B_MAX) + oldX -1;
-        while (true) {
-            pos = AllBitboard.getBitBoardNext(board, pos);
-            if (B_MAX * B_MAX <= pos) {
-                break; // 最後まで検索したのでおわり
-            }
+        while ((pos = AllBitboard.getBitBoardNext(board, pos)) < B_MAX * B_MAX) {
             oldX = pos % B_MAX;
             oldY = pos / B_MAX;
-            byte tableKoma = this.getKoma(oldX, oldY);
+            byte tableKoma = this.getKoma(pos);
             if (tableKoma == TableDefine.pNull) {
                 result = iterateBeat(koma, side, oldX, oldY, undo);
             } else {
@@ -1011,14 +1110,15 @@ public class Table implements Comparable<Table> {
 
     /**
      * 王手の時のループ処理
-     * @param koma コマ
-     * @param oldX 位置
-     * @param oldY 位置
-     * @param newX 位置
-     * @param newY 位置
-     * @param side 先手か後手か
-     * @param undo 元に戻す用
-     * @param all bitboard用
+     * @param koma コマ (不明の場合は pNull)
+     * @param side 手番 (0:先手, 1:後手)
+     * @param oldX 移動前の x 位置
+     * @param oldY 移動前の y 位置
+     * @param newX 移動先の x 位置 (不明の場合は -1)
+     * @param newY 移動先の y 位置 (不明の場合は -1)
+     * @param undo 元に戻すための局面データ
+     * @param all 局面テーブルのビットボード
+     * @return 次の指し手 (無い場合は LOS)
      */
     public int iterateOute(
             byte koma, int side, int oldX, int oldY, int newX, int newY,
@@ -1047,46 +1147,69 @@ public class Table implements Comparable<Table> {
         //
         // 移動元をチェック
         long[] space = all.getSpaceBitboard();
+        long[] targetBoard = new long[2];
         long[] myBoard = new long[2];
-        AllBitboard.cpBit(myBoard, all.getEffectOute(1- side));  // 敵の王の効き
-        AllBitboard.andBit(myBoard, space); // 敵の効きがあって、打ち込みまだは移動できる場所
-        AllBitboard.orBit(myBoard, all.getBitboard(side)); // 自分のコマ
-        AllBitboard.clearBit(myBoard, pos);  // 王はすでにチェック済なので確認しない
+        this.getBitboard(myBoard, side); // 自分のコマ
+        AllBitboard.cpBit(targetBoard, all.getEffectOute(1- side));  // 敵の王の効き
+        AllBitboard.andBit(targetBoard, space); // 敵の効きがあって、打ち込みまだは移動できる場所
+        AllBitboard.orBit(targetBoard, myBoard); // 自分のコマを乗せる
+        AllBitboard.clearBit(targetBoard, pos);  // 王はすでにチェック済なので確認しない
         //
         // 自分のボードから拾った自分のコマがいける筋をチェックする
         int oldPos = (oldX == -1) ? -1 : oldY *B_MAX + oldX;
         int newPos = (newX == -1) ? -1 : newY *B_MAX + newX;
         int result = LOS;
-        while (true) {
-            if ((oldPos == -1) || (newPos == -1)) {
-                // newPosが決まっていなければ次のマスへするためにここを動かす
-                // 決まっている場合はここのマスを動かしたらダメじゃん
-                oldPos = AllBitboard.getBitBoardNext(myBoard, oldPos);
-            }
-            if (B_MAX * B_MAX <= oldPos) {
-                break; // 最後まで検索したのでおわり
-            }
+        //
+        // newPosが決まっていなければ次のマスへするためにここを動かす。
+        // 決まっている場合はここのマスを動かしたらダメなので外すことにした
+        while ((oldPos = (((oldPos == -1) || (newPos == -1))
+                ? AllBitboard.getBitBoardNext(targetBoard, oldPos)
+                : oldPos)) < B_MAX * B_MAX) {
             // 空白チェック
             oldX = oldPos % B_MAX; // 移動元のコマの位置
             oldY = oldPos / B_MAX;
-            if (AllBitboard.getBit(all.getBitboard(side),oldPos) == 0L) {
+            if (AllBitboard.getBit(myBoard,oldPos) == 0L) {
                 // 手持ちのコマの空白への打ち込み
                 result = this.iterateBeat(koma, side, oldX, oldY, undo);
             } else {
                 // 自コマの移動チェック
-                byte nextKoma = this.getKoma(oldX, oldY);
+                final byte baseKoma = this.getKoma(oldPos);  // 移動前のコマ
+                Checklist low = Checklist.CHECKLIST[getKomaOnly(baseKoma)];
+                boolean upgrade = (!low.narenai()) && (!isNariKoma(baseKoma)); // まだ成れるコマ
+                //
+                // 前回「成らず」を返していたら、同じ移動の「成り」を返す
+                // (同じマス同士の移動なので、空き王手のチェックは前回で済んでいる)
+                if (upgrade
+                        && (newPos != -1)        // 再開時である
+                        && (koma == baseKoma)    // 前回は成らずだった
+                        && (low.isTekijin(side, oldY) || low.isTekijin(side, newPos / B_MAX))) {
+                    byte nariKoma = addSideKoma(addNariKoma(baseKoma), side);
+                    this.moveKoma(nariKoma, oldX, oldY, newPos % B_MAX, newPos / B_MAX);
+                    return Table.changeTeToInt(
+                            nariKoma, oldX, oldY, newPos % B_MAX, newPos / B_MAX);
+                }
                 //
                 // 王手を妨げられるマスでマスク
-                long[] newEffect = all.createKomaBitboard(space, side, nextKoma, oldX, oldY);
+                long[] newEffect = all.createKomaBitboard(space, side, baseKoma, oldX, oldY);
                 AllBitboard.andBit(newEffect, all.getEffectOute(1- side));
                 //
                 newPos = AllBitboard.getBitBoardNext(newEffect, newPos);
                 if (newPos < B_MAX * B_MAX) {
+                    int toY = newPos / B_MAX;
+                    //
+                    // 行き所のない駒は強制成り。成らずが選べない駒(歩・角・飛)も
+                    // 敵陣に出入りしたら成る (iterateNotBeat と同じ判定)
+                    byte nextKoma = (upgrade
+                            && (low.getForcedNari(side, toY)
+                                || ((!low.narazuOK())
+                                    && (low.isTekijin(side, oldY) || low.isTekijin(side, toY)))))
+                            ? addSideKoma(addNariKoma(baseKoma), side)
+                            : baseKoma;
                     //
                     // 移動する
                     this.moveKoma(nextKoma, oldX, oldY, newPos % B_MAX, newPos / B_MAX);
-                    AllBitboard all2 = new AllBitboard(this); // 移動したのでbitboardを更新する
-                    if (this.checkSelfMate(side, all2)) {
+                    // [高速化] 全ての効きを作らず、玉のマスへの効きだけを調べる
+                    if (AllBitboard.isAttacked(this, this.getMyOu(side), 1 - side)) {
                         // 移動したら、そのコマの移動によって王手が掛かった(空き王手になった？)
                         this.setUndo(undo); // hitしたら元に戻す
                         // 次のマスへ――
@@ -1111,13 +1234,15 @@ public class Table implements Comparable<Table> {
 
     /**
      * 王が移動できるかチェックする
-     * @param koma 王の情報
-     * @param oldX 王の元の位置x
-     * @param oldY 王の元の位置y
-     * @param newX 王の先の位置x
-     * @param newY 王の先の位置y
-     * @param all bitboard用
-     * @return 移動した手の情報
+     * 移動できる場合は、この局面テーブルの王を移動する
+     * @param koma 王のコマ
+     * @param side 手番 (0:先手, 1:後手)
+     * @param oldX 王の移動前の x 位置
+     * @param oldY 王の移動前の y 位置
+     * @param newX 王の移動先の x 位置 (不明の場合は -1)
+     * @param newY 王の移動先の y 位置 (不明の場合は -1)
+     * @param all 局面テーブルのビットボード
+     * @return 王の指し手 (移動できない場合は LOS)
      */
     public int iterateOuteResolve(
             byte koma, int side, int oldX,int oldY,int newX, int newY, AllBitboard all) {
@@ -1141,41 +1266,40 @@ public class Table implements Comparable<Table> {
     }
 
     /**
-     * 該当マスからの移動に合法手があるか？
-     * @param side 手番
-     * @param koma コマ(不明の場合は pNull )
-     * @param oldX 該当マス
-     * @param oldY 該当マス
-     * @param undo 復旧用
-     * @return 次に指す手
+     * 該当マスへの手ゴマの打ち込みに合法手があるか？
+     * 合法手がある場合は、この局面テーブルに打ち込む
+     * @param koma コマ (不明の場合は pNull)
+     * @param side 手番 (0:先手, 1:後手)
+     * @param oldX 打ち込む x 位置
+     * @param oldY 打ち込む y 位置
+     * @param undo 元に戻すための局面データ
+     * @return 次の指し手 (無い場合は LOS)
      */
     public int iterateBeat(
             byte koma, int side, int oldX, int oldY,
             long[] undo) {
         // 打つ
-        int myOuX = this.getMyOu(side) % B_MAX; // 移動後の王の位置(打ち込みで王の位置変わらない)
-        int myOuY = this.getMyOu(side) / B_MAX;
-        for (byte komaOnly = (byte) ((0XF & koma) + 1) ; // 次の手
-             komaOnly <= pR;
-             komaOnly++) {
-            if (this.getTegoma(komaOnly, side) <= 0) {
-                continue; // 手ゴマがない
-            }
-            if (Checklist.CHECKLIST[getKomaOnly(komaOnly)].getUchiKinshi(side, oldY)) {
+        // 打ち歩詰めの判定には相手の玉の位置を使う (打ち込みで玉の位置は変わらない)
+        int enemyOuX = this.getMyOu(1 - side) % B_MAX;
+        int enemyOuY = this.getMyOu(1 - side) / B_MAX;
+        byte komaOnly = getKomaOnly(koma);
+        while ((komaOnly = this.iterateTegoma(komaOnly, side)) < pK) {
+            if (Checklist.CHECKLIST[komaOnly].getUchiKinshi(side, oldY)) {
                 continue; // 置いてはいけないところに置いていないかチェック
             }
             byte tegomaHave = addSideKoma(komaOnly, side);
-            if (komaOnly == pP) {  // ２歩チェック
-                boolean flag = true;
-                for (int yy = 0; yy < B_MAX; yy++) {
-                    if (tegomaHave == this.getKoma(oldX, yy)) {
-                        flag = false;
-                        break;
-                    }
-                }
-                if (!flag) {
-                    continue;  // 2歩なので次へ
-                }
+            if ( (komaOnly == pP) // ２歩チェック
+                    && ((this.getKoma(oldX + ((1-side) + 3)*B_MAX) == tegomaHave)
+                    | (this.getKoma(oldX + ((1-side) + 4)*B_MAX) == tegomaHave)
+                    | (this.getKoma(oldX + ((1-side) + 5)*B_MAX) == tegomaHave)
+                    | (this.getKoma(oldX + (1-side)*B_MAX) == tegomaHave)
+                    | (this.getKoma(oldX + ((1-side) + 1)*B_MAX) == tegomaHave)
+                    | (this.getKoma(oldX + ((1-side) + 2)*B_MAX) == tegomaHave)
+                    | (this.getKoma(oldX + ((1-side) + 6)*B_MAX) == tegomaHave)
+                    | (this.getKoma(oldX + ((1-side) + 7)*B_MAX) == tegomaHave))) {
+                    // ↑五先端は歩を打てないので、1-side を加算して先端を読まないようにする
+                    // ↑また、発生しやすい真ん中を先に計算する
+                continue;  // 2歩なので次へ
             }
             //
             //
@@ -1188,14 +1312,16 @@ public class Table implements Comparable<Table> {
             // コマ移動自体は歩以外の場合でもしないといけない
             byte nextKoma = addSideKoma(komaOnly, side);  // 先手後手フラグを立てる
             this.moveKoma(nextKoma, BEAT, BEAT, oldX, oldY);
-            if (((nextKoma == pP) || (nextKoma == pp))
-                    && (myOuX == oldX)
-                    && (myOuY + (this.getSide()==0?-1:+1) == oldY)) {
+            if ((komaOnly == pP)
+                    && (enemyOuX == oldX)
+                    && (enemyOuY == oldY + ((side == 0) ? -1 : +1))) { // 相手の玉の頭に打った
                 AllBitboard all2 = new AllBitboard(this); // 移動したのでbitboardを更新する
-                if (this.checkFuMate(undo, all2)) {  // 打ち歩詰めチェック
-                    this.setUndo(undo); // hitしたら元に戻す
+                boolean fuMate = this.checkFuMate(undo, all2);  // 打ち歩詰めチェック
+                this.setUndo(undo); // checkFuMate は局面を動かす (詰みでない場合は打つ前に戻す) ので戻す
+                if (fuMate) {
                     continue; // 打ち歩詰めなので次の持ちコマへ
                 }
+                this.moveKoma(nextKoma, BEAT, BEAT, oldX, oldY); // 打ち直す
             }
             return Table.changeTeToInt(nextKoma, BEAT, BEAT, oldX, oldY);
         }
@@ -1204,19 +1330,21 @@ public class Table implements Comparable<Table> {
 
     /**
      * 該当マスからの移動に合法手があるか？
-     * @param side 手番
-     * @param koma コマ(不明の場合は pNull )
-     * @param oldX 該当マス
-     * @param oldY 該当マス
-     * @param newX 移動先 (不明の場合は -1)
-     * @param newY 移動先 (不明の場合は -1)
-     * @param undo 元に戻す用
-     * @return 次に指す手
+     * 合法手がある場合は、この局面テーブルのコマを移動する
+     * @param koma コマ (不明の場合は pNull)
+     * @param side 手番 (0:先手, 1:後手)
+     * @param oldX 移動前の x 位置
+     * @param oldY 移動前の y 位置
+     * @param newX 移動先の x 位置 (不明の場合は -1)
+     * @param newY 移動先の y 位置 (不明の場合は -1)
+     * @param undo 元に戻すための局面データ
+     * @param all 局面テーブルのビットボード
+     * @return 次の指し手 (無い場合は LOS)
      */
     public int iterateNotBeat(
             byte koma, int side, int oldX, int oldY, int newX, int newY,
             long[] undo, AllBitboard all) {
-        final byte baseComa = this.getKoma(oldX, oldY);
+        final byte baseComa = this.getKoma(oldX + oldY*B_MAX);
         if (koma == pNull) {
             koma = baseComa; // 自分のコマなので打てるか確認する
             newX = -1;
@@ -1239,19 +1367,14 @@ public class Table implements Comparable<Table> {
         koma = baseComa; // 移動前のコマに戻す
         //
         //
-        long[] space = all.getSpaceBitboard();
-        long[] komaBitboard = all.createKomaBitboard(space, side, koma, oldX, oldY);
+        long[] komaBitboard = all.createKomaBitboard(all.getSpaceBitboard(), side, koma, oldX, oldY);
         int pos = (newX == -1)? -1 : newY * B_MAX + newX;
         //
         // 次の手を指す
         int te = LOS;
-        while (true) {
-            pos = AllBitboard.getBitBoardNext(komaBitboard, pos);
+        while ((pos = AllBitboard.getBitBoardNext(komaBitboard, pos)) < B_MAX * B_MAX) {
             newX = pos % B_MAX;
             newY = pos / B_MAX;
-            if (B_MAX * B_MAX <= pos) {
-                break;  // このコマはもう動かせない ⇒ 隣のマスをチェックする
-            }
             //
             // newX,newYが確定したので強制成りが必要か見る
             byte nextKoma =
@@ -1263,8 +1386,14 @@ public class Table implements Comparable<Table> {
                             ?  addNariKoma(koma) : koma;
             nextKoma = addSideKoma(nextKoma, side);  // 先手後手フラグを立てる
             moveKoma(nextKoma, oldX, oldY, newX, newY); // 新しい局面を作る
-            AllBitboard all2 = new AllBitboard(this); // 移動したのでbitboardを更新する
-            if (this.checkSelfMate(side, all2)) {
+            //
+            // [高速化] 王手されていない局面で玉以外を動かした場合は、
+            // 空いたマス(oldX,oldY)を通る直線上の飛び駒だけを見れば良い。
+            // 玉を動かした場合は、移動先の玉のマスへの効きだけを調べる。
+            boolean selfMate = (getKomaOnly(baseComa) == pK)
+                    ? AllBitboard.isAttacked(this, this.getMyOu(side), 1 - side)
+                    : this.isDiscoveredCheck(side, oldX, oldY);
+            if (selfMate) {
                 this.setUndo(undo); // 戻す
                 continue; // 空き王手ならばやりなおし
             }
@@ -1276,32 +1405,32 @@ public class Table implements Comparable<Table> {
 
     /**
      * 入玉勝ちチェック
-     * @param side 手番
-     * @param all AllBitboard
+     * @param side 手番 (0:先手, 1:後手)
+     * @param all 局面テーブルのビットボード
      * @return -1:先手は 24 点以上あったら投了する、0:関係なし、1:後手は 24 点以上あったら勝ちにする
      */
     public int isKingWin(int side, AllBitboard all) {
         //
         // 入玉チェック
         int myOuY = this.getMyOu(side) / B_MAX;
-        if (!((side == 0 && myOuY <= 2) || (side != 0 && myOuY >= 6))) return 0;
-        if (this.checkSelfMate(side, all)) {
-            return 0;// 王手を掛けられていない
+        if (!((side == 0 && myOuY <= 2) || (side != 0 && myOuY >= 6))) {
+            return 0; // 王が敵陣にいない
+        }
+        if (all.isKingAttacked(side)) {
+            return 0;// 王手を掛けられている
         }
         //
         // 局面上の敵陣のコマを数える
         long[] board = new long[2];
-        AllBitboard.cpBit(board, all.getBitboard(side));  // 自サイドのコマ
-        AllBitboard.setTekijin(board, side);  // 自サイドのコマで敵陣にあるものだけ抽出
-        int sum = Long.bitCount(board[0]) + Long.bitCount(board[1]);  // 数の計測
-        int i = -1;
+        this.getBitboard(board, side);  // 自サイドのコマ
+        AllBitboard.setEnemyAreaMask(board, side);  // 自サイドのコマで敵陣にあるものだけ抽出
+        if ((Long.bitCount(board[0]) + Long.bitCount(board[1])) < 10) {  // 数の計測
+            return 0; // 王を除く自コマが10枚より少ない
+        }
+        int pos = -1;
         int value = 0;
-        while (true) {
-            i = AllBitboard.getBitBoardNext(board, i);
-            if (B_MAX * B_MAX <= i) {
-                break; // 最後まで検索したのでおわり
-            }
-            byte koma = this.getKoma(i % B_MAX, i / B_MAX);
+        while ((pos = AllBitboard.getBitBoardNext(board, pos)) < B_MAX * B_MAX) {
+            byte koma = this.getKoma(pos);
             byte komaOnly = Table.getKomaOnly(koma);
             if ((komaOnly == TableDefine.pB)
                     || (komaOnly == TableDefine.pR)){
@@ -1309,9 +1438,6 @@ public class Table implements Comparable<Table> {
             } else if (komaOnly != TableDefine.pK) { // 王は除く
                 value += 1; // 小コマは１点
             }
-        }
-        if (sum < 10) {
-            return 0; // 王を除く自コマが10枚より少ない
         }
         // 手持ちの小コマの数を数える
         value += this.getTegoma(TableDefine.pP, side);
@@ -1325,15 +1451,15 @@ public class Table implements Comparable<Table> {
         value += this.getTegoma(TableDefine.pR, side) * 5;
         //
         if (side == 0) {
-            return (28 <= value) ?  -1 : 0; // 先手は 24 点以上あったら投了する
+            return (24 <= value) ?  -1 : 0; // 先手は 24 点以上あったら投了する
         }
         return (24 <= value) ? 1 : 0; // 後手は 24 点以上あったら勝ちにする
     }
 
     /**
      * 打ち歩詰めチェック(王が動かなかったら前に歩があるので王手確定)
-     * @param undo 戻し用データ
-     * @param all bitboard
+     * @param undo 元に戻すための局面データ
+     * @param all 局面テーブルのビットボード
      * @return true:打ち歩詰め, false:打ち歩詰めではない
      */
     public boolean checkFuMate(long[] undo, AllBitboard all) {
@@ -1347,10 +1473,61 @@ public class Table implements Comparable<Table> {
         return true;
     }
 
-    /** 王手のチェック
-     * @param side 手番 先手なら0、後手なら1
-     * @param all ベースとなるビットボード
+    /**
+     * 空き王手(開き王手)のチェック。
+     * 「移動前に side の玉に王手が掛かっていない」かつ「玉以外のコマが (oldX,oldY) から移動した」
+     * 局面でのみ使えます。このとき玉に新たに利きが通るのは、
+     * 玉と (oldX,oldY) を結ぶ直線上にいる相手の飛び駒(香・飛・竜・角・馬)だけです。
+     * @param side 玉の手番 (0:先手, 1:後手)
+     * @param oldX 空いたマスの x 位置
+     * @param oldY 空いたマスの y 位置
      * @return 空き王手ならtrue
+     */
+    public boolean isDiscoveredCheck(int side, int oldX, int oldY) {
+        int ou = this.getMyOu(side);
+        int ouX = ou % B_MAX;
+        int ouY = ou / B_MAX;
+        int dx = oldX - ouX;
+        int dy = oldY - ouY;
+        if ((dx == 0) && (dy == 0)) {
+            return false;
+        }
+        if ((dx != 0) && (dy != 0) && (Math.abs(dx) != Math.abs(dy))) {
+            return false; // 直線上に無いので空き王手にはならない
+        }
+        int sx = Integer.signum(dx);
+        int sy = Integer.signum(dy);
+        int x = ouX + sx;
+        int y = ouY + sy;
+        while ((0 <= x) && (x < B_MAX) && (0 <= y) && (y < B_MAX)) {
+            byte koma = this.getKoma(x + y * B_MAX);
+            if (koma != pNull) {
+                if (isSideKoma(koma) == side) {
+                    return false; // 自分のコマで遮られている
+                }
+                int type = koma & 0xF; // 成り情報付きのコマ種別
+                byte komaOnly = getKomaOnly(koma);
+                if ((sx == 0) || (sy == 0)) {
+                    // 縦横: 飛・竜、または玉に向かって進む香(成香は除く)
+                    if (komaOnly == pR) {
+                        return true;
+                    }
+                    // 先手の香は y が減る方向に利く。後手の香は y が増える方向に利く。
+                    return (type == pL) && (sx == 0) && (sy == ((side == 0) ? -1 : 1));
+                }
+                // 斜め: 角・馬
+                return komaOnly == pB;
+            }
+            x += sx;
+            y += sy;
+        }
+        return false;
+    }
+
+    /** 王手のチェック
+     * @param side 手番 (0:先手, 1:後手)
+     * @param all 局面テーブルのビットボード
+     * @return side の王に王手が掛かっていれば true
      */
     public boolean checkSelfMate(int side, AllBitboard all) {
         int pos = this.getMyOu(side);
@@ -1362,18 +1539,12 @@ public class Table implements Comparable<Table> {
      * 後手番なら先手の持ちコマにする
      */
     public void clearForCSAProtocol() {
-        AllBitboard all = new AllBitboard(this);
         long[] board = new long[2];
-        AllBitboard.cpBit(board, all.getBitboard(0));  // 先手コピー
-        AllBitboard.orBit(board, all.getBitboard(1));  // 後手加算
+        this.occupiedBoard(board);  // 先手と後手のコピー
         int pos = -1;
-        while (true) {
-            pos = AllBitboard.getBitBoardNext(board, pos);
-            if (B_MAX * B_MAX <= pos) {
-                break;
-            }
+        while ((pos = AllBitboard.getBitBoardNext(board, pos)) < B_MAX * B_MAX) {
             // 局面から消す
-            this.setKoma(TableDefine.pNull, pos % B_MAX, pos / B_MAX);
+            this.setKoma(TableDefine.pNull, pos);
         }
         // 後手にコマを寄せる
         this.setTegoma(TableDefine.pP, 0, 0);
@@ -1393,78 +1564,17 @@ public class Table implements Comparable<Table> {
         this.setTegoma(TableDefine.pR, 1, 2);
     }
 
-    /**
-     * CSA 状態にする。
-     * @param message CSA プロトコルからのメッセージ
-     * @return trueなら初期化終わり
-     */
-    public boolean setForCSAProtocol(String message) {
-        if (message.equals("+")) {
-            this.setSide(0);//先手
-            endForCSAProtocol();
-            return true;
-        } else if (message.equals("-")) {
-            this.setSide(1);//先手
-            endForCSAProtocol();
-            return true;
-        } else if (0 == message.indexOf("P+")) {
-            String[] splits = message.substring(2).split("00");
-            for (String split : splits) {
-                if (split.isEmpty()) {
-                    continue;
-                }
-                byte koma = Table.changeStringToKoma(split);
-                // 先手のコマを増やす
-                this.setTegoma(koma, 0, this.getTegoma(koma, 0) + 1);
-                // 後手のコマを減らす
-                this.setTegoma(koma, 1, Math.max(0, this.getTegoma(koma, 1) - 1));
-            }
-            return true;
-        } else if (0 == message.indexOf("P-")) {
-            // EMPTY(後手詰めは考えない)
-            return true;
-        } else if (0 == message.indexOf("P")) {
-            if (message.contains("P1")) {
-                clearForCSAProtocol(); // 局面上のものを消す
-            }
-            message = message + "        "; // エラー防止
-            int y = Math.clamp(message.charAt(1) - '1', 0, 8);
-            for (int x = 0 ; ((x*3 + 2) < message.length()) && (x < TableDefine.B_MAX) ; x++) {
-                //System.out.println(koma + " x=" + x + " x=" + (x*3+2));
-                int side = message.charAt(x*3 + 2) == '+' ? 0 : 1;
-                String komaString = message.substring(x*3 + 3,x*3 + 5);
-                byte koma = Table.changeStringToKoma(komaString);
-                if (koma != TableDefine.pNull) {
-                    koma = addSideKoma(koma, side);
-                    this.setKoma(koma, 8 - x, y);
-                    this.setTegoma(koma, 1, Math.max(0, this.getTegoma(koma, 1) - 1));
-                }
-            }
-            return true;
-        }
-        return false;
-    }
     /** CSA 状態にする（最後に先手後手が局面に乗っていなかったら適当に乗せる） */
     public void endForCSAProtocol() {
-        //
-        // 先手後手の持ち物にあったらまずいので消す
-        this.setTegoma(TableDefine.pK, 0, 0);
-        this.setTegoma(TableDefine.pK, 1, 0);
         //
         // 先手後手の王がいるかどうか探す
         boolean senteOu = false;
         boolean goteOu = false;
-        AllBitboard all = new AllBitboard(this);
         long[] board = new long[2];
-        AllBitboard.cpBit(board, all.getBitboard(0));  // 先手コピー
-        AllBitboard.orBit(board, all.getBitboard(1));  // 後手加算
+        this.occupiedBoard(board); // 先手と後手のコピー
         int pos = -1;
-        while (true) {
-            pos = AllBitboard.getBitBoardNext(board, pos);
-            if (B_MAX * B_MAX <= pos) {
-                break;
-            }
-            byte ou = this.getKoma(pos % B_MAX, pos / B_MAX);
+        while ((pos = AllBitboard.getBitBoardNext(board, pos)) < B_MAX * B_MAX) {
+            byte ou = this.getKoma(pos);
             if (ou == TableDefine.pK) {
                 senteOu = true;
             } else if (ou == TableDefine.pk) {
@@ -1477,7 +1587,7 @@ public class Table implements Comparable<Table> {
         if (! senteOu) {
             // 局面上に空があったらそこに置いておく
             pos = AllBitboard.getBitBoardNext(board, pos);
-            this.setKoma(TableDefine.pK, pos % B_MAX, pos / B_MAX);
+            this.setKoma(TableDefine.pK, pos);
         }
         // 局面上に空があったらそこに置いておく(逆から置くのでbitboardが使えない)
         for (int y = TableDefine.B_MAX - 1; 0 <= y; y--) {
@@ -1488,10 +1598,11 @@ public class Table implements Comparable<Table> {
                 if (goteOu) {
                     break;
                 }
-                byte koma = this.getKoma(x, y);
+                pos = x + y*B_MAX;
+                byte koma = this.getKoma(pos);
                 if (koma == TableDefine.pNull) {
                     goteOu = true;
-                    this.setKoma(TableDefine.pk, x, y);
+                    this.setKoma(TableDefine.pk, pos);
                 }
             }
         }
@@ -1503,8 +1614,8 @@ public class Table implements Comparable<Table> {
      *   <li>4e5c+ : 手の移動と成り</li>
      *   <li>P*5d : コマを打つ</li>
      * </ul>
-     * @param sfn  sfen形式の文字列
-     * @return 局面情報
+     * @param sfn  USI形式の指し手の文字列
+     * @return 指し手 (4文字未満の場合は 0)
      */
     public int changeUsiTeToInt(String sfn) {
         Table only = this.clone();
@@ -1523,7 +1634,7 @@ public class Table implements Comparable<Table> {
             oldX = Math.clamp(((byte) sfn.charAt(0)) - '1', 0, TableDefine.B_MAX - 1);
             oldY = Math.clamp(((byte) sfn.charAt(1)) - 'a', 0, TableDefine.B_MAX - 1);
             //
-            koma = only.getKoma(oldX, oldY);
+            koma = only.getKoma(oldX + oldY*B_MAX);
             if ((5 <= sfn.length()) && (sfn.charAt(4) == '+')) {
                 // 成りがある
                 koma = Table.addNariKoma(koma);
@@ -1538,26 +1649,37 @@ public class Table implements Comparable<Table> {
 
     /** 局面を左右反転させる
      *
-     * @return 反転したテーブル
+     * @return 左右反転した局面テーブル
      */
     public Table flippingHorizontal() {
-        Table newTable = Table.createNullTable();
+        return flippingHorizontal(Table.createNullTable());
+    }
+
+    /** 局面を左右反転させる (結果を書き込む局面テーブルを使い回す版)
+     *
+     * @param newTable 結果を書き込む局面テーブル (この局面テーブル自身は渡せない)
+     * @return 左右反転した局面テーブル (newTable そのもの)
+     */
+    public Table flippingHorizontal(Table newTable) {
+        newTable.clearAll();
         //
         newTable.setSide(this.getSide());
         //
-        AllBitboard all = new AllBitboard(this);
-        long[] board = new long[2];
-        AllBitboard.cpBit(board, all.getBitboard(0));  // 先手コピー
-        AllBitboard.orBit(board, all.getBitboard(1));  // 後手加算
-        int pos = -1;
-        while (true) {
-            pos = AllBitboard.getBitBoardNext(board, pos);
-            if (B_MAX * B_MAX <= pos) {
-                break;
+        // 先手と後手のコマがあるマスを順に処理する
+        long lo = this.occupiedLo();
+        long hi = this.occupiedHi();
+        while ((lo | hi) != 0) {
+            final int pos;
+            if (lo != 0) {
+                pos = Long.numberOfTrailingZeros(lo);
+                lo &= lo - 1;  // 最下位ビットを落とす
+            } else {
+                pos = 64 + Long.numberOfTrailingZeros(hi);
+                hi &= hi - 1;
             }
             int flipX = B_MAX - (pos % B_MAX) - 1;
-            byte koma = this.getKoma(pos % B_MAX, pos / B_MAX);
-            newTable.setKoma(koma, flipX, pos / B_MAX);
+            byte koma = this.getKoma(pos);
+            newTable.setKoma(koma, flipX + (pos / B_MAX) * B_MAX);
         }
         //
         newTable.setTegoma(pP, 0, this.getTegoma(pP, 0));
@@ -1579,31 +1701,44 @@ public class Table implements Comparable<Table> {
         return newTable;
     }
     /** 局面を上下反転させる
+     * 先手と後手のコマ、手ゴマ、手番も入れ替える
      *
-     * @return 反転したテーブル
+     * @return 上下反転した局面テーブル
      */
     public Table flippingVertical() {
-        Table newTable = Table.createNullTable();
+        return flippingVertical(Table.createNullTable());
+    }
+
+    /** 局面を上下反転させる (結果を書き込む局面テーブルを使い回す版)
+     * 先手と後手のコマ、手ゴマ、手番も入れ替える
+     *
+     * @param newTable 結果を書き込む局面テーブル (この局面テーブル自身は渡せない)
+     * @return 上下反転した局面テーブル (newTable そのもの)
+     */
+    public Table flippingVertical(Table newTable) {
+        newTable.clearAll();
         //
         // 上下なので手番も反転
         newTable.setSide(1 - this.getSide());
         //
-        AllBitboard all = new AllBitboard(this);
-        long[] board = new long[2];
-        AllBitboard.cpBit(board, all.getBitboard(0));  // 先手コピー
-        AllBitboard.orBit(board, all.getBitboard(1));  // 後手加算
-        int pos = -1;
-        while (true) {
-            pos = AllBitboard.getBitBoardNext(board, pos);
-            if (B_MAX * B_MAX <= pos) {
-                break;
+        // 先手と後手のコマがあるマスを順に処理する
+        long lo = this.occupiedLo();
+        long hi = this.occupiedHi();
+        while ((lo | hi) != 0) {
+            final int pos;
+            if (lo != 0) {
+                pos = Long.numberOfTrailingZeros(lo);
+                lo &= lo - 1;  // 最下位ビットを落とす
+            } else {
+                pos = 64 + Long.numberOfTrailingZeros(hi);
+                hi &= hi - 1;
             }
             int flipY = B_MAX - (pos / B_MAX) - 1;
-            byte koma = this.getKoma(pos % B_MAX, pos / B_MAX);
+            byte koma = this.getKoma(pos);
             if (koma != 0) {
                 koma = addSideKoma(koma,1 - isSideKoma(koma)); // xor で反転
             }
-            newTable.setKoma(koma, pos % B_MAX, flipY);
+            newTable.setKoma(koma, (pos % B_MAX) + flipY*B_MAX);
         }
         //
         newTable.setTegoma(pP, 0, this.getTegoma(pP, 1));
@@ -1623,6 +1758,69 @@ public class Table implements Comparable<Table> {
         newTable.setTegoma(pR, 1, this.getTegoma(pR, 0));
         //
         return newTable;
+    }
+
+    /** 次の局面から指し手を得る
+     *
+     * @param newTable 移動後の局面テーブル
+     * @return 指し手 (変化がない場合は WIN)
+     */
+    public int getNewTe(Table newTable) {
+        // 変化がないときWINにする
+        if (this.equals(newTable)) {
+            return TableDefine.WIN;
+        }
+        //
+        // 変化点があるところを抽出する
+        long[] board = new long[2];
+        this.getBitboard(board, this.getSide());  // 現在のbit
+        long[] work = new long[2];
+        newTable.getBitboard(work, this.getSide());
+        AllBitboard.xorBit(board, work); // 反転
+        this.getBitboard(work, this.getSide());
+        AllBitboard.andBit(board, work); // 移動元の差分を残す
+        //
+        int pos = AllBitboard.getBitBoardNext(board, -1); // 空白を探す
+        int oldY;
+        int oldX;
+        if (B_MAX * B_MAX <= pos) {  // 移動元がないので打ち込みです
+            oldY = BEAT;
+            oldX = BEAT;
+        } else {
+            oldY = pos / B_MAX;
+            oldX = pos % B_MAX;
+        }
+        //
+        this.getBitboard(board, this.getSide());  // 現在のbit
+        newTable.getBitboard(work, this.getSide());
+        AllBitboard.xorBit(board, work); // 反転
+        AllBitboard.andBit(board, work); // 移動先の差分を残す
+        pos = AllBitboard.getBitBoardNext(board, -1); // 空白を探す
+        byte koma = newTable.getKoma(pos);
+        int newY = pos / B_MAX;
+        int newX = pos % B_MAX;
+        return Table.changeTeToInt(koma, oldX, oldY, newX, newY);
+    }
+
+    /** 表示用: 次に指す手がない (LOS) 場合の文字列 */
+    public final static String LOS_STRING = "-------";
+    /** 表示用: 局面に変化がない (WIN) 場合の文字列 */
+    public final static String WIN_STRING = "=======";
+
+    /**
+     * 表示用の手を取得する
+     * @param oldTable 移動前の局面テーブル
+     * @return 表示用の手 (漢字の文字列/CSA 形式の文字列)
+     */
+    public String display(Table oldTable) {
+        int te = oldTable.getNewTe(this);
+        if (te == TableDefine.LOS) { // 次に指す手がない
+            return LOS_STRING; // 定跡エンジンだと指し手がでないのでバーにする
+        } else if (te == TableDefine.WIN) { // 次に指す手がない
+            return WIN_STRING; // 定跡エンジンだと指し手がでないのでバーにする
+        }
+        return Table.changeTeIntToKangiString(te)
+                + "/" + Table.changeTeIntToString(te);
     }
 
 }

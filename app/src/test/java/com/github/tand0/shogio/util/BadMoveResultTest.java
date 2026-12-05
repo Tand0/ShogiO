@@ -11,12 +11,12 @@ public class BadMoveResultTest {
     /** 全件テストする */
     @Test
     public void testFields() {
-        List<TeTable> teTableList = new ArrayList<>();
+        List<AbstractTable> addTableList = new ArrayList<>();
         long win = 10L;
         long los= 5L;
-        BadMoveResult b = new BadMoveResult(teTableList, win, los);
+        BadMoveResult b = new BadMoveResult(addTableList, win, los);
         //
-        Assert.assertEquals(teTableList, b.teTableList());
+        Assert.assertEquals(addTableList, b.tableList());
         Assert.assertEquals(win, b.win());
         Assert.assertEquals(los, b.los());
     }

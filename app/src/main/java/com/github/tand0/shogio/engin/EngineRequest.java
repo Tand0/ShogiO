@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 
 import java.util.List;
 
@@ -9,13 +9,13 @@ import java.util.List;
  *
  * @param forResult   処理が終わった時の打ち返し先
  * @param turn        手数
- * @param teTableList 手順
+ * @param addTableList 初期局面から現在までの手テーブルのリスト
  * @param display     表示モードの場合 true
  * @param targetTime  ターゲット時間
  */
 public record EngineRequest(SendListener forResult,
                             int turn,
-                            List<TeTable> teTableList,
+                            List<? extends AbstractTable> addTableList,
                             boolean display,
                             long targetTime) {
 }

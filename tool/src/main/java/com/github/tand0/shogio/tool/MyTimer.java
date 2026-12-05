@@ -15,6 +15,100 @@ import java.util.concurrent.TimeUnit;
 /** タイマー機能を備える */
 public class MyTimer {
 
+    /** 局面を生成する
+     * SQL文に「IF NOT EXISTS」を付与し、無かったら作成する
+     */
+    static final String CREATE_TABLE_SQL = """
+        CREATE TABLE IF NOT EXISTS mytable (
+            key1 INTEGER NOT NULL,
+            key2 INTEGER NOT NULL,
+            key3 INTEGER NOT NULL,
+            key4 INTEGER NOT NULL,
+            win INTEGER NOT NULL,
+            los INTEGER NOT NULL,
+            PRIMARY KEY (key1, key2, key3, key4)
+        );""";
+
+    /** 手数情報テーブルの作成 */
+    static String CREATE_TURN_TABLE_SQL = """
+        CREATE TABLE IF NOT EXISTS turntable (
+            key1 INTEGER NOT NULL,
+            key2 INTEGER NOT NULL,
+            key3 INTEGER NOT NULL,
+            key4 INTEGER NOT NULL,
+            turn INTEGER NOT NULL,
+            max INTEGER NOT NULL,
+            PRIMARY KEY (key1, key2, key3, key4)
+        );""";
+
+    /** 投入する SQL winとlosが1以外で同じなら加算する */
+    public static final String INSERT_SQL = """
+        INSERT INTO mytable (key1, key2, key3, key4, win, los)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(key1, key2, key3, key4)
+            DO UPDATE SET
+                win = CASE
+                    WHEN excluded.win = 1 THEN mytable.win
+                    ELSE mytable.win + excluded.win
+            END,
+                los = CASE
+                    WHEN excluded.los = 1 THEN mytable.los
+                    ELSE mytable.los + excluded.los
+            END;""";
+
+    /** 投入する SQL winとlosが1以外で同じなら加算する */
+    public static final String INSERT_TURN_SQL = """
+        INSERT INTO turntable (key1, key2, key3, key4, turn, max)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(key1, key2, key3, key4)
+            DO UPDATE SET
+                turn = excluded.turn,
+                max  = excluded.max
+                WHERE turn <> excluded.turn OR max <> excluded.max;""";
+
+    /** データベースをアタッチする */
+    public static final String ATTACH_DATABASE = """
+        INSERT INTO mytable (key1, key2, key3, key4, win, los)
+            SELECT key1, key2, key3, key4, win, los FROM a.mytable
+                WHERE true
+                ON CONFLICT(key1, key2, key3, key4)
+                DO UPDATE SET
+                    win = CASE
+                        WHEN excluded.win = 1 THEN mytable.win
+                        ELSE mytable.win + excluded.win
+                    END,
+                    los = CASE
+                        WHEN excluded.los = 1 THEN mytable.los
+                        ELSE mytable.los + excluded.los
+                    END;""";
+
+    /** データベースをアタッチする */
+    public static final String ATTACH_TURN_DATABASE = """
+        INSERT INTO turntable (key1, key2, key3, key4, turn, max)
+            SELECT key1, key2, key3, key4, turn, max FROM a.turntable
+                WHERE true
+                ON CONFLICT(key1, key2, key3, key4)
+                DO UPDATE SET
+                    turn = excluded.turn,
+                    max  = excluded.max
+                    WHERE turn <> excluded.turn OR max <> excluded.max""";
+
+    /** データをselectする。
+     * ※ 最後の ";" はわざと削除しています。続きで whereを付け加える場合があります
+     */
+    public static final String SELECT_ALL_TABLE = """
+        SELECT m.key1, m.key2, m.key3, m.key4, m.win, m.los, t.turn, t.max FROM mytable m
+            INNER JOIN turntable t ON  m.key1 = t.key1 AND m.key2 = t.key2
+                AND m.key3 = t.key3 AND m.key4 = t.key4""";
+
+    /** データをcountする。
+     * ※ 最後の ";" はわざと削除しています。続きで whereを付け加える場合があります
+     */
+    public static final String COUNT_TABLE = """
+        SELECT COUNT(*) AS total_count FROM mytable m
+            INNER JOIN turntable t ON  m.key1 = t.key1 AND m.key2 = t.key2
+                AND m.key3 = t.key3 AND m.key4 = t.key4""";
+
     /** 開始時間 */
     private long startTime = System.currentTimeMillis();
 
@@ -43,14 +137,19 @@ public class MyTimer {
     /**
      * commit の実施
      * @param connection コネクション。表示するタイミングで commit してメモリから吐き出す
-     * @param ps ステートメント、表示するタイミングで executeBatch してメモリから吐き出す
+     * @param ps1 ステートメント、表示するタイミングで executeBatch してメモリから吐き出す
+     * @param ps2 ステートメント、表示するタイミングで executeBatch してメモリから吐き出す
      * @throws SQLException SQL Exception
      */
-    public void commit(Connection connection, PreparedStatement ps)
+    public void commit(Connection connection, PreparedStatement ps1, PreparedStatement ps2)
             throws SQLException {
-        if (ps != null) {
+        if (ps1 != null) {
             // 一定時間が経過したらバッチ処理
-            ps.executeBatch();
+            ps1.executeBatch();
+        }
+        if (ps2 != null) {
+            // 一定時間が経過したらバッチ処理
+            ps2.executeBatch();
         }
         if (connection != null) {
             // 一定時間が経過したら保存
@@ -62,17 +161,20 @@ public class MyTimer {
      *  途中経過をx分おきに表示する
      * @param countNow カウント数
      * @param connection コネクション。表示するタイミングで commit してメモリから吐き出す
-     * @param ps ステートメント、表示するタイミングで executeBatch してメモリから吐き出す
+     * @param ps1 ステートメント、表示するタイミングで executeBatch してメモリから吐き出す
+     * @param ps2 ステートメント、表示するタイミングで executeBatch してメモリから吐き出す
      * @throws SQLException SQL Exception
      */
-    public void printTimer(long countNow, Connection connection, PreparedStatement ps)
+    public void printTimer(long countNow, Connection connection,
+                           PreparedStatement ps1,
+                           PreparedStatement ps2, String message)
             throws SQLException {
         // 途中経過をx分おきに表示する
         long now = System.currentTimeMillis();
         printTimerCounter++;
         if (printTimerCounterMax < printTimerCounter) {
             printTimerCounter = 0; // clear
-            commit(connection,ps);
+            commit(connection, ps1, ps2);
 
         }
         if (countTime + (1000 * 60) < now) {
@@ -88,7 +190,8 @@ public class MyTimer {
                     "->" +
                     "[" + getTimeDiff(next) + "] " +
                     String.format(Locale.JAPANESE,"%,d", countNow) + "/" +
-                    String.format(Locale.JAPANESE,"%,d", countMax);
+                    String.format(Locale.JAPANESE,"%,d", countMax) + " " +
+                    message;
             System.out.println(b);
         }
     }
@@ -138,19 +241,11 @@ public class MyTimer {
      * @throws SQLException SQL Exception
      */
     public void createSQL(Statement stmt) throws SQLException {
-        // SQL文に「IF NOT EXISTS」を付与する
-        String createTableSql = """
-                CREATE TABLE IF NOT EXISTS mytable (
-                    key1 INTEGER NOT NULL,
-                    key2 INTEGER NOT NULL,
-                    key3 INTEGER NOT NULL,
-                    key4 INTEGER NOT NULL,
-                    win INTEGER NOT NULL,
-                    los INTEGER NOT NULL,
-                    PRIMARY KEY (key1, key2, key3, key4)
-                );""";
+
         //
-        stmt.execute(createTableSql);
+        stmt.addBatch(CREATE_TABLE_SQL);
+        stmt.addBatch(CREATE_TURN_TABLE_SQL);
+        stmt.executeBatch();
     }
 
     /** ファイルかフォルダが存在したらtrueを返す

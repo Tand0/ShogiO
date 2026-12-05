@@ -30,6 +30,7 @@ import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.viewpager2.widget.ViewPager2;
 
+import com.github.tand0.shogio.engin.EngineKifuResponse;
 import com.github.tand0.shogio.engin.EngineRequest;
 import com.github.tand0.shogio.engin.EngineStop;
 import com.github.tand0.shogio.engin.MessageManualRequest;
@@ -40,17 +41,17 @@ import com.github.tand0.shogio.engin.StatusManager;
 import com.github.tand0.shogio.litert.TFLiteManager;
 import com.github.tand0.shogio.tab.AndCanvasView;
 import com.github.tand0.shogio.tab.AndFragmentAdapter;
-import com.github.tand0.shogio.util.EvalTeTable;
+import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.tabs.TabLayoutMediator;
 
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -65,10 +66,10 @@ public class MainActivity extends AppCompatActivity {
     /** ランタイム情報 */
     private final Runtime runtime = Runtime.getRuntime();
 
-    /** main thread */
+    /** 状態管理 (StatusManager) を動かすスレッド */
     private Thread t1;
 
-    /** view model */
+    /** ビューモデル */
     private MainViewModel viewModel;
 
     /** ページャ */
@@ -80,7 +81,7 @@ public class MainActivity extends AppCompatActivity {
     /** SQL に接続する用 */
     private MainDatabaseHelper helper;
 
-    /** 評価値用 */
+    /** 評価値用 (TensorFlow のインタフェース) */
     private TFLiteManager tFLiteManager = null;
 
     /** ステータスマネージャ */
@@ -89,14 +90,14 @@ public class MainActivity extends AppCompatActivity {
     /** タブレイアウト用のメディエーター */
     private TabLayoutMediator mediator = null;
 
-    /** CSA 取得 ボタン押した処理ののランチャー */
+    /** CSA 取得 ボタン押した処理のランチャー */
     private ActivityResultLauncher<Intent> filePickerLauncher;
 
     /**
-     * @param savedInstanceState If the activity is being re-initialized after
-     *     previously being shut down then this Bundle contains the data it most
-     *     recently suppli.  <b><i>Note: Otherwise it is null.</i></b>
-     *
+     * アクティビティの生成
+     * 画面の向きに合わせたレイアウトを設定し、タブ、ビューモデル、推論エンジン、
+     * データベース、状態管理のスレッドを準備する
+     * @param savedInstanceState 再生成時に保存された状態 (初回は null)
      */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -191,14 +192,16 @@ public class MainActivity extends AppCompatActivity {
         );
     }
     /**
-     * on pause
+     * アクティビティの一時停止 (何もしない)
      */
     @Override
     public void onPause() {
         super.onPause();
     }
 
-    /** 終了処理 */
+    /** 終了処理
+     * タブのメディエーター、状態管理のスレッド、データベース、推論エンジンを解放する
+     */
     @Override
     protected void onDestroy() {
         super.onDestroy();
@@ -226,7 +229,7 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * GUIに対する要求を渡すためのリスナの取得
-     * @return GUIに対する要求を渡すためのリスナ
+     * @return GUI への通知先
      */
     public SendListener getForGui() {
         return this.forGUI;
@@ -234,6 +237,10 @@ public class MainActivity extends AppCompatActivity {
 
     /** 外部から処理を要求されたとき用 */
     private final SendListener forGUI = new SendListener() {
+        /** GUIスレッドに処理を渡す
+         * 要求の型に合わせて、ログ、キャンバス、ビューモデルなどを更新する
+         * @param x 要求された処理内容
+         */
         @Override
         public void send(Object x) {
             Handler handler = new Handler(Looper.getMainLooper());
@@ -245,17 +252,25 @@ public class MainActivity extends AppCompatActivity {
                     case EngineRequest engineRequest ->
                             canvasView.updateEngineRequest(engineRequest);
                     case EngineStop ignored -> canvasView.updateEngineRequest(null); // 削除
-                    case TeTable table -> viewModel.setCanvasTeTable(table);
-                    case LinkedList<?> list -> {
+                    case OldNewTable table -> viewModel.setOldNewTable(table);
+                    case Table ignore -> viewModel.appendLog("Got a Table!");
+                    case AbstractTable ignore -> viewModel.appendLog("Got a AbstractTable!");
+                    case List<?> e -> viewModel.appendLog("Got a " + e.getClass().getName());
+                    case EngineKifuResponse res -> {
                         //
                         // 移し替える
-                        List<TeTable> teTableList =
-                                list.stream().map(y->(TeTable)y).toList();
+                        List<AbstractTable> addTableList =
+                                res.displayList().stream().map(y->(AbstractTable)y).toList();
                         //
-                        TeTable teTable = teTableList.getLast();
-                        viewModel.setCanvasTeTable(teTable);
+                        if (2 <= res.displayList().size()) {
+                            AbstractTable oldTable = addTableList.get(addTableList.size()-2);
+                            AbstractTable newTable = addTableList.getLast();
+                            OldNewTable oldNewTable = new OldNewTable(
+                                    oldTable.table, newTable.table);
+                            viewModel.setOldNewTable(oldNewTable);
+                        }
                         //
-                        viewModel.updateTeTableList(teTableList);
+                        viewModel.updateKifuList(addTableList);
                         //
                     }
                     case MessageRequest messageRequest -> {
@@ -267,7 +282,7 @@ public class MainActivity extends AppCompatActivity {
                         }
                     }
                     case MessageDisplayResponse res -> {
-                        viewModel.updateEvalTeTableList(res.teTableList());
+                        viewModel.updateDisplayMessage(res.teTableList());
                         viewPager.setCurrentItem(4);
                     }
                     default -> viewModel.appendLog("Got a " + x.getClass().getName());
@@ -287,11 +302,19 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** オプションメニューの生成
+     * @param menu メニュー
+     * @return 常に true (メニューを表示する)
+     */
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.menu_main, menu);
         return true;
     }
+    /** オプションメニューが選ばれた時の処理
+     * @param menuButton 選ばれたメニュー
+     * @return 処理した場合は true
+     */
     @Override
     public boolean onOptionsItemSelected(MenuItem menuButton){
         int buttonId = menuButton.getItemId();
@@ -300,8 +323,8 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * ボタンクリックの共通処理
-     * @param id button id
-     * @return if used then true
+     * @param id ボタンのリソース ID
+     * @return 処理した場合は true
      */
     public boolean action(int id) {
         String idString = getIdString(id);
@@ -310,6 +333,10 @@ public class MainActivity extends AppCompatActivity {
             // 最高に悪い手の表示
             SendListener status = viewModel.getStatus();
             MessageRequest req = new MessageRequest() {
+                /** ダメな手の一覧を GUI に表示させる
+                 * @param manager 状態管理
+                 * @throws InterruptedException 割り込まれた場合
+                 */
                 @Override
                 public void run(StatusManager manager) throws InterruptedException {
                     // ダメだった手の表示
@@ -329,7 +356,9 @@ public class MainActivity extends AppCompatActivity {
             return true;
         } else if (id == R.id.engine_clean) {
             try {
-                this.getForGui().send(new TeTable(new Table(null, 0), 0));
+                OldNewTable oldNewTable = new OldNewTable(
+                        null, new Table(null,0));
+                this.getForGui().send(oldNewTable);
             } catch (InterruptedException e) {
                 viewModel.appendLog("Got the error myAction e=" + e.getMessage());
                 return false;
@@ -347,10 +376,11 @@ public class MainActivity extends AppCompatActivity {
             return true;
         } else if (id == R.id.action_flipping_horizontal) {
             try {
-                TeTable teTable = viewModel.getCanvasTeTable().getValue();
-                if (teTable != null) {
-                    teTable = new TeTable(teTable.table.flippingHorizontal(), TableDefine.LOS);
-                    this.getForGui().send(teTable);
+                OldNewTable oldNewTable = viewModel.getOldNewTable().getValue();
+                if (oldNewTable != null) {
+                    oldNewTable = new OldNewTable(
+                            null, oldNewTable.newTable().flippingHorizontal());
+                    this.getForGui().send(oldNewTable);
                 } else {
                     return false;
                 }
@@ -361,10 +391,12 @@ public class MainActivity extends AppCompatActivity {
             return true;
         } else if (id == R.id.action_flipping_vertical) {
             try {
-                TeTable teTable = viewModel.getCanvasTeTable().getValue();
-                if (teTable != null) {
-                    teTable = new TeTable(teTable.table.flippingVertical(), TableDefine.LOS);
-                    this.getForGui().send(teTable);
+                OldNewTable oldNewTable = viewModel.getOldNewTable().getValue();
+                if (oldNewTable != null) {
+                    oldNewTable = new OldNewTable(
+                            null,
+                            oldNewTable.newTable().flippingVertical());
+                    this.getForGui().send(oldNewTable);
                 } else {
                     return false;
                 }
@@ -378,12 +410,9 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         //
-        // デフォルトはエンジンを起動する
-        viewModel.updateEvalTeTableList(new ArrayList<>()); // テーブルクリア
-        //
         SendListener status = viewModel.getStatus();
-        TeTable teTable = viewModel.getCanvasTeTable().getValue();
-        MessageManualRequest req = new MessageManualRequest(teTable, idString);
+        OldNewTable oldNewTableTable = viewModel.getOldNewTable().getValue();
+        MessageManualRequest req = new MessageManualRequest(oldNewTableTable, idString);
         try {
             status.send(req);
         } catch (InterruptedException e) {
@@ -393,6 +422,10 @@ public class MainActivity extends AppCompatActivity {
         return true;
     }
 
+    /** リソース ID の名前を取得する
+     * @param id リソース ID
+     * @return リソースの名前 ('/' より後ろ)。見つからない場合は例外のメッセージ
+     */
     private String getIdString(int id) {
         String idString;
         try {
@@ -409,9 +442,9 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * URL によるジャンプ
-     * @param viewModel viewModel
-     * @param id string id
-     * @return if used then true
+     * @param viewModel ビューモデル
+     * @param id URL を持つプロパティの名前 (PropertyDefine の値)
+     * @return ブラウザを開けた場合は true
      */
     public boolean jumpUrl(MainViewModel viewModel, String id) {
         MainApplication mainApp = (MainApplication) getApplication();
@@ -430,7 +463,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** CSAファイルの読み込み
-     * @return if used then true
+     * ファイル選択画面を開く (読み込みは選択後に行う)
+     * @return 常に true
      */
     protected boolean readCsa() {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
@@ -442,6 +476,9 @@ public class MainActivity extends AppCompatActivity {
     }
     /**
      * 別スレッドでUriからデータを読み込む
+     * 読み込んだ棋譜は指し手の一覧に表示する
+     * @param fileName ファイル名 (拡張子で csa か db かを判断する)
+     * @param uri 対象のファイルURI (content://...)
      */
     protected void readFromUriAsync(String fileName, Uri uri) {
         try (ExecutorService es = Executors.newSingleThreadExecutor()) {
@@ -454,16 +491,16 @@ public class MainActivity extends AppCompatActivity {
                     return; // 想定した拡張子ちゃうんちゃう
                 }
                 try (InputStream is = MainActivity.this.getContentResolver().openInputStream(uri)) {
-                    List<EvalTeTable> eval = new ArrayList<>();
+                    List<DatabaseTable> eval = new ArrayList<>();
                     if (TableDefine.EXTENSION_CSA.equals(extension)) {
                         TableDefine.runFileCsaStream(eval, false, is, 0);
                     } else {
                         TableDefine.runFileDbStream(is, eval);
                     }
                     //
-                    List<TeTable> teTable = eval.stream().map(x->(TeTable)x).toList();
-                    viewModel.updateTeTableList(teTable); // 指し手側に出す
-                    viewModel.appendLog("Load OK size=" + teTable.size());
+                    List<AbstractTable> addTable = eval.stream().map(x->(AbstractTable)x).toList();
+                    viewModel.updateKifuList(addTable); // 指し手側に出す
+                    viewModel.appendLog("Load OK size=" + addTable.size());
                 } catch (Exception e) {
                     viewModel.appendLog("Load NG e=" +e.getMessage());
                 }
@@ -511,7 +548,7 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * ランチャーがOKだった時の処理を行う
-     * @param intent  Intent
+     * @param intent ファイル選択の結果
      */
     protected void getFilePickerLauncherResult(Intent intent) {
         Uri uri = intent.getData();
@@ -523,7 +560,7 @@ public class MainActivity extends AppCompatActivity {
         readFromUriAsync(fileName, uri);
     }
 
-    /** メモリやスレッドの状態を表示する */
+    /** メモリやスレッドの状態をログに表示する */
     protected void showThreadStatus() {
         try {
             // 使用中のメモリ量 (バイト)

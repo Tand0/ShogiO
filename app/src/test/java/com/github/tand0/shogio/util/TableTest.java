@@ -41,11 +41,11 @@ public class TableTest {
         Assert.assertFalse(table.equalsTableOnly(tableNext));
         //
         table = new Table(null, 0);
-        table.setKoma(pNull,0,0);
+        table.setKoma(pNull,0);
         table.setTegoma(pL, 0, 1);
         //
         tableNext = new Table(null, 0);
-        tableNext.setKoma(pNull,0,0);
+        tableNext.setKoma(pNull,0);
         tableNext.setTegoma(pL, 1, 1);
         //
         // おなじなのだから同じになる
@@ -71,9 +71,10 @@ N*4e 8h7g+ 0 0 2
         int rate = 0;
         try (InputStream is = new ByteArrayInputStream(
                 baseString.getBytes(StandardCharsets.UTF_8))) {
-            List<EvalTeTable> eval = new ArrayList<>();
-            runFile(fileName, is, eval, learn, rate);
+            List<DatabaseTable> eval = new ArrayList<>();
+            boolean result = runFile(fileName, is, eval, learn, rate);
             Assert.assertEquals(5, eval.size());
+            Assert.assertFalse(result);
         }
     }
     /** 基本盤面の確認
@@ -189,6 +190,7 @@ N*4e 8h7g+ 0 0 2
     /** 先手のコマの移動が正しいか確認する */
     @Test
     public void komaSenteTest() {
+        TableTest.find(pP, 9 - 1, 4 - 1,"+9493TO","+1112OU","+1121OU","+1122OU");
         //
         TableTest.find(pP, 5 - 1, 5 - 1,"+5554FU","+1112OU","+1121OU","+1122OU");
         TableTest.find(pP, 5 - 1, 4 - 1,"+5453TO","+1112OU","+1121OU","+1122OU");
@@ -196,9 +198,9 @@ N*4e 8h7g+ 0 0 2
         TableTest.find(pP, 5 - 1, 2 - 1,"+5251TO","+1112OU","+1121OU","+1122OU");
         //
         TableTest.find(pL, 5 - 1, 2 - 1,"+5251NY","+1112OU","+1121OU","+1122OU");
-        TableTest.find(pL, 5 - 1, 3 - 1,"+5351NY","+5352NY","+1112OU","+1121OU","+1122OU");
-        TableTest.find(pL, 5 - 1, 4 - 1,"+5451NY","+5452NY","+5453KY","+5453NY","+1112OU","+1121OU","+1122OU");
-        TableTest.find(pL, 5 - 1, 9 - 1,"+5951NY","+5952NY","+5953NY","+5953KY","+5954KY","+5955KY","+5956KY","+5957KY","+5958KY","+1112OU","+1121OU","+1122OU");
+        TableTest.find(pL, 5 - 1, 3 - 1,"+5351NY","+5352KY","+5352NY","+1112OU","+1121OU","+1122OU");
+        TableTest.find(pL, 5 - 1, 4 - 1,"+5451NY","+5452KY","+5452NY","+5453KY","+5453NY","+1112OU","+1121OU","+1122OU");
+        TableTest.find(pL, 5 - 1, 9 - 1,"+5951NY","+5952KY","+5952NY","+5953NY","+5953KY","+5954KY","+5955KY","+5956KY","+5957KY","+5958KY","+1112OU","+1121OU","+1122OU");
         //
         TableTest.find(pN, 5 - 1, 3 - 1,"+5341NK","+5361NK","+1112OU","+1121OU","+1122OU");
         TableTest.find(pN, 5 - 1, 4 - 1,"+5442NK","+5462NK","+1112OU","+1121OU","+1122OU");
@@ -239,6 +241,11 @@ N*4e 8h7g+ 0 0 2
     @Test
     public void komaGoteTest() {
         //
+        TableTest.find(pp, 9 - 1, 6 - 1,"-9697TO","-9989OU","-9988OU","-9998OU");
+        TableTest.find(pp, 7 - 1, 6 - 1,"-7677TO","-9989OU","-9988OU","-9998OU");
+        TableTest.find(pp, 7 - 1, 7 - 1,"-7778TO","-9989OU","-9988OU","-9998OU");
+        TableTest.find(pp, 7 - 1, 8 - 1,"-7879TO","-9989OU","-9988OU","-9998OU");
+        //
         TableTest.find(Table.addNariKoma(pp), 5 - 1, 7 - 1,"-5747TO","-5748TO","-5756TO","-5758TO","-5767TO","-5768TO","-9989OU","-9988OU","-9998OU");
         TableTest.find(Table.addNariKoma(pn), 5 - 1, 7 - 1,"-5747NK","-5748NK","-5756NK","-5758NK","-5767NK","-5768NK","-9989OU","-9988OU","-9998OU");
         TableTest.find(Table.addNariKoma(pl), 5 - 1, 7 - 1,"-5747NY","-5748NY","-5756NY","-5758NY","-5767NY","-5768NY","-9989OU","-9988OU","-9998OU");
@@ -251,10 +258,10 @@ N*4e 8h7g+ 0 0 2
         TableTest.find(pp, 5 - 1, 7 - 1,"-5758TO","-9989OU","-9988OU","-9998OU");
         TableTest.find(pp, 5 - 1, 8 - 1,"-5859TO","-9989OU","-9988OU","-9998OU");
         //
-        TableTest.find(pl, 5 - 1, 7 - 1,"-5758NY","-5759NY","-9989OU","-9988OU","-9998OU");
-        TableTest.find(pl, 5 - 1, 6 - 1,"-5657KY","-5657NY","-5658NY","-5659NY","-9989OU","-9988OU","-9998OU");
-        TableTest.find(pl, 5 - 1, 5 - 1,"-5556KY","-5557KY","-5557NY","-5558NY","-5559NY","-9989OU","-9988OU","-9998OU");
-        TableTest.find(pl, 5 - 1, 0    ,"-5152KY","-5153KY","-5154KY","-5155KY","-5156KY","-5157KY","-5157NY","-5158NY","-5159NY","-9989OU","-9988OU","-9998OU");
+        TableTest.find(pl, 5 - 1, 7 - 1,"-5758KY","-5758NY","-5759NY","-9989OU","-9988OU","-9998OU");
+        TableTest.find(pl, 5 - 1, 6 - 1,"-5657KY","-5657NY","-5658KY","-5658NY","-5659NY","-9989OU","-9988OU","-9998OU");
+        TableTest.find(pl, 5 - 1, 5 - 1,"-5556KY","-5557KY","-5557NY","-5558KY","-5558NY","-5559NY","-9989OU","-9988OU","-9998OU");
+        TableTest.find(pl, 5 - 1, 0    ,"-5152KY","-5153KY","-5154KY","-5155KY","-5156KY","-5157KY","-5157NY","-5158KY","-5158NY","-5159NY","-9989OU","-9988OU","-9998OU");
         //
         TableTest.find(pn, 5 - 1, 7 - 1,"-5749NK","-5769NK","-9989OU","-9988OU","-9998OU");
         TableTest.find(pn, 5 - 1, 6 - 1,"-5648NK","-5668NK","-9989OU","-9988OU","-9998OU");
@@ -302,40 +309,42 @@ N*4e 8h7g+ 0 0 2
     private static void find(byte koma,int x,int y,String... teStrings) {
 
         // 初期情報を作成する
-        Table b = new Table(null, 0);
-        System.out.println(b);
-        b.clearForCSAProtocol();// 盤面を全消しする
-        b.setTegoma(koma, 1, Math.max(0, b.getTegoma(koma, 1) - 1)); // 後手から１枚とって
-        b.setKoma(koma, x, y); // 盤面に置く
+        Table now = new Table(null, 0);
+        System.out.println(now);
+        now.clearForCSAProtocol();// 盤面を全消しする
+        if (Table.getKomaOnly(koma) != TableDefine.pK) {
+            now.setTegoma(koma, 1, Math.max(0, now.getTegoma(koma, 1) - 1)); // 後手から１枚とって
+        }
+        now.setKoma(koma, x + y*B_MAX); // 盤面に置く
         // System.out.println(b);
         if (Table.isSideKoma(koma) != 0) {
-            b.setSide(1);//後手
+            now.setSide(1);//後手
             // 先手にコマを寄せる
-            b.setTegoma(pP, 0, b.getTegoma(pP,1));
-            b.setTegoma(pL, 0, b.getTegoma(pL,1));
-            b.setTegoma(pN, 0, b.getTegoma(pN,1));
-            b.setTegoma(pS, 0, b.getTegoma(pS,1));
-            b.setTegoma(pG, 0, b.getTegoma(pG,1));
-            b.setTegoma(pB, 0, b.getTegoma(pB,1));
-            b.setTegoma(pR, 0, b.getTegoma(pR,1));
+            now.setTegoma(pP, 0, now.getTegoma(pP,1));
+            now.setTegoma(pL, 0, now.getTegoma(pL,1));
+            now.setTegoma(pN, 0, now.getTegoma(pN,1));
+            now.setTegoma(pS, 0, now.getTegoma(pS,1));
+            now.setTegoma(pG, 0, now.getTegoma(pG,1));
+            now.setTegoma(pB, 0, now.getTegoma(pB,1));
+            now.setTegoma(pR, 0, now.getTegoma(pR,1));
             //
-            b.setTegoma(pP, 1, 0);
-            b.setTegoma(pL, 1, 0);
-            b.setTegoma(pN, 1, 0);
-            b.setTegoma(pS, 1, 0);
-            b.setTegoma(pG, 1, 0);
-            b.setTegoma(pB, 1, 0);
-            b.setTegoma(pR, 1, 0);
+            now.setTegoma(pP, 1, 0);
+            now.setTegoma(pL, 1, 0);
+            now.setTegoma(pN, 1, 0);
+            now.setTegoma(pS, 1, 0);
+            now.setTegoma(pG, 1, 0);
+            now.setTegoma(pB, 1, 0);
+            now.setTegoma(pR, 1, 0);
 
         }
-        b.endForCSAProtocol(); // 王がいなかったら適当に置く
-        System.out.println(b); // 準備完了
+        now.endForCSAProtocol(); // 王がいなかったら適当に置く
+        System.out.println(now); // 準備完了
         //
         //
-        List<TeTable> child = b.createChild();
+        List<AbstractTable> child = now.createChild();
         // System.out.println(b);
-        for (TeTable newKey : child) {
-            int te = newKey.te;
+        for (AbstractTable newTable : child) {
+            int te = now.getNewTe(newTable.table);
             boolean flag = false;
             for (String teString : teStrings) {
                 int target = Table.changeTeStringToInt(teString);
@@ -368,7 +377,7 @@ N*4e 8h7g+ 0 0 2
             Table table = new Table(null, 0);
             //
             // 先手
-            List<TeTable> child = table.createChild();
+            List<AbstractTable> child = table.createChild();
             Assert.assertEquals(30, child.size()); // 30局面
             //
             // 後手
@@ -415,7 +424,7 @@ N*4e 8h7g+ 0 0 2
         Table table = new Table(null, 0);
         System.out.println(table);
         //
-        List<TeTable> child;
+        List<AbstractTable> child;
         child = table.createChild();
         Assert.assertEquals(30, child.size()); // 初期盤面の合法手
         //
@@ -440,9 +449,10 @@ N*4e 8h7g+ 0 0 2
         Assert.assertNotNull(files);
         for (File file : files) {
             System.out.println("f=" + file.getAbsolutePath());
-            List<EvalTeTable> eval = new ArrayList<>();
+            List<DatabaseTable> eval = new ArrayList<>();
             try (FileInputStream fr = new FileInputStream(file)) {
-                runFile(file.getAbsolutePath(), fr, eval, false, 0);
+                boolean result = runFile(file.getAbsolutePath(), fr, eval, false, 0);
+                Assert.assertTrue(result);
             }
             if (eval.isEmpty()) {
                 Assert.fail("can not get table");
@@ -451,7 +461,7 @@ N*4e 8h7g+ 0 0 2
             Table table = eval.getFirst().table;
             //
             // 普通に詰んでいるかチェック
-            List<TeTable> child = table.createChild(); // 合法手の取得
+            List<AbstractTable> child = table.createChild(); // 合法手の取得
             Assert.assertTrue(child.isEmpty());
             //
             // 自分の王の位置を特定する
@@ -476,54 +486,54 @@ N*4e 8h7g+ 0 0 2
         File dir = new File(".").getAbsoluteFile();
         File file = new File(dir, "src/test/assets/mate_engine/test_07_tume.csa");
         Table table = getTableFromFile(file);
-        List<TeTable> tables = table.createChild();
+        List<AbstractTable> tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+3113UM"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-2113KE"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         Assert.assertEquals(1, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+0021KA"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-1222OU"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         Assert.assertEquals(1, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+2132UM"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-2232OU"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         Assert.assertEquals(2, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+0031KI"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-3222OU"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         Assert.assertEquals(1, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+4142RY"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-0032FU"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         Assert.assertEquals(7, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+4232RY"));
-        Assert.assertTrue(tables.contains(new TeTable(table,LOS)));
+        Assert.assertTrue(tables.contains(new AbstractTable(table)));
         //
         tables = table.createChild();
         Assert.assertEquals(0, tables.size());
@@ -541,7 +551,7 @@ N*4e 8h7g+ 0 0 2
         Assert.assertNotNull(files);
         for (File file : files) {
             Table table = getTableFromFile(file);
-            List<TeTable> childTableList = table.createChild(); // 合法手の取得
+            List<AbstractTable> childTableList = table.createChild(); // 合法手の取得
             //
             if (file.getName().contains("112不詰み_竜で防ぐ.csa")) {
                 Assert.assertEquals(3, childTableList.size());
@@ -571,9 +581,10 @@ N*4e 8h7g+ 0 0 2
      * @throws IOException ファイル例外
      */
     public Table getTableFromFile(File file) throws IOException {
-        List<EvalTeTable> fileTable = new ArrayList<>();
+        List<DatabaseTable> fileTable = new ArrayList<>();
         try (FileInputStream fr = new FileInputStream(file)) {
-            runFile(file.getAbsolutePath(), fr, fileTable, false, 0);
+            boolean result = runFile(file.getAbsolutePath(), fr, fileTable, false, 0);
+            Assert.assertTrue(result);
         }
         if (fileTable.isEmpty()) {
             Assert.fail("can not get table");
@@ -639,9 +650,9 @@ N*4e 8h7g+ 0 0 2
         Table table = new Table(null, 0);
 
         byte koma = pP; // 歩
-        table.setKoma(koma, 3, 4);
+        table.setKoma(koma, 3 + 4*B_MAX);
 
-        Assert.assertEquals(koma, table.getKoma(3, 4));
+        Assert.assertEquals(koma, table.getKoma(3 + 4*B_MAX));
     }
 
     /**
@@ -650,7 +661,7 @@ N*4e 8h7g+ 0 0 2
     @Test
     public void testCloneCreatesIndependentCopy() {
         Table table = new Table(null, 0);
-        table.setKoma(pP, 1, 1);
+        table.setKoma(pP, 1 + B_MAX);
 
         Table cloned = table.clone();
 
@@ -658,7 +669,7 @@ N*4e 8h7g+ 0 0 2
         Assert.assertNotSame(table, cloned);
 
         // クローン側を変更しても元に影響しない
-        cloned.setKoma(pNull, 1, 1);
+        cloned.setKoma(pNull, 1 + B_MAX);
         Assert.assertNotEquals(table, cloned);
     }
 
@@ -672,10 +683,10 @@ N*4e 8h7g+ 0 0 2
 
         Assert.assertEquals(t1, t2);
 
-        t1.setKoma(pP, 2, 2);
+        t1.setKoma(pP, 2 + 2*B_MAX);
         Assert.assertNotEquals(t1, t2);
 
-        t2.setKoma(pP, 2, 2);
+        t2.setKoma(pP, 2 + 2*B_MAX);
         Assert.assertEquals(t1, t2);
     }
 
@@ -703,8 +714,10 @@ N*4e 8h7g+ 0 0 2
         Assert.assertEquals(0,t1.compareTo(t2));
         //
         Table t0 = Table.createNullTable();
-        Assert.assertEquals(-1, t0.compareTo(t2));
-        Assert.assertEquals(1, t2.compareTo(t0));
+        Assert.assertNotEquals(0, t0.compareTo(t2));
+        Assert.assertNotEquals(0, t2.compareTo(t0));
+        Assert.assertTrue(t0.compareTo(t2) < 0);
+        Assert.assertTrue(0 < t2.compareTo(t0));
     }
 
     /**
@@ -759,8 +772,8 @@ N*4e 8h7g+ 0 0 2
         };
         Table table = Table.createNullTable();
         for (byte key : keys) {
-            table.setKoma(key, 4, 5);
-            Assert.assertEquals(key, table.getKoma(4, 5));
+            table.setKoma(key, 4 + 5*B_MAX);
+            Assert.assertEquals(key, table.getKoma(4 + 5*B_MAX));
         }
         // 手番チェック
         table.setSide(0);
@@ -777,7 +790,7 @@ N*4e 8h7g+ 0 0 2
         for (int side = 0; side <= 1 ; side++) {
             Table table = Table.createNullTable();
             byte koma = (side==0) ? pK : pk;
-            table.setKoma(koma,0,0);
+            table.setKoma(koma,0);
             for (int i = 0; i < 81 - 1 ; i++) {
                 int oldX = i % B_MAX;
                 int oldY = i / B_MAX;
@@ -802,11 +815,12 @@ N*4e 8h7g+ 0 0 2
     @Test
     public void testBitboard() {
         Table table = new Table(null, 0);
-        long[] bitBoard = table.getBitboardWhite();
+        long[] bitBoard = new long[2];
+        table.getBitboardWhite(bitBoard);
         Assert.assertEquals(0b111111111010000010111111111L, bitBoard[0]);
         Assert.assertEquals(0, bitBoard[1]);
         //
-        bitBoard = table.getBitboardBlack();
+        table.getBitboardBlack(bitBoard);
         Assert.assertEquals(0b0111111111L << (9*6), bitBoard[0]);
         Assert.assertEquals(0b11111111101000001L, bitBoard[1]);
     }
@@ -844,15 +858,15 @@ N*4e 8h7g+ 0 0 2
     @Test
     public void testHashEquals() {
         Table table = new Table(null, 0);
-        List<TeTable> tableList1 = table.createChild();
-        List<TeTable> tableList2 = table.createChild();
+        List<AbstractTable> tableList1 = table.createChild();
+        List<AbstractTable> tableList2 = table.createChild();
         Map<Table,PnDnTable> factory = new HashMap<>();
-        for (TeTable teTable : tableList1) {
-            PnDnTable pnDn = new PnDnTable(teTable, 1);
+        for (AbstractTable addTable : tableList1) {
+            PnDnTable pnDn = new PnDnTable(addTable.table, 1);
             factory.put(pnDn.table, pnDn);
         }
-        for (TeTable teTable : tableList2) {
-            PnDnTable pnDnTable = factory.get(teTable.table);
+        for (AbstractTable addTable : tableList2) {
+            PnDnTable pnDnTable = factory.get(addTable.table);
             Assert.assertNotNull(pnDnTable);
         }
     }
@@ -873,8 +887,8 @@ N*4e 8h7g+ 0 0 2
         findTe(table, "-0055FU", false); // ２歩はでない
         findTe(table, "-5162OU", true); // 王は移動できる
         //
-        table.setKoma(pNull, 4, 2);
-        table.setKoma(pNull, 4, 6);
+        table.setKoma(pNull, 4 + 2*B_MAX);
+        table.setKoma(pNull, 4 + 6*B_MAX);
         //
         //
         table.setSide(0);
@@ -898,11 +912,12 @@ N*4e 8h7g+ 0 0 2
      * @param flag true:手がある, false:手がない
      */
     protected void findTe(Table table, String teString, boolean flag) {
-        List<TeTable> list = table.createChild();
+        List<AbstractTable> list = table.createChild();
         int te = Table.changeTeStringToInt(teString);
         boolean result = false;
-        for (TeTable teTable : list) {
-            if (te == teTable.te) {
+        for (AbstractTable addTable : list) {
+            int newTe = table.getNewTe(addTable.table);
+            if (te == newTe) {
                 result = true;
                 break;
             }
@@ -910,4 +925,180 @@ N*4e 8h7g+ 0 0 2
         Assert.assertEquals(result, flag);
     }
 
+    @Test
+    public void testFu18() {
+        Table table = new Table(null,0);
+        table.setTegoma(pP, 0, 18);
+        Assert.assertEquals(18, table.getTegoma(pP, 0));
+        Assert.assertEquals(0, table.getTegoma(pL, 0));
+        Assert.assertEquals(0, table.getTegoma(pN, 0));
+        Assert.assertEquals(0, table.getTegoma(pS, 0));
+        Assert.assertEquals(0, table.getTegoma(pG, 0));
+        Assert.assertEquals(0, table.getTegoma(pR, 0));
+        Assert.assertEquals(0, table.getTegoma(pB, 0));
+        Assert.assertEquals(0, table.getTegoma(pP, 1));
+        Assert.assertEquals(0, table.getTegoma(pL, 1));
+        Assert.assertEquals(0, table.getTegoma(pN, 1));
+        Assert.assertEquals(0, table.getTegoma(pS, 1));
+        Assert.assertEquals(0, table.getTegoma(pG, 1));
+        Assert.assertEquals(0, table.getTegoma(pR, 1));
+        Assert.assertEquals(0, table.getTegoma(pB, 1));
+        //
+        table = new Table(null,0);
+        table.setTegoma(pP, 1, 18);
+        Assert.assertEquals(0, table.getTegoma(pP, 0));
+        Assert.assertEquals(0, table.getTegoma(pL, 0));
+        Assert.assertEquals(0, table.getTegoma(pN, 0));
+        Assert.assertEquals(0, table.getTegoma(pS, 0));
+        Assert.assertEquals(0, table.getTegoma(pG, 0));
+        Assert.assertEquals(0, table.getTegoma(pR, 0));
+        Assert.assertEquals(0, table.getTegoma(pB, 0));
+        Assert.assertEquals(18, table.getTegoma(pP, 1));
+        Assert.assertEquals(0, table.getTegoma(pL, 1));
+        Assert.assertEquals(0, table.getTegoma(pN, 1));
+        Assert.assertEquals(0, table.getTegoma(pS, 1));
+        Assert.assertEquals(0, table.getTegoma(pG, 1));
+        Assert.assertEquals(0, table.getTegoma(pR, 1));
+        Assert.assertEquals(0, table.getTegoma(pB, 1));
+
+    }
+
+    @Test
+    public void testIterateTegoma() {
+        Table table = new Table(null,0);
+        Assert.assertEquals(pK, table.iterateTegoma(pNull, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pNull, 1));
+        //
+        table.setTegoma(pR, 0, 1);
+        Assert.assertEquals(pR, table.iterateTegoma(pNull, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pR, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pNull,1));
+        //
+        table.setTegoma(pR, 0, 1);
+        Assert.assertEquals(pR, table.iterateTegoma(pNull, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pR, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pNull, 1));
+        //
+        table = new Table(null,0);
+        table.setTegoma(pP, 0, 1);
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pP, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pNull, 1));
+        //
+        table.setTegoma(pP, 1, 1);
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pP, 0));
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 1));
+        Assert.assertEquals(pK, table.iterateTegoma(pP, 1));
+        //
+        table = new Table(null,0);
+        table.setTegoma(pP, 0, 16);
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pP, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pNull, 1));
+        //
+        table.setTegoma(pP, 1, 8);
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pP, 0));
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 1));
+        Assert.assertEquals(pK, table.iterateTegoma(pP, 1));
+        //
+        table.setTegoma(pN, 0, 2);
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 0));
+        Assert.assertEquals(pN, table.iterateTegoma(pP, 0));
+        Assert.assertEquals(pK, table.iterateTegoma(pN, 0));
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 1));
+        Assert.assertEquals(pK, table.iterateTegoma(pP, 1));
+        //
+        table.setTegoma(pN, 1, 4);
+        Assert.assertEquals(pP, table.iterateTegoma(pNull, 1));
+        Assert.assertEquals(pN, table.iterateTegoma(pP, 1));
+        Assert.assertEquals(pK, table.iterateTegoma(pN, 1));
+        Assert.assertEquals(pP, table.iterateTegoma(pNull,1));
+        Assert.assertEquals(pN, table.iterateTegoma(pP, 1));
+        Assert.assertEquals(pK, table.iterateTegoma(pN, 1));
+        //
+        for (int side = 0 ; side < 2 ; side++) {
+            int sum = 0;
+            for (byte koma = table.iterateTegoma(pNull, side);
+                 koma < pK;
+                 koma = table.iterateTegoma(koma, side)) {
+                sum++;
+            }
+            Assert.assertEquals(2, sum);
+        }
+    }
+
+    /** 新しい局面から新しい手を得る */
+    @Test
+    public void testGetNewTe() {
+        int te;
+        Table oldTable = new Table(null, 0);
+        te = oldTable.getNewTe(oldTable);
+        Assert.assertEquals(WIN, te);
+        //
+        te = Table.changeTeStringToInt("+7776FU");
+        System.out.println(Table.changeTeIntToKangiString(te));
+        Table newTable = new Table(oldTable, te);
+        int newTe = oldTable.getNewTe(newTable);
+        System.out.println(Table.changeTeIntToKangiString(newTe));
+        Assert.assertEquals(te, newTe);
+        //
+        oldTable = newTable;
+        te = Table.changeTeStringToInt("-3334FU");
+        System.out.println(Table.changeTeIntToKangiString(te));
+        newTable = new Table(oldTable, te);
+        newTe = oldTable.getNewTe(newTable);
+        System.out.println(Table.changeTeIntToKangiString(newTe));
+        Assert.assertEquals(te, newTe);
+        //
+        oldTable = newTable;
+        te = Table.changeTeStringToInt("+8822UM");
+        System.out.println(Table.changeTeIntToKangiString(te));
+        newTable = new Table(oldTable, te);
+        newTe = oldTable.getNewTe(newTable);
+        System.out.println(Table.changeTeIntToKangiString(newTe));
+        Assert.assertEquals(te, newTe);
+        //
+        oldTable = newTable;
+        te = Table.changeTeStringToInt("-1322GI");
+        System.out.println(Table.changeTeIntToKangiString(te));
+        newTable = new Table(oldTable, te);
+        newTe = oldTable.getNewTe(newTable);
+        System.out.println(Table.changeTeIntToKangiString(newTe));
+        Assert.assertEquals(te, newTe);
+        //
+        oldTable = newTable;
+        te = Table.changeTeStringToInt("+0033KA");
+        System.out.println(Table.changeTeIntToKangiString(te));
+        newTable = new Table(oldTable, te);
+        newTe = oldTable.getNewTe(newTable);
+        System.out.println(Table.changeTeIntToKangiString(newTe));
+        Assert.assertEquals(te, newTe);
+    }
+
+
+    /** 王手回避で歩が最奥段に入るときは必ず成る */
+    @Test
+    public void testOuteFuMustPromote() {
+        // 後手玉 8七, 後手歩 9八, 先手桂 9九 (8七の玉に王手), 先手玉 5九, 後手番
+        Table table = new Table("sfen 9/9/9/9/9/9/1k7/p8/N3K4 w - 1");
+        List<String> moves = table.createChild().stream()
+                .map(t -> Table.changeTeIntToString(table.getNewTe(t.table)))
+                .toList();
+        Assert.assertTrue(moves.contains("-9899TO"));   // 歩成で桂を取る
+        Assert.assertFalse(moves.contains("-9899FU"));  // 歩不成は反則
+    }
+
+    /** 王手回避で銀が敵陣に入るときは成り・成らずの両方を生成する */
+    @Test
+    public void testOuteGinBothPromote() {
+        // 後手玉 8七, 後手銀 8八, 先手桂 9九 (8七の玉に王手), 先手玉 5九, 後手番
+        Table table = new Table("sfen 9/9/9/9/9/9/1k7/1s7/N3K4 w - 1");
+        List<String> moves = table.createChild().stream()
+                .map(t -> Table.changeTeIntToString(table.getNewTe(t.table)))
+                .toList();
+        Assert.assertTrue(moves.contains("-8899GI"));   // 銀不成で桂を取る
+        Assert.assertTrue(moves.contains("-8899NG"));   // 銀成で桂を取る
+    }
 }

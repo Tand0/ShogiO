@@ -1,10 +1,10 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.EvalTeTable;
+import com.github.tand0.shogio.util.MinMaxEvalTable;
 import com.github.tand0.shogio.util.TensoInterface;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.TeTable;
+import com.github.tand0.shogio.util.AbstractTable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -15,10 +15,10 @@ import java.util.stream.Collectors;
 /** 評価値用エンジン */
 public class EngineEval extends Engine {
 
-    /** レイヤインタフェース */
+    /** TensorFlow のインタフェース */
     private final TensoInterface tensoInterface;
 
-    /** ダメなテーブルのセット */
+    /** ダメな手の局面テーブルのセット */
     private final Set<Table> topOpBadTeableSet = new HashSet<>();
 
     /** engine 名を取得する
@@ -31,50 +31,73 @@ public class EngineEval extends Engine {
 
     /** コンストラクタ
      *
-     * @param tensoInterface レイヤーのインタフェース
-     * @param topOpBadTeableSet ダメなテーブルのセット
+     * @param tensoInterface TensorFlow のインタフェース
+     * @param topOpBadTeableSet ダメな手の局面テーブルのセット
      */
-    public EngineEval(TensoInterface tensoInterface, Set<TeTable> topOpBadTeableSet) {
+    public EngineEval(TensoInterface tensoInterface, Set<AbstractTable> topOpBadTeableSet) {
         super();
         this.tensoInterface = tensoInterface;
-        for (TeTable teTable : topOpBadTeableSet) {
-            this.topOpBadTeableSet.add(teTable.table);
+        for (AbstractTable addTable : topOpBadTeableSet) {
+            this.topOpBadTeableSet.add(addTable.table);
         }
     }
 
+    /** 合法手を TensorFlow で評価し、評価値が最も良い手を指す
+     * ダメな手は推論する前に除く。評価値が取れない手も除く。
+     * 詰んだ場合や勝利した場合、評価値が一つも取れない場合は何もしない
+     * @param r 将棋エンジンへの要求
+     */
     @Override
     public void createNow(EngineRequest r) {
-        Table first = r.teTableList().getLast().table;
+        Table nowTable = r.addTableList().getLast().table;
         //
-        //
-        List<EvalTeTable> displayList = first.createChild((table,y)-> {
-                float result = this.tensoInterface.runCompiledModel(table);
+        // 合法手を集める (ダメな手は推論しないので、ここで除く)
+        List<MinMaxEvalTable> childList = nowTable.createChild((table)-> {
                 if (topOpBadTeableSet.contains(table)) {
                     return null;  // すでに存在するので見ない
                 }
                 // tableが書き換わらないように cloneを取る
-                return new EvalTeTable(table.clone(), y, result, 0, 0);
-            }).stream() // streamを取る
+                return new MinMaxEvalTable(table.clone(), 0.5f, r.turn());
+            });
+        //
+        // まとめて推論する
+        List<Table> tables = new ArrayList<>(childList.size());
+        for (MinMaxEvalTable child : childList) {
+            tables.add(child.table);
+        }
+        Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
+        List<MinMaxEvalTable> displayList = new ArrayList<>(childList.size());
+        for (int i = 0; i < results.length; i++) {
+            if (results[i] == null) {
+                continue;  // 評価値が取れない (モデルが無い) 手は除く
+            }
+            MinMaxEvalTable child = childList.get(i);
+            child.eval = results[i];
+            displayList.add(child);
+        }
+        displayList = displayList.stream() // streamを取る
             .sorted()  // 評価値でソート
             .collect(Collectors.toCollection(ArrayList::new)); // 後で追加できるリストを作る
         if (displayList.isEmpty()) {  // 詰んだ
             return;
         }
-        if (TableDefine.checkWinTeTableList(displayList)) {  // 勝利した
+        if (TableDefine.checkWinTeTableList(nowTable, displayList)) {  // 勝利した
             return;
         }
         //
         // eval 値を決定する (先にisEmpty()チェックしているのでnullになることはない)
-        EvalTeTable target = displayList.getFirst();
+        MinMaxEvalTable target = displayList.getFirst();
         if (r.display()) {
             // 表示モードの時はこちら
             // 先頭に前局面を乗せる
-            displayList.addFirst(new EvalTeTable(first,TableDefine.LOS,0,0));
+            displayList.addFirst(new MinMaxEvalTable(nowTable,0,0));
         } else {
             displayList = null;
         }
+        Table nextTable = (target != null) ? target.table : null;
+        float eval = (target!= null) ? target.eval : 0.5f;
         this.setNow(new EngineResponse(
-                r.turn(), target.te, EngineEval.class,
-                displayList, target.eval));
+                r.turn(), nowTable, nextTable, EngineEval.class,
+                displayList, eval));
     }
 }

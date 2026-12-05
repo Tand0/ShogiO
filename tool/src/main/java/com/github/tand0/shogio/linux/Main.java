@@ -7,8 +7,8 @@ import com.github.tand0.shogio.engin.MessageDisplayResponse;
 import com.github.tand0.shogio.engin.MessageRequest;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.engin.StatusManager;
+import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.MainDatabase;
-import com.github.tand0.shogio.util.TeTable;
 import com.github.tand0.shogio.util.TensoInterface;
 
 import java.util.LinkedList;
@@ -90,8 +90,8 @@ public class Main {
                 System.out.println(engineRequest);
             }
             case EngineStop ignored -> System.out.println("EngineStop");
-            case TeTable table -> {
-                System.out.println("TeTable");
+            case AbstractTable table -> {
+                System.out.println("AbstractAddTable");
                 System.out.println(table);
             }
             case LinkedList<?> list -> {

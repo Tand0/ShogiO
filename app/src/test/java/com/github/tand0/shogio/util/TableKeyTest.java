@@ -271,18 +271,18 @@ public class TableKeyTest {
 	@Test
     public void mochiKomaTest() {
 		//
-		for (int teban = 0; teban < 2 ; teban++) {	   
+		for (int side = 0; side < 2 ; side++) {
 	        Table only = new Table(null, 0);
 	        TableKey key = new TableKey(only);
 	        mochiGomaNext(key);
             for (int j = 0; j < TableDefine.B_MAX; j++) {
                 for (int i = 0; i < TableDefine.B_MAX; i++) {
-	                byte komaOnly = Table.getKomaOnly(only.getKoma(i, j));
+	                byte komaOnly = Table.getKomaOnly(only.getKoma(i + j*TableDefine.B_MAX));
 	                if ((komaOnly == TableDefine.pK) || (komaOnly == TableDefine.pNull)) {
 	                    continue;
 	                }
-	                only.setKoma(TableDefine.pNull, i, j);
-	                only.setTegoma(komaOnly,  teban, only.getTegoma(komaOnly, teban) + 1);
+	                only.setKoma(TableDefine.pNull, i + j*TableDefine.B_MAX);
+	                only.setTegoma(komaOnly,  side, only.getTegoma(komaOnly, side) + 1);
 	                //
 	                key = new TableKey(only);
 	                mochiGomaNext(key);

@@ -1,12 +1,12 @@
 package com.github.tand0.shogio.tool;
 
+import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.BadMoveResult;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
-import com.github.tand0.shogio.util.TeTable;
 
 import java.io.IOException;
 import java.sql.PreparedStatement;
@@ -27,17 +27,12 @@ public class A004DBBadMove extends DBBase {
      */
     public static void main(String[] arg) throws SQLException, IOException {
         A004DBBadMove db = new A004DBBadMove();
+        String where = db.getBorder();
+        db.setLoadDB(new String[] {PropertyDefine.APP_DB_ALL});
+        db.setSelectSql(SELECT_ALL_TABLE + where);
+        db.setCountSql(COUNT_TABLE + where);
+        db.setSaveDB(PropertyDefine.APP_DB_BAD);
         db.run();
-    }
-
-    @Override
-    public String[] getTargetDb() {
-        return new String[] {PropertyDefine.APP_DB_ALL};
-    }
-
-    @Override
-    public String getSaveDb() {
-        return PropertyDefine.APP_DB_BAD;
     }
 
     /** border の取得
@@ -48,39 +43,32 @@ public class A004DBBadMove extends DBBase {
         int border;
         try {
             // データが大すぎるのでボーダーを x 倍にする
-            int x = 200;
+            int x = 10;
             border = MyPropertiesAccess.getInt(PropertyDefine.APP_BORDER) * x;
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
-        return " WHERE ("  + border + " < (win + los)) and (win != 0) and (los != 0)";
-    }
-
-    @Override
-    public String getSelectSql() {
-        return "SELECT key1, key2, key3, key4, win, los FROM mytable" + getBorder();
-    }
-    @Override
-    public String getCountSql() {
-        return "SELECT COUNT(*) AS total_count FROM mytable" + getBorder();
+        return " WHERE ("  + border + " < (win + los)) and (win != 0) and (los != 0);";
     }
 
     @Override
     public void createSaveData(
             MainDatabase base,
-            PreparedStatement ps,
+            PreparedStatement ps1,
+            PreparedStatement ps2,
             TableKey tableKey,
-            long win, long los) throws SQLException {
+            long win, long los,
+            long turn, long max) throws SQLException {
         Table table = tableKey.createTable();
         BadMoveResult result = TableDefine.getBadMoveList(base, table);
         if (result == null) {
             return;
         }
         //
-        for (TeTable teTable : result.teTableList()) {
+        for (AbstractTable teTable : result.tableList()) {
             // 悪手を保存する
             tableKey = new TableKey(teTable.table);
-            setSQL(tableKey.getKey(), result.win(), result.los(), ps);
+            setSQL(tableKey.getKey(), ps1, ps2, result.win(), result.los(),0, 1);
         }
     }
 }

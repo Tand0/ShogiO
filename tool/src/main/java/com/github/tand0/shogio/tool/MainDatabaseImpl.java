@@ -2,6 +2,8 @@ package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.util.MainDatabase;
 
+import org.sqlite.SQLiteConfig;
+
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -21,7 +23,17 @@ public class MainDatabaseImpl implements MainDatabase, AutoCloseable {
      */
     public MainDatabaseImpl(String url) {
         try {
-            connSecondSelect = DriverManager.getConnection(url);
+            //
+            SQLiteConfig config = new SQLiteConfig();
+            // WAL モードにする // ディスクへの書き込みを高速化
+            config.setJournalMode(SQLiteConfig.JournalMode.WAL);
+            // OSのディスク書き込み完了を待たずに、次の処理へ進む
+            config.setSynchronous(SQLiteConfig.SynchronousMode.OFF);
+            // 一時的な作業データを、ディスクではなくメモリ（RAM）上で処理する
+            config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+            // 読み込み専用モードにする
+            config.setReadOnly(true);
+            connSecondSelect = DriverManager.getConnection(url, config.toProperties());
             final String selectSql = "SELECT win,los FROM mytable " +
                     "WHERE key1=? and key2=? and key3=? and key4=?;";
             preparedStatement = connSecondSelect.prepareStatement(selectSql);

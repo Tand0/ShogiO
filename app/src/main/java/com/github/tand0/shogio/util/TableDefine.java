@@ -1,11 +1,15 @@
 package com.github.tand0.shogio.util;
 
+import com.github.tand0.shogio.engin.EnginePnDnImpl;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 
 /** テーブル定義 */
@@ -89,11 +93,19 @@ public interface TableDefine {
      */
      int LOS = 0;
 
+    /** 1勝重み */
+    long ONE_WIN = 10L;
+
+    /** 1負最小重み */
+    long ONE_LOS = 1L;
+
+    /** 棋譜でデータを作るとき、詰みを何手先まで読むか？ */
+    int MAX_MATE = 5;
 
     /**
      * USIの文字をkomaに変換する
-     * @param at USIの文字
-     * @return コマ情報
+     * @param at USIの文字 (大文字は先手、小文字は後手)
+     * @return 手番の情報を付けたコマ (分からない場合は pNull)
      */
     static byte getUsiKomaToKoma(char at) {
         return switch (at) {
@@ -123,33 +135,38 @@ public interface TableDefine {
     }
 
     /** 指定されたデータの出力
+     * 拡張子が csa なら棋譜、db なら定跡として読み込む
      *
-     * @param file ファイル
-     * @param stream stream
-     * @param eval セッション
+     * @param file ファイル名
+     * @param stream ファイルの入力ストリーム
+     * @param eval 読み込んだ手テーブルの追加先
      * @param learn true:学習用にデータを読み込む場合(最後勝者が分からないとデータ全捨てします)、
      *              false:データをとにかく吸出したいとき
-     * @param rate 0:レート関係なし、1以上:レートを超えるものは計算しない
-     * @throws IOException 例外
+     * @param rate 0:レート関係なし、1以上:先手と後手の両方のレートがこの値以下の棋譜は読み込まない
+     * @return true:棋譜情報である。 false:定跡情報かそれ以外である
+     * @throws IOException ファイルの読み込みに失敗した場合
      */
-    static void runFile(
-            String file, InputStream stream, List<EvalTeTable> eval, boolean learn, int rate)
+    static boolean runFile(
+            String file, InputStream stream, List<DatabaseTable> eval, boolean learn, int rate)
             throws IOException {
         String extension = getExtension(file);
         //
         if (extension.equals(EXTENSION_CSA)) {
             // ファイル１個分の処理
             TableDefine.runFileCsaStream(eval, learn, stream, rate);
+            return true;
         } else if (extension.equals(EXTENSION_DB)) {
             // ファイル１個分の処理
             TableDefine.runFileDbStream(stream, eval);
+            return false;
         }
         //
+        return false;
     }
 
     /** 拡張子の取得
-     * @param fileName もとになるファイル
-     * @return 拡張子
+     * @param fileName ファイル名
+     * @return 拡張子 (拡張子が無い場合は空文字列、ファイル名が null の場合は null)
      */
     static String getExtension(String fileName) {
         if (fileName == null) {
@@ -166,68 +183,137 @@ public interface TableDefine {
     }
 
     /**
-     * ファイルストリーム全体の処理
-     * @param eval 受信した学習情報
+     * ファイルストリーム全体の処理 (CSA 形式の棋譜)
+     * @param eval 読み込んだ手テーブルの追加先
      * @param learn true:学習用にデータを読み込む場合(最後勝者が分からないとデータ全捨てします)、
      *              false:データをとにかく吸出したいとき
-     * @param is ファイル情報
-     * @param rate 0:レートは無視する、1以上:レート以下は無視する
-     * @throws IOException IO 例外
+     * @param is ファイルの入力ストリーム
+     * @param rate 0:レート関係なし、1以上:先手と後手の両方のレートがこの値以下の棋譜は読み込まない
+     * @throws IOException ファイルの読み込みに失敗した場合
      */
     static void runFileCsaStream(
-            List<EvalTeTable> eval, boolean learn, InputStream is, int rate)
+            List<DatabaseTable> eval, boolean learn, InputStream is, int rate)
             throws IOException {
         int sameSum = 0;
-        List<TeTable> nextList = new ArrayList<>();
+        ArrayDeque<Table> nextList = new ArrayDeque<>();
         try (BufferedReader br = new BufferedReader(
                 new InputStreamReader(is, StandardCharsets.UTF_8))) {
             String str;
             float blackRate = 0.0f;
             float whiteRate = 0.0f;
             // 最初の局面
-            TeTable teTable = new TeTable(new Table(null, 0), 0);
+            Table nowTable = Table.createNullTable();
             while ((str = br.readLine()) != null) {
                 if (str.isEmpty()) {
                     continue;
                 }
+                boolean bleakFlag = false;
                 char ch = str.charAt(0);
-                if ((ch == 'V') || (ch == '$')
-                        || (ch == 'T') || (ch == 'N')
-                        || (ch == '\u0000')) {
-                    continue;
+                switch (ch) {
+                    case 'V':
+                    case '$':
+                    case 'T':
+                    case 'N':
+                    case '\u0000':
+                        break; // 使わないメッセージ群
+                    case '%':
+                        // %TIME_UP
+                        // %SENNICHITE
+                        // %TORYO
+                        // %KACHI
+                        bleakFlag = true;
+                        break;
+                    case '\'':
+                        if (str.startsWith("'black_rate:")) {
+                            blackRate = getRate(str);
+                        } else if (str.startsWith("'white_rate:")) {
+                            whiteRate = getRate(str);
+                        }
+                        // 他はコメントになります
+                        break;
+                    case '+':
+                    case '-':
+                        int te = Table.changeTeStringToInt(str);
+                        if (te == 0) {
+                            // CSAで初期の表で最後に先手後手を示したパターン
+                            if (ch == '+') {
+                                nowTable.setSide(0);  //先手
+                            } else {
+                                nowTable.setSide(1);  //後手
+                            }
+                            nowTable.endForCSAProtocol();
+                            nextList.addLast(nowTable.clone());
+                        } else {
+                            // 定跡を打たれたパターン
+                            nowTable = new Table(nowTable, te);
+                            nextList.addLast(nowTable.clone());  // 打った手を保存
+                        }
+                        break;
+                    case 'P':
+                        char ch2 = str.charAt(1);
+                        switch (ch2) {
+                        case '+':  // P+ 先手の持ち駒
+                            for (int i = 2; i < str.length() ; i++) {
+                                char ch3 = str.charAt(i);
+                                if (ch3 == ' ') {
+                                    break;
+                                }
+                                if (ch3 == '0') {
+                                    continue;
+                                }
+                                i++;
+                                char ch4 = str.charAt(i);
+                                byte koma = Table.changeStringToKoma(ch3, ch4);
+                                // 先手のコマを増やす
+                                nowTable.setTegoma(
+                                        koma, 0,
+                                        nowTable.getTegoma(koma, 0) + 1);
+                                // 後手のコマを減らす
+                                nowTable.setTegoma(
+                                        koma, 1,
+                                        Math.max(0, nowTable.getTegoma(koma, 1) - 1));
+                            }
+                            break;
+                        case '-':  // P- 後手の持ち駒はチェックしない
+                            break;
+                        default:  // P1～P9
+                            if (ch2 == '1') {  // P1
+                                nowTable.clearForCSAProtocol(); // 局面上のものを消す
+                            }
+                            str = str + "        "; // エラー防止用に後ろにスペースを付けた
+                            int y = Math.clamp(ch2 - '1', 0, 8);  // 0～8に変わる
+                            for (int x = 0;
+                                 ((x * 3 + 2) < str.length()) && (x < TableDefine.B_MAX);
+                                 x++) {
+                                //System.out.println(koma + " x=" + x + " x=" + (x*3+2));
+                                int side = str.charAt(x * 3 + 2) == '+' ? 0 : 1;
+                                char char1 = str.charAt(x * 3 + 3);
+                                char char2 = str.charAt(x * 3 + 4);
+                                byte koma = Table.changeStringToKoma(char1, char2);
+                                if (koma == TableDefine.pNull) {
+                                    continue;
+                                }
+                                koma = Table.addSideKoma(koma, side);  // コマに先手後手情報を追加
+                                nowTable.setKoma(koma, (8 - x) + y * B_MAX);
+                                if ((koma == TableDefine.pK) || (koma == TableDefine.pk)) {
+                                    continue;  // 王は持ち駒にはない
+                                }
+                                // 後手から１枚取って置く
+                                nowTable.setTegoma(
+                                        koma, 1,
+                                        Math.max(0, nowTable.getTegoma(koma, 1) - 1));
+                            }
+                            break;
+                        }
+                        break;
+                    default:
+                        bleakFlag = true;
+                        System.out.println("unkown=(" + str + ")");
+                        break;
                 }
-                if (ch == '%') {
-                    // %TIME_UP
-                    // %SENNICHITE
-                    // %TORYO
-                    // %KACHI
+                if (bleakFlag) {
                     break;
                 }
-                if (0 == str.indexOf("'black_rate:")) {
-                    blackRate = getRate(str);
-                    continue;
-                }
-                if (0 == str.indexOf("'white_rate:")) {
-                    whiteRate = getRate(str);
-                    continue;
-                }
-                if (ch == '\'') {
-                    continue;
-                }
-                if (teTable.table.setForCSAProtocol(str)) {
-                    if ((ch == '+') || (ch == '-')) {
-                        nextList.addLast(teTable);
-                    }
-                    continue;
-                }
-                if ((ch == '+') || (ch == '-')) {
-                    int te = Table.changeTeStringToInt(str);
-                    Table nextTable = new Table(nextList.getLast().table, te);
-                    TeTable nextTeTable = new TeTable(nextTable, te);
-                    nextList.addLast(nextTeTable); //打った手を保存
-                    continue;
-                }
-                System.out.println("unkown=(" + str + ")");
             }
             // レートフィルタ
             if ((rate != 0) && (blackRate <= rate) && (whiteRate <= rate)) {
@@ -238,69 +324,88 @@ public interface TableDefine {
         }
         //
         // 勝敗判定：
-        boolean stopCheck = true;
         int winLos = -1; // -1:引き分け、0先手勝ち、1:後手勝ち
-        for (int i = nextList.size() - 1; 0 <= i; i--) {
-            // 棋譜の後ろから前に渡っての検索
-            TeTable item = nextList.get(i);
-            final long[] memento = item.table.createUndo(); // cloneを作って戻せるようにする
-            AllBitboard all = new AllBitboard(item.table);
-            if (stopCheck) {
-                // 入玉と勝ち負けチェック
-                //
-                // 手番
-                int side = item.table.getSide();
-                //
-                // 先手が入玉している
-                int res = item.table.isKingWin(0, all);
-                if (res == 0) {
-                    // 先手は入玉していないので、後手が入玉しているかチェック
-                    res = item.table.isKingWin(1, all);
-                }
-                if (res != 0) {
-                    // どちらが入玉勝ちを宣言したら後手勝ち扱いにする
-                    winLos = 1;
-                } else if (i != nextList.size() - 1) {
-                    // 入玉勝ち宣言されず、かつ、
-                    // 2回目以降のループなので winLos の確定は不要
-                    stopCheck = false; // 遡り不要
+        // 入玉と勝ち負けチェック
+        Table last = nextList.getLast();
+        int side = last.getSide();
+        int te = LOS;
+        final long[] memento = last.createUndo(); // cloneを作って戻せるようにする
+        AllBitboard all = new AllBitboard(last);
+        te = last.iterate(te, memento, all);
+        last.setUndo(memento); // 元に戻す
+        if (te == LOS) {
+            winLos = side;
+        } else if (te == WIN) {
+            winLos = 1 - side;
+        } else {
+            if ((!learn) && (rate != 0)) {
+                // 学習モードでない、かつ、rateも0でない
+                // 学習せず skip
+                return;
+            }
+        }
+        long winRemain = (winLos == -1) ? ONE_LOS : (winLos == 0) ? ONE_WIN : ONE_LOS;
+        long losRemain = (winLos == -1) ? ONE_LOS : (winLos == 0) ? ONE_LOS : ONE_WIN;
+        //
+        // 詰みチェックをして、詰んでいる場合は消していく
+        eval.clear();
+        Table pre = null;
+        long winMate = (winLos == -1) ? ONE_LOS : (winLos == 0) ? 1 : 0;
+        long losMate = (winLos == -1) ? ONE_LOS : (winLos == 0) ? 0 : 1;
+        boolean notMate = winLos == -1; // 引き分けのときは詰みを読みに行かなくて良い
+        int max = 0;
+
+        EnginePnDnImpl EMI = new EnginePnDnImpl() {
+            /** 探索を終了するべきか？
+             * @return 常に false (最後まで探索する)
+             */
+            @Override
+            public boolean isEnd() {
+                return false;
+            }
+        };
+        for (Iterator<Table> it = nextList.descendingIterator();
+             it.hasNext(); max++) {
+            Table now = it.next();
+            if (notMate) {
+                eval.addFirst(new DatabaseTable(now, winRemain, losRemain));
+            } else if (pre == null) {  // 1手前は詰みにならないはず
+                PnDnTable target = EMI.createNow(now);
+                if (target != null) {
+                    // 詰み手順がある
+                    eval.addFirst(new DatabaseTable(now, winMate, losMate));
                 } else {
-                    // 入玉勝ち宣言されず、かつ
-                    // 最初のループなので winLos の確定が必要
-                    stopCheck = false; // 遡り不要
-                    //
-                    // 詰み/勝ちのチェックが始まる
-                    int te = LOS;
-                    te = item.table.iterate(te, memento, all);
-                    item.table.setUndo(memento); // 元に戻す
-                    if (te == LOS) {
-                        winLos = side;
-                    } else if (te == WIN) {
-                        winLos = 1 - side;
-                    } else {
-                        if ((!learn) && (rate != 0)) {
-                            // 学習モードでない、かつ、rateも0でない
-                            // 学習せず skip
-                            return;
-                        }
-                        winLos = -1;
-                    }
+                    pre = now;
+                }
+            } else {  // 2手前は詰みになるパターンがある
+                // MAX_MATE手目まではチェックするがそれ以上はみない
+                //   ＜ 時間掛かりすぎるので。じっくり削除したいが…
+                PnDnTable target = (MAX_MATE <= max) ? null : EMI.createNow(now);
+                if (target != null) {
+                    eval.addFirst(new DatabaseTable(pre, winMate, losMate));
+                    eval.addFirst(new DatabaseTable(now, winMate, losMate));
+                    pre = null;
+                } else {
+                    // 詰みがない
+                    eval.addFirst(new DatabaseTable(pre, winRemain, losRemain));
+                    pre = null;
+                    eval.addFirst(new DatabaseTable(now, winRemain, losRemain));
+                    notMate = true;
                 }
             }
-            long winMax = (i == nextList.size() - 1) ? 1L : 10L;
-            long losMax = (i == nextList.size() - 1) ? 0L : 1L;
-            long winLong = (winLos == -1) ? 0 : (winLos == 0) ? winMax : losMax;
-            long losLong = (winLos == -1) ? 0 : (winLos == 0) ? losMax : winMax;
-            //
-            eval.addFirst(new EvalTeTable(item.table, item.te, winLong, losLong));
+        }
+        //
+        // 残処理
+        if (pre != null) {
+            eval.addFirst(new DatabaseTable(pre, winRemain, losRemain));
         }
         //
         if (winLos == -1) {
-            return; // 引き分けの場合、同一盤面チェックはしない
+            return; // 引き分けの場合、以降のチェックはしない
         }
         //
         // 盤面が同じ局面がある場合、以降の勝率を下げる
-        EvalTeTable x;
+        DatabaseTable x;
         int i = 0;
         for ( ; i < eval.size(); i++) {
             x = eval.get(i);
@@ -308,7 +413,7 @@ public interface TableDefine {
                 break;
             }
             for (int j = i + 1; j < eval.size(); j++) {
-                EvalTeTable y = eval.get(j);
+                DatabaseTable y = eval.get(j);
                 if ((y.win == 1) || (y.los == 1)) {
                     break;
                 }
@@ -353,20 +458,20 @@ public interface TableDefine {
         // 同一局面で後手勝ち(y.los==3)のとき、先手より有利(0<sameSum)なら、同一局面以降のlos値を下げる
         // 同一局面で後手勝ち(y.los==3)のとき、先手より不利(sameSum<0)なら、同一局面以前のlos値を下げる
         boolean isAfter = (winLos == 0) ? 0 < sameSum : 0 > sameSum;
-        List<EvalTeTable> evalOld = new ArrayList<>(eval);
+        List<DatabaseTable> evalOld = new ArrayList<>(eval);
         eval.clear();
         for (int j = 0; j < evalOld.size() ; j++) {
-            EvalTeTable y = evalOld.get(j);
+            DatabaseTable y = evalOld.get(j);
             if ((y.win == 1) || (y.los == 1)) {
                 eval.add(y);
             } else if ((i + 1 <= j) ^ isAfter) {
                 eval.add(y);
             } else {
-                long win = y.win;
-                win = 1 < win ? win - 1 : win;
-                long los = y.los;
-                los = 1 < los ? los - 1 : los;
-                eval.add(new EvalTeTable(y.table, y.te, win, los));
+                long winLong = y.win;
+                winLong = 1 < winLong ? winLong - ONE_LOS : winLong;
+                long losLong = y.los;
+                losLong = 1 < losLong ? losLong - ONE_LOS : losLong;
+                eval.add(new DatabaseTable(y.table, winLong, losLong));
             }
         }
     }
@@ -374,8 +479,9 @@ public interface TableDefine {
 
     /**
      * レートの文字列を数値に変更する
-     * @param str レートの文字列
-     * @return 数値化されたレート
+     * @param str レートの文字列 (例: 'black_rate:名前:3780.0)
+     * @return 数値化されたレート (':' が無い場合は 0.0f)
+     * @throws NumberFormatException 最後の ':' より後ろが数値でない場合
      */
     static float getRate(String str) {
         // 'black_rate:Kristallweizen-Core2Duo-P7450+81dc9bdb52d04dc20036dbd8313ed055:3780.0
@@ -390,12 +496,12 @@ public interface TableDefine {
     }
 
     /**
-     * ファイル一つ分の処理。
-     * @param eval 評価情報
-     * @param is ファイル情報
-     * @throws IOException 例外
+     * ファイル一つ分の処理 (sfen 形式の定跡)。
+     * @param is ファイルの入力ストリーム
+     * @param eval 読み込んだ手テーブルの追加先
+     * @throws IOException ファイルの読み込みに失敗した場合
      */
-    static void runFileDbStream(InputStream is, List<EvalTeTable> eval) throws IOException {
+    static void runFileDbStream(InputStream is, List<DatabaseTable> eval) throws IOException {
         //
         try (BufferedReader br = new BufferedReader(
                 new InputStreamReader(is, StandardCharsets.UTF_8))) {
@@ -421,7 +527,7 @@ public interface TableDefine {
                     }
                     //
                     // 定跡は勝ち負けありの５割とする
-                    eval.add(new EvalTeTable(table,0,1000L,1000L));
+                    eval.add(new DatabaseTable(table,1000L,1000L));
                     //
                 } else {
                     // 指し手チェック
@@ -433,12 +539,13 @@ public interface TableDefine {
 
     /**
      * 指し手チェック
-     * @param table 初期局面
-     * @param line 指し手
-     * @param eval 結果
+     * USI 形式の指し手を順に指して、各局面を追加する
+     * @param table 指し始める局面テーブル
+     * @param line 空白区切りの USI 形式の指し手
+     * @param eval 読み込んだ手テーブルの追加先
      */
     static void runFileDbStream(
-            Table table, String line, List<EvalTeTable> eval) {
+            Table table, String line, List<DatabaseTable> eval) {
         for (String word : line.split("\\s+")) {
             if ((word.length() < 4) || word.equals("none")) {
                 return; // 終了
@@ -455,62 +562,63 @@ public interface TableDefine {
                     return; // 異常終了
                 }
                 // 定跡は勝ち負けなしの５割とする
-                eval.add(new EvalTeTable(table,te,100L,100L));
+                eval.add(new DatabaseTable(table,100L,100L));
             }
         }
     }
 
     /**
      * bad move のリストを作る
-     * @param base データベース情報
-     * @param table テーブル情報
-     * @return オブジェクト
+     * データベースに無い合法手のうち、ただで取られるコマがあるものを悪手の候補にする
+     * @param base データベース
+     * @param table 局面テーブル
+     * @return 悪手の学習用の結果 (詰んでいる、または詰ませている場合は null)
      */
     static BadMoveResult getBadMoveList(MainDatabase base, Table table) {
-        int myTurn = table.getSide(); // 0:先手、1:後手
-        List<TeTable> teTableList = table.createChild();
-        if (teTableList.isEmpty()) {
+        int side = table.getSide(); // 0:先手、1:後手
+        List<AbstractTable> addTableList = table.createChild();
+        if (addTableList.isEmpty()) {
             // 詰んでいる
             return null;
         }
-        if (TableDefine.checkWinTeTableList(teTableList)) {
+        if (TableDefine.checkWinTeTableList(table, addTableList)) {
             // 詰ませている
             return null;
         }
         //
         // 合法手が詰みでも詰まされてもない
-        List<TeTable> badTeTableList = new ArrayList<>();
+        List<AbstractTable> badAddTableList = new ArrayList<>();
         //
-        float targetBadRate = myTurn == 0 ? Float.MAX_VALUE : Float.MIN_VALUE;
+        float targetBadRate = side == 0 ? Float.MAX_VALUE : Float.MIN_VALUE;
         boolean hitFlag = false;
-        for (TeTable teTable : teTableList) {
-            TableKey baseTableKey = new TableKey(teTable.table);
+        for (AbstractTable addTable : addTableList) {
+            TableKey baseTableKey = new TableKey(addTable.table);
             long[] result = base.getData(baseTableKey.getKey());
             if (result != null) {
                 // データベースに存在する場合
                 long baseWin = result[0];
                 long baseLos = result[1];
-                float baseRate = EvalTeTable.getWinLosToRate(baseWin, baseLos);
+                float baseRate = DatabaseTable.getWinLosToRate(baseWin, baseLos);
                 if ((baseRate <= 0.001f) || (0.999 <= baseRate)) {
                     continue; // 上限に近いものは他さしても同じようなものなので無視する
                 }
                 hitFlag = true;
-                targetBadRate = (myTurn == 0)
+                targetBadRate = (side == 0)
                         ? Math.min(baseRate,targetBadRate) // 先手の場合、先手最低勝率を探す
                         : Math.max(baseRate,targetBadRate); // 後手の場合、先手最高勝率を探す
             } else {
                 // データベースに存在しない場合は加算候補
-                if (checkFreeKoma(teTable.table)) {
+                if (checkFreeKoma(addTable.table)) {
                     // ただで取られるコマがあるなら加算する
-                    badTeTableList.add(teTable);
+                    badAddTableList.add(addTable);
                 }
             }
         }
         if (! hitFlag) { // データベースに参考となる評価値が一つもない
-            badTeTableList.clear(); // 学習しなくて良い
+            badAddTableList.clear(); // 学習しなくて良い
         }
         float rate = 2.0f;
-        if (myTurn == 0) {
+        if (side == 0) {
             // 先手の場合、rate=1に近づくほど良い手、0に近づくほど悪手
             // 先手の場合、悪手として rate を 1/2 させたものを学習させる
             targetBadRate = targetBadRate / rate;
@@ -524,64 +632,67 @@ public interface TableDefine {
         long targetWin = (long) (10000 * targetBadRate);
         long targetLos = (long) (10000 * (1 - targetBadRate));
         //
-        return new BadMoveResult(badTeTableList, targetWin, targetLos);
+        return new BadMoveResult(badAddTableList, targetWin, targetLos);
     }
 
     /**
      * ただで取られるコマがあるならtrueを返す
-     * @param table 局面
+     * @param table 局面テーブル
      * @return True: ただで取られるコマがある, False: ただで取られるコマはない
      */
      static boolean checkFreeKoma(Table table) {
-        InputGen inputGen = new InputGen();
-        inputGen.updateTable(table);
-        //
-        for (int x = 0 ; x < TableDefine.B_MAX ; x++ ) {
-            for (int y = 0 ; y < TableDefine.B_MAX ; y++ ) {
-                byte koma = table.getKoma(x,y);
-                if ((koma == 0) || (0 != Table.isSideKoma(koma))) {
-                    continue;
-                }
-                float ans = inputGen.get(x, y, InputGen.DANGER_CHANNEL)
-                        - inputGen.get(x, y, InputGen.DANGER_CHANNEL + 1);
-                if (ans < 0) {
-                    return true;
-                }
-            }
-        }
-        return false;
+         InputGen inputGen = new InputGen();
+         inputGen.updateTable(table);
+         long[] board = new long[2];
+         table.getBitboard(board, 1 - table.getSide());
+         int pos = -1;
+         while ((pos = AllBitboard.getBitBoardNext(board, pos)) < B_MAX * B_MAX) {
+             byte koma = table.getKoma(pos);
+             if ((koma == 0) || (0 != Table.isSideKoma(koma))) {
+                 continue;
+             }
+             int x = pos % B_MAX;
+             int y = pos / B_MAX;
+             float ans = inputGen.get(x, y, InputGen.DANGER_CHANNEL)
+                     - inputGen.get(x, y, InputGen.DANGER_CHANNEL + 1);
+             if (ans < 0) {
+                 return true;
+             }
+         }
+         return false;
     }
 
     /**
      * eval move のリストを作る
-     * @param base データベース情報
-     * @param table テーブル情報
-     * @param win 先手勝ち数
-     * @param los 後手負け数
-     * @return オブジェクト
+     * 合法手のうちデータベースにあるもので、手番側にとって最も良い手の勝ち数と負け数を返す
+     * @param base データベース
+     * @param table 局面テーブル
+     * @param win 先手勝数 (データが無い場合はこの値を返す)
+     * @param los 先手負数 (データが無い場合はこの値を返す)
+     * @return 指し手の評価結果
      */
     static EvalMoveResult getEvalMoveList(MainDatabase base, Table table, long win, long los) {
         //
         // 足切り倍率
         final long BORDER = 100;
         //
-        List<TeTable> childList = table.createChild();
+        List<AbstractTable> childList = table.createChild();
         int side = table.getSide();
         if (childList.isEmpty()) {
             win = side; // 手番が0なら先手が詰み
             los = 1 - side; // 手番が1なら後手が詰み
             return new EvalMoveResult(win, los);
         }
-        if (TableDefine.checkWinTeTableList(childList)) {
+        if (TableDefine.checkWinTeTableList(table, childList)) {
             win = 1 - side; // 手番が先手なら先手勝ち
             los = side; // 手番が後手なら後手勝ち
             return new EvalMoveResult(win, los);
         }
         //
         long maxWinLos = 0;
-        List<EvalTeTable> evalList = new ArrayList<>();
-        for (TeTable teTable : childList) {
-            TableKey teTableKey = new TableKey(teTable.table);
+        List<DatabaseTable> evalList = new ArrayList<>();
+        for (AbstractTable addTable : childList) {
+            TableKey teTableKey = new TableKey(addTable.table);
             long[] result = base.getData(teTableKey.getKey());
             if (result == null) {
                 continue;
@@ -590,7 +701,7 @@ public interface TableDefine {
             long l = result[1];
             long wl = w + l;
             maxWinLos = Math.max(wl, maxWinLos);
-            evalList.add(new EvalTeTable(teTable.table, teTable.te, result[0], result[1]));
+            evalList.add(new DatabaseTable(addTable.table, result[0], result[1]));
         }
         if (evalList.isEmpty()) {
             // データがない場合は元の win/los を返す
@@ -599,8 +710,8 @@ public interface TableDefine {
         //
         // 足切り倍率で除算
         long border = maxWinLos / BORDER;
-        EvalTeTable best = null;
-        for (EvalTeTable eTable : evalList) {
+        DatabaseTable best = null;
+        for (DatabaseTable eTable : evalList) {
             long wl = eTable.win + eTable.los;
 
             // 足切り
@@ -621,10 +732,17 @@ public interface TableDefine {
     }
 
     /** 勝っているかをチェックする
-     * @param teTableList teTable のリスト
+     * 合法手が 1 つだけで、その局面が元の局面と同じ (WIN) なら勝っている
+     * @param parent 元の局面テーブル
+     * @param teTableList 手テーブルのリスト (合法手)
      * @return True:勝っている, False:勝っていない
      */
-    static boolean checkWinTeTableList(List<? extends TeTable> teTableList) {
-        return (teTableList.size() == 1) && (teTableList.getFirst().te == TableDefine.WIN);
+    static boolean checkWinTeTableList(Table parent, List<? extends AbstractTable> teTableList) {
+        if (teTableList.size() != 1) {
+            return false;
+        }
+        // getNewTe() は局面が同じ時に WIN を返すので equals() で同等の判定ができる
+        // (bitboard を生成しない分速い)
+        return parent.equals(teTableList.getFirst().table);
     }
 }

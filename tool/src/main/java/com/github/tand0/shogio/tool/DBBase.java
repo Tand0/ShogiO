@@ -4,6 +4,8 @@ import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.TableKey;
 
+import org.sqlite.SQLiteConfig;
+
 import java.io.File;
 import java.io.IOException;
 import java.sql.Connection;
@@ -15,29 +17,85 @@ import java.sql.Statement;
 
 /** DB生成の基底クラス */
 public abstract class DBBase extends MyTimer {
+    /** 標的とする SQL 文 */
+    private String selectSql;
 
-    /** 重複した場合は上書きする */
-    public static final String INSERT_SQL = """
-                    INSERT INTO mytable (key1, key2, key3, key4, win, los)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(key1, key2, key3, key4)
-                            DO UPDATE SET win = excluded.win, los = excluded.los;
-                    """;
+    /** 標的とする count sql 文 */
+    private String countSql;
+
+    /** 読み込み先DB名 */
+    private String[] loadDB;
+
+    /** 保存先DB名 */
+    private String saveDB;
 
     /** コンストラクタ
      */
     public DBBase() {
     }
 
-    /** ターゲット DB の取得
-     * @return 保存先
-     */
-    public abstract String[] getTargetDb();
-
     /** 保存先の取得
      * @return 保存先
      */
-    public abstract String getSaveDb();
+    final public String getSaveDb() {
+        return this.saveDB;
+    }
+
+    /** 保存するDB名の設定
+     *
+     * @param saveDB 保存するDB名
+     */
+    final protected void setSaveDB(String saveDB) {
+        this.saveDB = saveDB;
+    }
+
+    /** SQLをselect する文の取得
+     *
+     * @return  SQLをselect する文
+     */
+    final public String getSelectSql() {
+        return this.selectSql;
+    }
+
+    /** SQLを count する文の取得
+     *
+     * @return  SQLを count する文
+     */
+    final public String getCountSql() {
+        return countSql;
+    }
+
+
+    /** 標的とする count SQL 文の設定
+     *
+     * @param countSql 標的とする count SQL 文
+     */
+    final protected void setCountSql(String countSql) {
+        this.countSql = countSql;
+    }
+
+    /** 標的とする SQL 文の設定
+     *
+     * @param selectSql 標的とする SQL 文
+     */
+    final protected void setSelectSql(String selectSql) {
+        this.selectSql = selectSql;
+    }
+
+    /** 読み込みするDB名の設定
+     *
+     * @param loadDB ロードするDB名
+     */
+    final protected void setLoadDB(String[] loadDB) {
+        this.loadDB = loadDB;
+    }
+
+    /** ターゲット DB の取得
+     * @return 保存先
+     */
+    final public String[] getLoadDb() {
+        return this.loadDB;
+    }
 
     /**
      * メイン処理
@@ -52,20 +110,22 @@ public abstract class DBBase extends MyTimer {
         }
         //
         // SQLを開いていく
-        for (String targetDBString : getTargetDb()) {
+        for (String targetDBString : getLoadDb()) {
             String targetDB = MyPropertiesAccess.getString(targetDBString);
-            System.out.println("run start! db=" + targetDB);
+            System.out.println("run start! load=" + targetDB + " save=" + saveDb);
             //
-            try (Connection connTarget = DriverManager.getConnection(fToU(targetDB));
+            SQLiteConfig config = new SQLiteConfig();
+            // WAL モードにする // ディスクへの書き込みを高速化
+            config.setJournalMode(SQLiteConfig.JournalMode.WAL);
+            // OSのディスク書き込み完了を待たずに、次の処理へ進む
+            config.setSynchronous(SQLiteConfig.SynchronousMode.OFF);
+            // 一時的な作業データを、ディスクではなくメモリ（RAM）上で処理する
+            config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+            try (Connection connTarget = DriverManager.getConnection(fToU(targetDB),
+                    config.toProperties());
                  Statement stmtTarget = connTarget.createStatement(
                          ResultSet.TYPE_FORWARD_ONLY,
                          ResultSet.CONCUR_READ_ONLY)) {
-                // WAL モードにする // ディスクへの書き込みを高速化
-                stmtTarget.execute("PRAGMA journal_mode = WAL;");
-                // OSのディスク書き込み完了を待たずに、次の処理へ進む
-                stmtTarget.execute("PRAGMA synchronous = OFF;");
-                // 一時的な作業データを、ディスクではなくメモリ（RAM）上で処理する
-                stmtTarget.execute("PRAGMA temp_store = MEMORY;");
                 //
                 // 最大値の取得
                 long countMax = getCountMax(stmtTarget);
@@ -73,7 +133,7 @@ public abstract class DBBase extends MyTimer {
                 runSearch(stmtTarget, countMax);
             } catch (SQLException e) {
                 System.out.println("f=" + targetDB);
-                System.out.println("e=" + e.getMessage());
+                throw e;
             }
         }
         //
@@ -89,7 +149,7 @@ public abstract class DBBase extends MyTimer {
         //
         // 最大値の取得
         long countMax;
-        System.out.println("count table! start sql=" + this.getCountSql());
+        System.out.println("count start sql=" + this.getCountSql());
         try (ResultSet rs = stmtTarget.executeQuery(this.getCountSql())) {
             if (rs.next()) {
                 countMax = rs.getLong("total_count");
@@ -97,21 +157,9 @@ public abstract class DBBase extends MyTimer {
                 throw new SQLException("rs.next() is false");
             }
         }
-        System.out.println("count table! end countMax=" + countMax);
+        System.out.println("count end count=" + countMax);
         return countMax;
     }
-
-    /** SQLをselect する文の取得
-     *
-     * @return  SQLをselect する文
-     */
-    public abstract String getSelectSql();
-
-    /** SQLを count する文の取得
-     *
-     * @return  SQLを count する文
-     */
-    public abstract String getCountSql();
 
     /**
      * 表に存在する子供を抽出する
@@ -137,12 +185,13 @@ public abstract class DBBase extends MyTimer {
                 super.setCountMax(countMax); // カウント設定
                 //
                 // テーブルがなければ生成する
-                System.out.println("create table! start f=" + saveDb);
+                System.out.println("create start f=" + saveDb);
                 this.createSQL(stmtSave);
-                System.out.println("create table! end f=" + saveDb);
+                System.out.println("create end f=" + saveDb);
             }
 
-            try (PreparedStatement ps = connSave.prepareStatement(INSERT_SQL)) {
+            try (PreparedStatement ps1 = connSave.prepareStatement(INSERT_SQL);
+                 PreparedStatement ps2 = connSave.prepareStatement(INSERT_TURN_SQL)) {
                 //
                 // 初めから削ったDBで処理しているので where はいらない
                 final String selectSql = getSelectSql();
@@ -160,14 +209,23 @@ public abstract class DBBase extends MyTimer {
                         key[3] = rs.getLong("key4");
                         long win = rs.getLong("win");
                         long los = rs.getLong("los");
+                        long turn = 0;
+                        long max = 1;
+                        try {
+                            turn = rs.getLong("turn");
+                            max = rs.getLong("max");
+                        } catch (SQLException e) {
+                            // EMPTY
+                        }
                         TableKey tableKey = new TableKey(key);
                         //
-                        createSaveData(allMainDataBase, ps, tableKey, win, los);
+                        createSaveData(allMainDataBase, ps1, ps2, tableKey, win, los, turn, max);
                         //
-                        printTimer(countNow, connSave, ps);
+                        printTimer(countNow, connSave, ps1, ps2, getSaveDb());
                     }
                 } finally {
-                    ps.executeBatch();
+                    ps1.executeBatch();
+                    ps2.executeBatch();
                 }
             } finally {
                 connSave.commit();
@@ -196,30 +254,47 @@ public abstract class DBBase extends MyTimer {
      * @param key キー値
      * @param win 先手勝ち数
      * @param los 後手負け数
-     * @param ps SQL のセッション
+     * @param ps1 SQL のセッション
+     * @param ps2 SQL のセッション
+     * @param turn 先手勝ち数
+     * @param max 後手負け数
      * @throws SQLException SQLの例外
      */
-    public static void setSQL(long[] key, long win, long los, PreparedStatement ps)
+    public static void setSQL(long[] key,
+                              PreparedStatement ps1, PreparedStatement ps2,
+                              long win, long los, long turn, long max)
             throws SQLException {
-        ps.setLong(1, key[0]);
-        ps.setLong(2, key[1]);
-        ps.setLong(3, key[2]);
-        ps.setLong(4, key[3]);
-        ps.setLong(5, win);
-        ps.setLong(6, los);
-        ps.addBatch();
+        ps1.setLong(1, key[0]);
+        ps1.setLong(2, key[1]);
+        ps1.setLong(3, key[2]);
+        ps1.setLong(4, key[3]);
+        ps1.setLong(5, win);
+        ps1.setLong(6, los);
+        ps1.addBatch();
+        ps2.setLong(1, key[0]);
+        ps2.setLong(2, key[1]);
+        ps2.setLong(3, key[2]);
+        ps2.setLong(4, key[3]);
+        ps2.setLong(5, turn);
+        ps2.setLong(6, max);
+        ps2.addBatch();
     }
 
     /** 元データから何かを作って保存する
      * @param base データ取得用全データベース
-     * @param ps 保存用のデータベース
+     * @param ps1 保存用のデータベース
+     * @param ps2 保存用のデータベース
      * @param tableKey テーブルキー
      * @param win 先手勝ち数
      * @param los 先手負け数
+     * @param turn 手数
+     * @param max 局面最大値
      * @throws SQLException SQL Exception
      */
     public abstract void createSaveData(
-            MainDatabase base, PreparedStatement ps,
+            MainDatabase base,
+            PreparedStatement ps1,
+            PreparedStatement ps2,
             TableKey tableKey,
-            long win, long los) throws SQLException;
+            long win, long los, long turn, long max) throws SQLException;
 }
