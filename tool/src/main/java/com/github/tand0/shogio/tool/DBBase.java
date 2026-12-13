@@ -161,6 +161,125 @@ public abstract class DBBase extends MyTimer {
         return countMax;
     }
 
+    /** 書き込み用の接続のキャッシュの大きさ (KiB。負の値は KiB 単位の指定) */
+    public static final int WRITE_CACHE_KIB = 512 * 1024;
+
+    /**
+     * たくさん書き込む DB の接続の設定。
+     * ここで作る DB は棋譜から作り直せるので、速さを優先する
+     * (書き込みの完了を待たない。途中で PC が落ちると DB が壊れることがある)
+     * @return 設定 (DriverManager.getConnection(url, config.toProperties()) で使う)
+     */
+    public static SQLiteConfig bulkWriteConfig() {
+        SQLiteConfig config = new SQLiteConfig();
+        // WAL モードにする // ディスクへの書き込みを高速化
+        config.setJournalMode(SQLiteConfig.JournalMode.WAL);
+        // OSのディスク書き込み完了を待たずに、次の処理へ進む
+        config.setSynchronous(SQLiteConfig.SynchronousMode.OFF);
+        // 主キーの B-tree をなるべくメモリに置く (ON CONFLICT の更新がランダムな位置に来るため)
+        config.setCacheSize(-WRITE_CACHE_KIB);
+        return config;
+    }
+
+    /** 読み込みの進み具合を数える SQL 関数の名前 */
+    public static final String PROGRESS_FUNCTION = "shogio_progress";
+
+    /**
+     * select 文に、読み込みの進み具合を数える SQL 関数 (PROGRESS_FUNCTION) を入れる。
+     * <p>
+     * ORDER BY がある select 文は、SQLite が全行を読んで並べ替えるまで 1 行目を返さないので、
+     * その間は Java 側で途中経過を出せない。そこで、WHERE 句に「常に真を返す関数」を入れ、
+     * SQLite が 1 行読むたびに呼ばれるようにする (結果は変わらない)。
+     * </p>
+     * ORDER BY が無い場合 (1 行ずつ返ってくるので printTimer で途中経過が出る) と、
+     * WHERE が既にある場合 (入れる場所を間違えないように) は、そのまま返す。
+     * @param selectSql select 文 (FROM mytable m で始まる表を読むこと)
+     * @return 関数を入れた select 文
+     */
+    public static String withProgress(String selectSql) {
+        final String upper = selectSql.toUpperCase(java.util.Locale.ROOT);
+        final int orderBy = upper.lastIndexOf(" ORDER BY ");
+        if ((orderBy < 0) || upper.contains(" WHERE ") || !upper.contains(" MYTABLE M")) {
+            return selectSql;
+        }
+        // 列 (m.key1) を引数にして、行ごとに呼ばれるようにする (引数が無いと定数として 1 回しか呼ばれない場合がある)
+        return selectSql.substring(0, orderBy) + " WHERE " + PROGRESS_FUNCTION + "(m.key1)"
+                + selectSql.substring(orderBy);
+    }
+
+    /**
+     * SQLite が行を読むたびに呼ばれ、1 分ごとに読んだ行数 (全体に対する割合と残り時間) を表示する SQL 関数。
+     * 常に 1 (真) を返すので、select の結果は変わらない。
+     */
+    public static class QueryProgress extends org.sqlite.Function {
+        /** 途中経過の表示 */
+        private final MyTimer timer = new MyTimer();
+        /** 表示するメッセージ */
+        private final String message;
+        /** 読んだ行数 */
+        private long count = 0;
+
+        /** コンストラクタ
+         * @param countMax 全体の行数 (count SQL の値)
+         * @param message 表示するメッセージ
+         */
+        public QueryProgress(long countMax, String message) {
+            this.message = message;
+            timer.setCountMax(countMax);
+        }
+
+        /** @return 読んだ行数 */
+        public long getCount() {
+            return count;
+        }
+
+        @Override
+        protected void xFunc() throws SQLException {
+            count++;
+            timer.printTimer(count, null, null, null, message);
+            result(1);
+        }
+    }
+
+    /**
+     * select 文を実行する。ORDER BY がある場合は、並べ替え前の読み込みの途中経過も表示する。
+     * 返した ResultSet を閉じたら、endQueryProgress() を呼ぶこと
+     * @param stmtTarget 読み込む DB のステートメント
+     * @param selectSql select 文
+     * @param countMax 全体の行数 (count SQL の値)
+     * @return 結果
+     * @throws SQLException 実行できなかった場合
+     */
+    public ResultSet executeQueryWithProgress(Statement stmtTarget, String selectSql, long countMax)
+            throws SQLException {
+        final String sql = withProgress(selectSql);
+        if (sql.equals(selectSql)) {
+            return stmtTarget.executeQuery(selectSql);
+        }
+        final QueryProgress progress = new QueryProgress(countMax, "SQL 読み込み中 (読み終わると並べ替えて書き出しを始めます)");
+        org.sqlite.Function.create(stmtTarget.getConnection(), PROGRESS_FUNCTION, progress);
+        System.out.println(getTime(System.currentTimeMillis()) + "SQL 読み込み開始 (" + PROGRESS_FUNCTION + " で途中経過を表示)");
+        final long start = System.currentTimeMillis();
+        final ResultSet rs = stmtTarget.executeQuery(sql);
+        System.out.println(getTime(System.currentTimeMillis()) + "SQL 読み込みと並べ替えが終わりました ["
+                + getTimeDiff(System.currentTimeMillis() - start) + "] "
+                + String.format(java.util.Locale.JAPANESE, "%,d", progress.getCount()) + " 行");
+        return rs;
+    }
+
+    /**
+     * executeQueryWithProgress() で登録した SQL 関数を消す (登録していない場合は何もしない)。
+     * sqlite-jdbc の版によっては消えずに残るが、次の登録で上書きされ、接続を閉じれば消えるので問題ない
+     * @param stmtTarget 読み込む DB のステートメント
+     */
+    public void endQueryProgress(Statement stmtTarget) {
+        try {
+            org.sqlite.Function.destroy(stmtTarget.getConnection(), PROGRESS_FUNCTION);
+        } catch (SQLException e) {
+            // EMPTY (登録していない場合)
+        }
+    }
+
     /**
      * 表に存在する子供を抽出する
      * @param stmtTarget ターゲットとなる DB
@@ -172,7 +291,8 @@ public abstract class DBBase extends MyTimer {
         String saveDb = MyPropertiesAccess.getString(getSaveDb());
         String allDb = MyPropertiesAccess.getString(PropertyDefine.APP_DB_ALL);
         try (MainDatabaseImpl allMainDataBase = new MainDatabaseImpl(fToU(allDb));
-             Connection connSave = DriverManager.getConnection(fToU(saveDb))) {
+             Connection connSave = DriverManager.getConnection(fToU(saveDb),
+                     bulkWriteConfig().toProperties())) {
             //
             // 保存一括用セッションの作成
             connSave.setAutoCommit(false);
@@ -196,7 +316,7 @@ public abstract class DBBase extends MyTimer {
                 // 初めから削ったDBで処理しているので where はいらない
                 final String selectSql = getSelectSql();
                 System.out.println(selectSql);
-                try (ResultSet rs = stmtTarget.executeQuery(selectSql)) {
+                try (ResultSet rs = executeQueryWithProgress(stmtTarget, selectSql, countMax)) {
                     while (rs.next()) {
                         //
                         // カウントアップ
@@ -224,6 +344,7 @@ public abstract class DBBase extends MyTimer {
                         printTimer(countNow, connSave, ps1, ps2, getSaveDb());
                     }
                 } finally {
+                    endQueryProgress(stmtTarget);
                     ps1.executeBatch();
                     ps2.executeBatch();
                 }

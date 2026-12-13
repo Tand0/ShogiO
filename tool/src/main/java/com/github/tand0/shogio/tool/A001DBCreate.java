@@ -85,7 +85,8 @@ public class A001DBCreate extends MyTimer {
             }
             //
             String url = "jdbc:sqlite:" + (new File(targetZipDB)).getAbsolutePath();
-            try (Connection conn = DriverManager.getConnection(url)) {
+            try (Connection conn = DriverManager.getConnection(url,
+                    DBBase.bulkWriteConfig().toProperties())) {
                 conn.setAutoCommit(false);
                 //
                 try (Statement stmt = conn.createStatement()) {
@@ -261,8 +262,9 @@ public class A001DBCreate extends MyTimer {
      *
      * @param fileName フォルダ
      * @param stream ファイルのストリーム
-     * @param learn true:学習用にデータを読み込む場合(最後勝者が分からないとデータ全捨てします)、
-     *              false:データをとにかく吸出したいとき
+     * @param learn true:学習用にデータを読み込む場合 (時間切れ・反則 (STRING_NOT_LEARN) で終わった棋譜は読み込まない。
+     *              勝敗が分からない棋譜は引き分けとして読み込む)、
+     *              false:データをとにかく吸出したいとき (アプリで棋譜を開く場合)
      * @param conn コネクション
      * @param ps1 学習情報
      * @param ps2 学習情報

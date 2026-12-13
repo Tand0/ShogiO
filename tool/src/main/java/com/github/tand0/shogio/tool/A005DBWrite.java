@@ -1,0 +1,803 @@
+package com.github.tand0.shogio.tool;
+
+import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.InputGen;
+import com.github.tand0.shogio.util.MainDatabase;
+import com.github.tand0.shogio.util.Material;
+import com.github.tand0.shogio.util.PropertyDefine;
+import com.github.tand0.shogio.util.Table;
+import com.github.tand0.shogio.util.TableDefine;
+import com.github.tand0.shogio.util.TableKey;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.Locale;
+import java.util.SplittableRandom;
+import java.util.zip.GZIPOutputStream;
+
+/**
+ * DB情報を InputGen 化して、TensorFlow の tf.data.FixedLengthRecordDataset で直接読める
+ * GZIP 圧縮の固定長レコードのファイルに出力する。
+ * <p>
+ * 出力先は bin_元の名前 フォルダ。
+ * </p>
+ * <ul>
+ * <li>train_0000000.gz, train_0000001.gz, ... : 学習用の局面</li>
+ * <li>val_0000000.gz, val_0000001.gz, ... : 推定用 (検証用) の局面 (局面のキーのハッシュ値で約 1/VALIDATION_BUCKETS)</li>
+ * <li>count.json : レコードの大きさ、チャネル数、件数 (最後に書くので、終わった印にもなる)</li>
+ * </ul>
+ * <p>
+ * 1 レコード (1 局面) は little endian で、
+ * 入力 (float16、9 × 9 × MAX_CHANNEL、添字の順は [x][y][チャネル])、教師信号 (float32、手番側の勝率)、
+ * 学習の重み (float32) の順に並べる。
+ * 入力の値は 0、1、利きの数 × 0.1、持ち駒の枚数 / 最大枚数 なので、float16 でも誤差は 0.0003 未満。
+ * 教師信号と重みは精度を落とさないように float32 のままにする。
+ * 1 ファイルには最大 RECORDS_PER_FILE 局面を入れる。
+ * </p>
+ */
+public class A005DBWrite extends DBBase {
+    /** 探索値の DB を使うかフラグ */
+    private boolean useSearchFlag = false;
+
+    /** セーブ先が存在するとき、オーバライドするか？ */
+    private boolean overrideFlag = false;
+
+    /** レイヤ情報 */
+    private final InputGen inputGen = new InputGen();
+
+    /** 入力の型 (count.json に書き、Python 側で確かめる) */
+    public static final String INPUT_DTYPE = "float16";
+
+    /** 入力の 1 つの値の大きさ (バイト、float16) */
+    public static final int INPUT_VALUE_BYTES = 2;
+
+    /** 入力の大きさ (バイト) */
+    public static final int INPUT_BYTES = TableDefine.B_MAX * TableDefine.B_MAX * InputGen.MAX_CHANNEL * INPUT_VALUE_BYTES;
+
+    /** 1 レコード (入力 + 教師信号 + 学習の重み) の大きさ (バイト) */
+    public static final int RECORD_BYTES = INPUT_BYTES + 4 + 4;
+
+    /** 1 ファイルに入れる局面数の上限 */
+    public static final int RECORDS_PER_FILE = 1024 * 128;
+
+    /** 推定用 (検証用) にする割合の分母。キーのハッシュ値をこの数で割った余りが 0 の局面を推定用にする (1/20 = 5%) */
+    public static final int VALIDATION_BUCKETS = 20;
+
+    /** 学習用のファイル名の先頭 */
+    public static final String TRAIN_PREFIX = "train_";
+
+    /** 推定用 (検証用) のファイル名の先頭 */
+    public static final String VAL_PREFIX = "val_";
+
+    /** ファイル名の末尾 */
+    public static final String RECORD_SUFFIX = ".gz";
+
+    /** 件数などを書くファイル (最後に書くので、終わった印にもなる) */
+    public static final String COUNT_FILE = "count.json";
+
+    /** 1 レコードの生成用バッファ
+     * 最初にループの外側で生成することで処理速度を上げる
+     * Python は LITTLE_ENDIAN なのでそれに変更。
+     **/
+    private final ByteBuffer bufferRec = ByteBuffer.allocate(RECORD_BYTES)
+            .order(ByteOrder.LITTLE_ENDIAN);
+
+    /** 学習用の出力先 */
+    private RecordWriter trainWriter = null;
+
+    /** 推定用 (検証用) の出力先 */
+    private RecordWriter valWriter = null;
+
+    /**
+     * 固定長レコードを GZIP 圧縮のファイルに書く。
+     * RECORDS_PER_FILE 件ごとに次のファイル (prefix + 7 桁の番号 + .gz) に切り替える。
+     */
+    public static class RecordWriter implements AutoCloseable {
+        /** 出力先のフォルダ */
+        private final Path dir;
+        /** ファイル名の先頭 */
+        private final String prefix;
+        /** 1 ファイルに入れるレコード数の上限 */
+        private final int recordsPerFile;
+        /** 今のファイル (開いていない場合は null) */
+        private OutputStream out = null;
+        /** 書いたレコード数 */
+        private long count = 0;
+        /** 作ったファイル数 */
+        private int fileCount = 0;
+
+        /** コンストラクタ
+         * @param dir 出力先のフォルダ
+         * @param prefix ファイル名の先頭
+         * @param recordsPerFile 1 ファイルに入れるレコード数の上限
+         */
+        public RecordWriter(Path dir, String prefix, int recordsPerFile) {
+            this.dir = dir;
+            this.prefix = prefix;
+            this.recordsPerFile = recordsPerFile;
+        }
+
+        /** 1 レコードを書く
+         * @param record レコード
+         * @param length レコードの大きさ (バイト)
+         * @throws IOException 書けなかった場合
+         */
+        public void write(byte[] record, int length) throws IOException {
+            if ((count % recordsPerFile) == 0) {
+                close();
+                Path file = dir.resolve(prefix + String.format(Locale.JAPANESE, "%07d", fileCount) + RECORD_SUFFIX);
+                fileCount++;
+                out = new GZIPOutputStream(new BufferedOutputStream(Files.newOutputStream(file), 1 << 20), 1 << 16);
+            }
+            out.write(record, 0, length);
+            count++;
+        }
+
+        /** @return 書いたレコード数 */
+        public long getCount() {
+            return count;
+        }
+
+        /** @return 作ったファイル数 */
+        public int getFileCount() {
+            return fileCount;
+        }
+
+        /** 今のファイルを閉じる
+         * @throws IOException 閉じられなかった場合 (GZIP の最後の書き込みに失敗した場合など)
+         */
+        @Override
+        public void close() throws IOException {
+            if (out != null) {
+                try {
+                    out.close();
+                } finally {
+                    out = null;
+                }
+            }
+        }
+    }
+
+
+
+    /**
+     * overrideFlag の設定
+     * @param overrideFlag override Flag
+     */
+    public void setOverrideFlag(boolean overrideFlag) {
+        this.overrideFlag = overrideFlag;
+    }
+
+    /**
+     * overrideFlag の取得
+     * @return overrideFlag
+     */
+    public boolean getOverrideFlag() {
+        return overrideFlag;
+    }
+
+    /**
+     * useSearchFlag の設定
+     * @param useSearchFlag サーチフラグ
+     */
+    public void setUseSearchFlag(boolean useSearchFlag) {
+        this.useSearchFlag = useSearchFlag;
+    }
+
+    /**
+     * useSearchFlag の取得
+     * @return useSearchFlag
+     */
+    public boolean getUseSearchFlag() {
+        return useSearchFlag;
+    }
+    /**
+     * 局面を推定用 (検証用) にするかどうかを、局面のキーのハッシュ値で決める。
+     * キーだけで決まるので、DB の読み込み順に関係なく、同じ局面は必ず同じ側 (学習用か推定用) になる。
+     * @param key 局面のキー (4 つ)
+     * @return 推定用にする場合は true
+     */
+    public static boolean isValidation(long[] key) {
+        long h = 0x9E3779B97F4A7C15L;
+        for (long k : key) {
+            h = mix64(h ^ k);
+        }
+        return Long.remainderUnsigned(h, VALIDATION_BUCKETS) == 0;
+    }
+
+    /** 64 ビットのハッシュ値を混ぜる (SplitMix64 の最後の処理)
+     * @param z 値
+     * @return 混ぜた値
+     */
+    private static long mix64(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
+    }
+
+    /** count.json の中身を作る
+     * @param train 学習用の件数
+     * @param val 推定用 (検証用) の件数
+     * @return JSON の文字列
+     */
+    public static String toCountJson(long train, long val) {
+        return "{\"record_bytes\": " + RECORD_BYTES
+                + ", \"input_dtype\": \"" + INPUT_DTYPE + "\""
+                + ", \"channel_max\": " + InputGen.MAX_CHANNEL
+                + ", \"train\": " + train
+                + ", \"val\": " + val + "}\n";
+    }
+
+    /** 平滑化の進行度が 1.0 (終盤) になる手数。
+     * 進行度は 手数 / この値 にする (それ以上の手数は 1.0)
+     */
+    public static final long PROGRESS_FULL_TURN = 120;
+
+    /**
+     * 平滑化の進行度に使う「総手数」を決める。
+     * 対局の総手数は盤面からは分からない (モデルの入力に無い) ので、
+     * 総手数の代わりに一定の手数 (PROGRESS_FULL_TURN) を使い、進行度を手数だけで決める。
+     * ただし、max が 1 以下の局面 (定跡や悪手 DB など、手数が分からない局面。turn=0, max=1 で入っている)
+     * は、これまで通り進行度 1.0 (平滑化が最小) になるように max をそのまま返す。
+     * @param max DB の総手数
+     * @return getWinLosToRate() に渡す総手数
+     */
+    public static long toProgressMax(long max) {
+        return (max <= 1) ? max : PROGRESS_FULL_TURN;
+    }
+
+    /** 勝敗から勝率を作るときに、事前の勝率 (対局数が少ない局面ほど近づく値) を駒の損得から作るか。
+     * false の場合は 0.5 (中立)。
+     * 1 局しか出てこない局面は勝敗だけでは教師信号がばらつくので、駒の損得に寄せて「駒得は有利」を学ばせる
+     */
+    public static final boolean USE_MATERIAL_PRIOR = true;
+
+    /** 勝敗から教師信号 (先手勝率) を作る
+     * @param table 局面テーブル
+     * @param win 先手勝数
+     * @param los 先手負数
+     * @param turn 手数
+     * @param max 総手数
+     * @return 先手勝率
+     */
+    public static float resultRate(Table table, long win, long los, long turn, long max) {
+        final double prior = USE_MATERIAL_PRIOR ? Material.senteRate(table) : 0.5;
+        return DatabaseTable.getWinLosToRate(win, los, turn, max, prior);
+    }
+
+    /** 探索値を混ぜる割合 (序盤。進行度 0.0)。序盤ほど勝敗が当てにならないので、探索値を多くする */
+    public static final float LAMBDA_OPENING = 0.7f;
+
+    /** 探索値を混ぜる割合 (終盤。進行度 1.0) */
+    public static final float LAMBDA_ENDING = 0.4f;
+
+    /** 探索値の DB をアタッチするときの名前 (SELECT_ALL_TABLE_WITH_SEARCH の「search.」と合わせること) */
+    private static final String SEARCH_SCHEMA = "search";
+
+    /** 探索値付きで局面を select する SQL (A004DBSearch の searchtable を LEFT JOIN する。
+     * 探索値が無い局面は seval が NULL になる)。
+     * ※ 最後の ";" はわざと削除しています。続きで ORDER BY などを付け加えます
+     */
+    public static final String SELECT_ALL_TABLE_WITH_SEARCH = """
+        SELECT m.key1, m.key2, m.key3, m.key4, m.win, m.los, t.turn, t.max, s.eval AS seval FROM mytable m
+            INNER JOIN turntable t ON  m.key1 = t.key1 AND m.key2 = t.key2
+                AND m.key3 = t.key3 AND m.key4 = t.key4
+            LEFT JOIN search.searchtable s ON  m.key1 = s.key1 AND m.key2 = s.key2
+                AND m.key3 = s.key3 AND m.key4 = s.key4""";
+
+    /**
+     * 探索値付きの select 文を作る。
+     * main() で設定した select 文 (SELECT_ALL_TABLE + ORDER BY など) の SELECT_ALL_TABLE の部分を
+     * SELECT_ALL_TABLE_WITH_SEARCH に置き換える
+     * @param selectSql main() で設定した select 文
+     * @return 探索値付きの select 文
+     */
+    public static String toSelectWithSearch(String selectSql) {
+        if (!selectSql.startsWith(SELECT_ALL_TABLE)) {
+            throw new IllegalArgumentException("SELECT_ALL_TABLE で始まっていません: " + selectSql);
+        }
+        return SELECT_ALL_TABLE_WITH_SEARCH + selectSql.substring(SELECT_ALL_TABLE.length());
+    }
+
+    /** 今の局面の探索値 (手番側の勝率。無い場合は null)。createSaveData() に渡すために使う */
+    private Float searchEval = null;
+
+    /** 探索値を混ぜた局面数 */
+    private long mixedCount = 0;
+
+    /**
+     * 探索値を混ぜる割合を求める。
+     * 進行度 (手数 / 総手数) が 0.0 のとき LAMBDA_OPENING、1.0 のとき LAMBDA_ENDING にする
+     * @param turn 手数
+     * @param max 総手数 (toProgressMax() の後の値。0 以下の場合は終盤扱い)
+     * @return 探索値を混ぜる割合 (0.0～1.0)
+     */
+    public static float searchLambda(long turn, long max) {
+        final double progress = (max <= 0) ? 1.0 : Math.clamp((turn + 1) / (double) max, 0.0, 1.0);
+        return (float) (LAMBDA_OPENING - (LAMBDA_OPENING - LAMBDA_ENDING) * progress);
+    }
+
+    /**
+     * 勝敗から作った教師信号と探索値を混ぜる。
+     *   教師信号 = λ × 探索値 + (1 - λ) × 勝敗の勝率
+     * <ul>
+     * <li>探索値が無い局面は、勝敗の勝率のまま</li>
+     * <li>win か los が 0 の局面 (詰みなどで勝敗が確定している局面) は、勝敗の勝率のまま</li>
+     * </ul>
+     * @param result 勝敗から作った手番側の勝率
+     * @param search 探索値 (手番側の勝率。無い場合は null)
+     * @param win 勝ち数
+     * @param los 負け数
+     * @param turn 手数
+     * @param max 総手数 (toProgressMax() の後の値)
+     * @return 教師信号 (手番側の勝率)
+     */
+    public static float mixTarget(float result, Float search, long win, long los, long turn, long max) {
+        if ((search == null) || search.isNaN() || (win <= 0) || (los <= 0)) {
+            return result;
+        }
+        final float lambda = searchLambda(turn, max);
+        final float s = Math.clamp(search, 0.0f, 1.0f);
+        return lambda * s + (1.0f - lambda) * result;
+    }
+
+    /**
+     * 探索値の DB (A004DBSearch が作る 元の名前_search.db) があれば、アタッチする
+     * @param stmtTarget 読み込む DB のステートメント
+     * @return アタッチした場合は true
+     * @throws IOException プロパティを読めない場合
+     * @throws SQLException アタッチに失敗した場合
+     */
+    private boolean attachSearchDb(Statement stmtTarget) throws IOException, SQLException {
+        final String sourceDb = MyPropertiesAccess.toLocalPath(MyPropertiesAccess.getString(getLoadDb()[0]));
+        final String searchDb = A004DBSearch.toSearchDbPath(sourceDb);
+        if (! this.getUseSearchFlag()) {
+            System.out.println("探索値の DB はこの処理では使用しません: " + searchDb);
+            return false;
+        }
+        if (!fileExists(searchDb)) {
+            System.out.println("探索値の DB がありません (勝敗だけで教師信号を作ります): " + searchDb);
+            return false;
+        }
+        System.out.println("探索値の DB があります (教師信号としてattachします): " + searchDb);
+        final String execute = "ATTACH DATABASE '" + searchDb.replace("'", "''") + "' AS " + SEARCH_SCHEMA;
+        stmtTarget.execute(execute);
+        System.out.println(execute);
+        return true;
+    }
+
+    /** 重みが 1.0 になる対局数 (これ以上の対局に出てきた局面は同じ重みにする) */
+    public static final double WEIGHT_FULL_GAMES = 10.0;
+
+    /**
+     * 学習の重みを求める。
+     * 多くの対局に出てきた局面ほど勝率が信頼できるので重くする。
+     * <ul>
+     * <li>win か los が 0 の局面 (詰みが分かっている局面) は勝敗が確定しているので 1.0</li>
+     * <li>それ以外は対局数 (≒ (win + los) / (ONE_WIN + ONE_LOS)) の対数で増やし、
+     *     WEIGHT_FULL_GAMES 局で 1.0 にする</li>
+     * </ul>
+     * @param win 勝ち数 (重み付き)
+     * @param los 負け数 (重み付き)
+     * @return 学習の重み (0.0 より大きく 1.0 以下)
+     */
+    public static float getSampleWeight(long win, long los) {
+        if ((win <= 0) || (los <= 0)) {
+            return 1.0f;  // 勝敗が確定している (または片方の結果しかない)
+        }
+        final double games = (win + los) / (double) (TableDefine.ONE_WIN + TableDefine.ONE_LOS);
+        final double weight = Math.log1p(games) / Math.log1p(WEIGHT_FULL_GAMES);
+        return (float) Math.clamp(weight, 0.01, 1.0);
+    }
+
+    /**
+     * メイン処理
+     * @param arg arg
+     * @throws SQLException SQL Exception
+     * @throws IOException IO Exception
+     */
+    public static void main(String[] arg) throws SQLException, IOException {
+        A005DBWrite db = new A005DBWrite();
+
+        final String sourceDb = MyPropertiesAccess.toLocalPath(
+                MyPropertiesAccess.getString(A004DBSearch.READ_DB));
+        final File searchDb = new File(A004DBSearch.toSearchDbPath(sourceDb));
+        db.setOverrideFlag(false);
+        if (searchDb.exists()) {
+            // 存在する
+            final File me = new File(MyPropertiesAccess.toLocalPath(
+                    PropertyDefine.APP_DB_ESTIMATE));
+            if (me.exists()) {
+                if (me.lastModified()
+                        < searchDb.lastModified()) {
+                    // もしもestimateより searchDb の方が新しいならスキップしない
+                    db.setOverrideFlag(true);
+                }
+            } else {
+                // 相手が存在しない
+                db.setOverrideFlag(true);
+            }
+        }
+        //
+        db.setUseSearchFlag(false);
+        db.setLoadDB(new String[] {PropertyDefine.APP_DB_ESTIMATE});
+        db.setSelectSql(SELECT_ALL_TABLE + ";");
+        db.setCountSql(COUNT_TABLE + ";");
+        db.setSaveDB(db.setTargetDb());
+        db.run();
+        //
+        db.setUseSearchFlag(true);
+        db.setLoadDB(new String[] {PropertyDefine.APP_DB_TOTAL});
+        db.setSelectSql(SELECT_ALL_TABLE + ";");
+        db.setCountSql(COUNT_TABLE + ";");
+        db.setSaveDB(db.setTargetDb());
+        db.run();
+        //
+        db.setUseSearchFlag(false);
+        db.setLoadDB(new String[] {PropertyDefine.APP_DB_REMAIN});
+        db.setSelectSql(SELECT_ALL_TABLE + ";");
+        db.setCountSql(COUNT_TABLE + ";");
+        db.setSaveDB(db.setTargetDb());
+        db.run();
+    }
+
+    /** ターゲットDBを設定する
+     * @throws IOException IOException
+     */
+    public String setTargetDb() throws IOException{
+        String[] targets = getLoadDb();
+        if (targets.length != 1) {
+            throw new IOException("target.length != 1");
+        }
+        String target = targets[0];
+        //
+        // 対象のファイルパス
+        Path path = Paths.get(MyPropertiesAccess.getString(target)).toAbsolutePath();
+        //
+        // フォルダ名（親ディレクトリのパス）を取得
+        Path parentPath = path.getParent();
+        String folderName = (parentPath != null) ? parentPath.toString() : "";
+        //
+        // ファイル名（拡張子を含む全体）を取得
+        Path fileNamePath = path.getFileName();
+        String fullFileName = (fileNamePath != null) ? fileNamePath.toString() : "";
+        //
+        // 拡張子と、拡張子なしのファイル名に分離する
+        String baseName = fullFileName;
+        int dotIndex = fullFileName.lastIndexOf('.');
+        // ドットが存在し、かつドットが先頭（隠しファイル等）や末尾ではない場合
+        if (dotIndex > 0 && dotIndex < fullFileName.length() - 1) {
+            baseName = fullFileName.substring(0, dotIndex);
+        }
+        //
+        return folderName + "/bin_" + baseName;
+    }
+
+    /**
+     * メイン処理。
+     * count.json がある場合は、出力済みなので飛ばす。
+     * count.json が無い場合は、途中で止まった残りや古い形式 (inp_/out_/wgt_*.zip) のファイルを消してから作り直す。
+     * @throws IOException IO Exception
+     * @throws SQLException sql exception
+     */
+    @Override
+    public void run() throws IOException, SQLException {
+        final Path dir = Paths.get(MyPropertiesAccess.getString(getSaveDb()));
+        if (this.getOverrideFlag()) {
+            // オーバーライドフラグが立っていたらメッセージを出して継続
+            System.out.println("override db=" + dir);
+        } else if (Files.exists(dir.resolve(COUNT_FILE))) {
+            // ファイルが出力済であるならskip
+            System.out.println("skip db=" + dir);
+            return;
+        }
+        if (Files.isDirectory(dir)) {
+            cleanSaveDir(dir);
+        }
+        super.run();  // フォルダが無いので、DBBase は飛ばさずに runSearch() を呼ぶ
+    }
+
+    /**
+     * 出力先のフォルダから、このクラスが作るファイル (と古い形式の zip) を消し、フォルダも消す。
+     * 知らないファイルが残っている場合は、フォルダを消せないので例外にする
+     * @param dir 出力先のフォルダ
+     * @throws IOException 消せなかった場合
+     */
+    public static void cleanSaveDir(Path dir) throws IOException {
+        long deleted = 0;
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(dir)) {
+            for (Path f : files) {
+                final String name = f.getFileName().toString();
+                final boolean record = (name.startsWith(TRAIN_PREFIX) || name.startsWith(VAL_PREFIX))
+                        && name.endsWith(RECORD_SUFFIX);
+                final boolean oldZip = name.matches("(inp|out|wgt)_\\d+\\.zip");
+                if (record || oldZip || name.equals(COUNT_FILE)) {
+                    Files.delete(f);
+                    deleted++;
+                }
+            }
+        }
+        System.out.println("作り直すので古いファイルを消しました: " + dir + " " + deleted + " 個");
+        Files.delete(dir);  // 知らないファイルが残っている場合は DirectoryNotEmptyException
+    }
+
+
+    /** レイヤ―に変換して保存する
+     *
+     * @param stmtTarget ターゲットとなる DB
+     * @param countMax カウント最大値
+     * @throws IOException IO Exception
+     * @throws SQLException SQL Exception
+     */
+    public void runSearch(Statement stmtTarget, long countMax)
+            throws IOException, SQLException {
+        try {
+            Files.createDirectories(Paths.get(getSaveDb()));
+        } catch (IOException e) {
+            // EMPTY (既にファイルが作られている場合を許す)
+        }
+        //
+        // 初めから削ったDBで処理しているので where はいらない
+        // 探索値の DB があれば、探索値も一緒に読む
+        final boolean withSearch = attachSearchDb(stmtTarget);
+        final String selectSql = withSearch ? toSelectWithSearch(getSelectSql()) : getSelectSql();
+        final String folderPathString = setTargetDb();
+        System.out.println(selectSql);
+        final Path folderPath = Paths.get(folderPathString);
+        mixedCount = 0;
+        searchEval = null;
+        trainWriter = new RecordWriter(folderPath, TRAIN_PREFIX, RECORDS_PER_FILE);
+        valWriter = new RecordWriter(folderPath, VAL_PREFIX, RECORDS_PER_FILE);
+        //
+        // ORDER BY RANDOM() は DB 全体を並べ替えるのでとても遅い。
+        // かわりに、1 回目で行をランダムに選んだ作業ファイルに振り分け、
+        // 2 回目で作業ファイルを 1 つずつメモリで並べ替えて書き出す (外部シャッフル)
+        final Path shuffleDir = Paths.get(folderPathString + SHUFFLE_DIR_SUFFIX);
+        final int shardCount = toShardCount(countMax);
+        super.setCountMax(countMax * 2); // 振り分けと書き出しの 2 回分
+        boolean completed = false;
+        long countNow = 0;
+        try {
+            prepareShuffleDir(shuffleDir);
+            //
+            // 1 回目: 作業ファイルに振り分ける
+            final SplittableRandom random = new SplittableRandom();
+            final DataOutputStream[] shards = new DataOutputStream[shardCount];
+            try {
+                for (int i = 0; i < shardCount; i++) {
+                    shards[i] = new DataOutputStream(new BufferedOutputStream(
+                            Files.newOutputStream(shardPath(shuffleDir, i)), SHARD_BUFFER));
+                }
+                try (ResultSet rs = executeQueryWithProgress(stmtTarget, selectSql, countMax)) {
+                    while (rs.next()) {
+                        countNow++;
+                        final DataOutputStream out = shards[random.nextInt(shardCount)];
+                        out.writeLong(rs.getLong("key1"));
+                        out.writeLong(rs.getLong("key2"));
+                        out.writeLong(rs.getLong("key3"));
+                        out.writeLong(rs.getLong("key4"));
+                        out.writeLong(rs.getLong("win"));
+                        out.writeLong(rs.getLong("los"));
+                        out.writeLong(rs.getLong("turn"));
+                        out.writeLong(toProgressMax(rs.getLong("max")));
+                        double eval = Double.NaN;  // 探索値が無い印
+                        if (withSearch) {
+                            final double v = rs.getDouble("seval");
+                            if (!rs.wasNull()) {
+                                eval = v;
+                            }
+                        }
+                        out.writeDouble(eval);
+                        printTimer(countNow, null, null, null, "1/2 振り分け");
+                    }
+                } finally {
+                    endQueryProgress(stmtTarget);
+                }
+            } finally {
+                for (DataOutputStream out : shards) {
+                    if (out != null) {
+                        out.close();
+                    }
+                }
+            }
+            //
+            // 2 回目: 作業ファイルを 1 つずつ読み、並べ替えて書き出す
+            final long[] key = new long[4];
+            for (int i = 0; i < shardCount; i++) {
+                final Path shard = shardPath(shuffleDir, i);
+                final int rows = (int) (Files.size(shard) / SHARD_ROW_BYTES);
+                final long[][] data = new long[rows][];
+                final double[] evals = new double[rows];
+                try (DataInputStream in = new DataInputStream(new BufferedInputStream(
+                        Files.newInputStream(shard), SHARD_BUFFER))) {
+                    for (int r = 0; r < rows; r++) {
+                        final long[] row = new long[8];
+                        for (int c = 0; c < row.length; c++) {
+                            row[c] = in.readLong();
+                        }
+                        data[r] = row;
+                        evals[r] = in.readDouble();
+                    }
+                }
+                Files.delete(shard);
+                // Fisher-Yates で並べ替えながら書き出す
+                for (int r = rows - 1; 0 <= r; r--) {
+                    final int j = random.nextInt(r + 1);
+                    final long[] row = data[j];
+                    final double eval = evals[j];
+                    data[j] = data[r];
+                    evals[j] = evals[r];
+                    //
+                    countNow++;
+                    key[0] = row[0];
+                    key[1] = row[1];
+                    key[2] = row[2];
+                    key[3] = row[3];
+                    searchEval = Double.isNaN(eval) ? null : (float) eval;
+                    createSaveData(null, null, null,
+                            new TableKey(key), row[4], row[5], row[6], row[7]);
+                    printTimer(countNow, null, null, null, "2/2 書き出し mixed=" + mixedCount);
+                }
+            }
+            completed = true;
+        } finally {
+            if (completed) {
+                close();  // 正常に終わった場合は、閉じるときの例外 (書き込みの失敗) をそのまま投げる
+            } else {
+                try {
+                    close();
+                } catch (IOException e) {
+                    // 先に起きた例外を優先する
+                }
+            }
+            searchEval = null;
+            deleteShuffleDir(shuffleDir);
+            if (withSearch) {
+                stmtTarget.execute("DETACH DATABASE " + SEARCH_SCHEMA);
+            }
+        }
+        countNow /= 2;  // 振り分けと書き出しで 2 回数えている
+        //
+        // 件数を書く (最後に書くので、終わった印にもなる)
+        Files.writeString(folderPath.resolve(COUNT_FILE),
+                toCountJson(trainWriter.getCount(), valWriter.getCount()), StandardCharsets.UTF_8);
+        System.out.println(getTime(System.currentTimeMillis()) + "DB write end count="
+                + String.format(Locale.JAPANESE, "%,d", countNow)
+                + " train=" + String.format(Locale.JAPANESE, "%,d", trainWriter.getCount())
+                + " val=" + String.format(Locale.JAPANESE, "%,d", valWriter.getCount())
+                + " 探索値を混ぜた局面=" + String.format(Locale.JAPANESE, "%,d", mixedCount));
+    }
+
+    /** 並べ替えの作業ファイルを置くフォルダ (出力先のフォルダ名の後ろに付ける) */
+    public static final String SHUFFLE_DIR_SUFFIX = "_shuffle";
+
+    /** 作業ファイルの 1 行の大きさ (key1～4、win、los、turn、max、探索値) */
+    public static final int SHARD_ROW_BYTES = 8 * 9;
+
+    /** 作業ファイルの読み書きのバッファ */
+    private static final int SHARD_BUFFER = 1 << 16;
+
+    /** 作業ファイルの数を決める (1 ファイルが出力の 1 ファイル分 (RECORDS_PER_FILE 行) くらいになるようにする)
+     * @param countMax 全体の行数
+     * @return 作業ファイルの数
+     */
+    public static int toShardCount(long countMax) {
+        return (int) Math.max(1L, (countMax + RECORDS_PER_FILE - 1) / RECORDS_PER_FILE);
+    }
+
+    /** 作業ファイルのパス
+     * @param dir 作業フォルダ
+     * @param index 番号
+     * @return パス
+     */
+    static Path shardPath(Path dir, int index) {
+        return dir.resolve(String.format(Locale.JAPANESE, "shard_%05d.bin", index));
+    }
+
+    /** 作業フォルダを用意する (前に止まったときの作業ファイルが残っていたら消す)
+     * @param dir 作業フォルダ
+     * @throws IOException 用意できなかった場合
+     */
+    static void prepareShuffleDir(Path dir) throws IOException {
+        deleteShuffleDir(dir);
+        Files.createDirectories(dir);
+    }
+
+    /** 作業フォルダと作業ファイルを消す (無い場合は何もしない)
+     * @param dir 作業フォルダ
+     * @throws IOException 消せなかった場合
+     */
+    static void deleteShuffleDir(Path dir) throws IOException {
+        if (!Files.isDirectory(dir)) {
+            return;
+        }
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, "shard_*.bin")) {
+            for (Path f : files) {
+                Files.delete(f);
+            }
+        }
+        Files.delete(dir);  // 知らないファイルが残っている場合は DirectoryNotEmptyException
+    }
+
+    /**
+     * 終了処理 (学習用と推定用のファイルを閉じる)
+     * @throws IOException 閉じられなかった場合
+     */
+    public void close() throws IOException {
+        try {
+            if (trainWriter != null) {
+                trainWriter.close();
+            }
+        } finally {
+            if (valWriter != null) {
+                valWriter.close();
+            }
+        }
+    }
+
+    @Override
+    public void createSaveData(
+            MainDatabase ignore1,
+            PreparedStatement ignore2,
+            PreparedStatement ignore3,
+            TableKey tableKey,
+            long win, long los,
+            long turn, long max)
+            throws SQLException {
+        try {
+            final Table table = tableKey.createTable();
+            inputGen.updateTable(table);
+            float[] input = inputGen.getInput();
+            if (input.length * INPUT_VALUE_BYTES != INPUT_BYTES) {
+                throw new IOException("入力の大きさが違います: " + input.length);
+            }
+            //
+            // 入力 (float16)
+            bufferRec.clear();
+            for (float oneData : input) {
+                bufferRec.putShort(Float.floatToFloat16(oneData));
+            }
+            //
+            //inputGen.print(input); // 表示
+            //
+            // 教師信号 (対局数が少ない局面は、駒の損得から見た勝率に寄せる)
+            float output = resultRate(table, win, los, turn, max);
+            if (tableKey.getSide() != 0) {
+                output = 1.0f - output; // 後手番のときは反転する
+            }
+            //
+            // 探索値 (手番側の勝率) があれば混ぜる
+            if ((searchEval != null) && (0 < win) && (0 < los)) {
+                mixedCount++;
+            }
+            output = mixTarget(output, searchEval, win, los, turn, max);
+            bufferRec.putFloat(output);
+            //
+            // 学習の重み (多くの対局に出てきた局面ほど重い)
+            bufferRec.putFloat(getSampleWeight(win, los));
+            //
+            // 局面のキーで学習用か推定用 (検証用) かに振り分けて書く
+            RecordWriter writer = isValidation(tableKey.getKey()) ? valWriter : trainWriter;
+            writer.write(bufferRec.array(), RECORD_BYTES);
+            //
+        } catch (IOException e) {
+            throw new SQLException(e);
+        }
+    }
+}

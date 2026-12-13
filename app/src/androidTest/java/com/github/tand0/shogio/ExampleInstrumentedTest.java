@@ -45,7 +45,6 @@ public class ExampleInstrumentedTest {
                 PropertyDefine.APP_DB_SMALL,
                 PropertyDefine.APP_DB_EVAL,
                 PropertyDefine.APP_DB_REMAIN,
-                PropertyDefine.APP_DB_BAD,
                 PropertyDefine.APP_DATASET_ALL,
                 PropertyDefine.APP_DB_ESTIMATE
         };

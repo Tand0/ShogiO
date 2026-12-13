@@ -1,0 +1,149 @@
+package com.github.tand0.shogio.tool;
+
+import com.github.tand0.shogio.util.InputGen;
+
+import org.junit.Assert;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Random;
+import java.util.zip.GZIPInputStream;
+
+/** A005DBWrite の固定長レコードの出力のテスト */
+public class A005DBWriteRecordTest {
+
+    /** 一時フォルダ */
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
+    /** GZIP のファイルを展開して読む
+     * @param file ファイル
+     * @return 展開した中身
+     * @throws IOException 読めなかった場合
+     */
+    private static byte[] readGzip(Path file) throws IOException {
+        try (InputStream in = new GZIPInputStream(Files.newInputStream(file))) {
+            return in.readAllBytes();
+        }
+    }
+
+    /** レコードの大きさは 入力 + 教師信号 + 重み */
+    @Test
+    public void testRecordBytes() {
+        Assert.assertEquals(9 * 9 * InputGen.MAX_CHANNEL * 2, A005DBWrite.INPUT_BYTES);  // float16
+        Assert.assertEquals(A005DBWrite.INPUT_BYTES + 8, A005DBWrite.RECORD_BYTES);
+    }
+
+    /** 上限の件数ごとにファイルを分け、GZIP で展開するとレコードがそのまま並んでいる */
+    @Test
+    public void testRecordWriter() throws IOException {
+        Path dir = tmp.getRoot().toPath();
+        ByteBuffer rec = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
+        try (A005DBWrite.RecordWriter w = new A005DBWrite.RecordWriter(dir, "train_", 2)) {
+            for (int i = 0; i < 5; i++) {
+                rec.clear();
+                rec.putFloat(i).putFloat(i + 0.5f).putFloat(1.0f);
+                w.write(rec.array(), 12);
+            }
+            Assert.assertEquals(5, w.getCount());
+            Assert.assertEquals(3, w.getFileCount());
+        }
+        Assert.assertEquals(24, readGzip(dir.resolve("train_0000000.gz")).length);
+        Assert.assertEquals(24, readGzip(dir.resolve("train_0000001.gz")).length);
+        byte[] last = readGzip(dir.resolve("train_0000002.gz"));
+        Assert.assertEquals(12, last.length);
+        ByteBuffer b = ByteBuffer.wrap(last).order(ByteOrder.LITTLE_ENDIAN);
+        Assert.assertEquals(4.0f, b.getFloat(), 0f);
+        Assert.assertEquals(4.5f, b.getFloat(), 0f);
+        Assert.assertEquals(1.0f, b.getFloat(), 0f);
+        Assert.assertFalse(Files.exists(dir.resolve("train_0000003.gz")));
+    }
+
+    /** 振り分けはキーだけで決まり、約 1/VALIDATION_BUCKETS が推定用になる */
+    @Test
+    public void testIsValidation() {
+        Random r = new Random(1);
+        final int n = 200000;
+        int val = 0;
+        for (int i = 0; i < n; i++) {
+            long[] key = {r.nextLong(), r.nextLong(), r.nextLong(), r.nextLong()};
+            boolean v = A005DBWrite.isValidation(key);
+            Assert.assertEquals(v, A005DBWrite.isValidation(key.clone()));
+            if (v) {
+                val++;
+            }
+        }
+        final double expected = (double) n / A005DBWrite.VALIDATION_BUCKETS;
+        Assert.assertEquals(expected, val, expected * 0.05);
+        //
+        // 1 ビットだけ違うキー (よく似た局面) でも偏らない
+        int near = 0;
+        for (int i = 0; i < n; i++) {
+            if (A005DBWrite.isValidation(new long[] {i, 0, 0, 0})) {
+                near++;
+            }
+        }
+        Assert.assertEquals(expected, near, expected * 0.05);
+    }
+
+    /** count.json の中身 */
+    @Test
+    public void testCountJson() {
+        Assert.assertEquals("{\"record_bytes\": " + A005DBWrite.RECORD_BYTES + ", \"input_dtype\": \"float16\""
+                        + ", \"channel_max\": " + InputGen.MAX_CHANNEL + ", \"train\": 10, \"val\": 2}\n",
+                A005DBWrite.toCountJson(10, 2));
+    }
+
+    /** 入力の値は float16 にしても誤差が小さい (0、1、利きの数 × 0.1、持ち駒の枚数 / 最大枚数) */
+    @Test
+    public void testFloat16Precision() {
+        for (int den : new int[] {2, 4, 18}) {
+            for (int num = 0; num <= den; num++) {
+                final float v = (float) num / den;
+                Assert.assertEquals(v, Float.float16ToFloat(Float.floatToFloat16(v)), 0.0003f);
+            }
+        }
+        for (int n = 0; n <= 20; n++) {
+            final float v = n * 0.1f;
+            Assert.assertEquals(v, Float.float16ToFloat(Float.floatToFloat16(v)), 0.001f);
+        }
+        Assert.assertEquals(1.0f, Float.float16ToFloat(Float.floatToFloat16(1.0f)), 0f);
+        Assert.assertEquals(0.0f, Float.float16ToFloat(Float.floatToFloat16(0.0f)), 0f);
+    }
+
+    /** 作り直すときは、このクラスのファイルと古い形式の zip を消してフォルダも消す */
+    @Test
+    public void testCleanSaveDir() throws IOException {
+        Path dir = tmp.newFolder("bin_mytable_total").toPath();
+        for (String name : new String[] {"train_0000000.gz", "val_0000000.gz", "count.json",
+                "inp_0000000.zip", "out_0000000.zip", "wgt_0131072.zip"}) {
+            Files.writeString(dir.resolve(name), "x");
+        }
+        A005DBWrite.cleanSaveDir(dir);
+        Assert.assertFalse(Files.exists(dir));
+    }
+
+    /** 知らないファイルは消さずに例外にする */
+    @Test
+    public void testCleanSaveDirKeepsUnknown() throws IOException {
+        Path dir = tmp.newFolder("bin_mytable_small").toPath();
+        Files.writeString(dir.resolve("train_0000000.gz"), "x");
+        Files.writeString(dir.resolve("memo.txt"), "x");
+        try {
+            A005DBWrite.cleanSaveDir(dir);
+            Assert.fail();
+        } catch (DirectoryNotEmptyException e) {
+            // OK
+        }
+        Assert.assertTrue(Files.exists(dir.resolve("memo.txt")));
+        Assert.assertFalse(Files.exists(dir.resolve("train_0000000.gz")));
+    }
+}

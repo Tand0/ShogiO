@@ -18,6 +18,7 @@ local.properties
 # ## アプリモジュール（appフォルダ）内の自動生成ファイル
 /build
 /tool/build
+/core/build
 /app/build
 /app/captures
 /app/src/main/assets/mytable_small.zip
@@ -92,3 +93,6 @@ tuning_results
 
 # Claude Code
 .claude/
+
+# 説明用のドキュメント (GitHub では管理しない)
+/doc/

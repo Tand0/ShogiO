@@ -14,8 +14,8 @@
     <string name="setting_pass">Password</string>
     <string name="setting_ip_hint">10.0.2.2</string>
     <string name="setting_port_hint">4081</string>
-    <string name="setting_user_hint">ANShogiO</string>
-    <string name="setting_pass_hint">ANShogiO</string>
+    <string name="setting_user_hint">tand0.shogio</string>
+    <string name="setting_pass_hint">tand0.shogio</string>
     <string name="setting_manual">Manual Mode</string>
     <string name="setting_manual_hint">Enable Manual Mode</string>
     <string name="setting_gamename">Game Name</string>
@@ -46,7 +46,6 @@
     <string name="engine_db_move">Eval from DB</string>
     <string name="engine_explorer">Explorer</string>
     <string name="engine_mate">Mate</string>
-    <string name="engine_bad_move">Bad Move from DB</string>
     <string name="engine_top_of_bad">Forbidden table</string>
     <string name="engine_read_csa">Read CSA File</string>
     <string name="engine_read_csa_hint">Read CSA File from external storage</string>

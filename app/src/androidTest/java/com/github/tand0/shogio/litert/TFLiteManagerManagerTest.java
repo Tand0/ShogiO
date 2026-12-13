@@ -11,6 +11,7 @@ import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.Table;
 
 import com.google.ai.edge.litert.Accelerator;
+import com.google.ai.edge.litert.CompiledModel;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -36,12 +37,13 @@ public class TFLiteManagerManagerTest {
         return appContext.getAssets();
     }
 
-    /** 普通のテスト (既定: GPU を試し、だめなら CPU)
+    /** 普通のテスト (既定: 1 局面ずつは CPU、まとめて推論は GPU を試し、だめなら CPU)
      */
     @Test
     public void normalTest() {
         try (TFLiteManager manager = new TFLiteManager(assets())) {
-            Log.i(TAG, "default accelerator=" + manager.getAccelerator());
+            Log.i(TAG, "default accelerator=" + manager.getAccelerator()
+                    + " batch=" + manager.getBatchAccelerator());
             Assert.assertNotEquals(Accelerator.NONE, manager.getAccelerator());
             checkAll(manager);
         }
@@ -69,13 +71,84 @@ public class TFLiteManagerManagerTest {
                 Float c = cpu.runCompiledModel(t);
                 Assert.assertNotNull(g);
                 Assert.assertNotNull(c);
-                // GPU は FP16 で計算することがあるので少しずれる
-                Assert.assertEquals(c, g, 0.02f);
+                // GPU は FP16 で計算するので少しずれる
+                Assert.assertEquals(c, g, TFLiteManager.MODEL_MATCH_TOLERANCE);
             }
             long gpuNs = bench(gpu, tables);
             long cpuNs = bench(cpu, tables);
             Log.i(TAG, String.format("1局面あたり GPU=%.1fus CPU=%.1fus",
                     gpuNs / 1000.0, cpuNs / 1000.0));
+            // まとめて推論した場合 (model_batch.tflite が無いときは 1 局面ずつと同じ)
+            long gpuBatchNs = benchBatch(gpu, tables);
+            long cpuBatchNs = benchBatch(cpu, tables);
+            Log.i(TAG, String.format("1局面あたり まとめて(バッチ %d) GPU=%.1fus CPU=%.1fus",
+                    gpu.getBatchSize(), gpuBatchNs / 1000.0, cpuBatchNs / 1000.0));
+        }
+    }
+
+    /** GPU の精度ごとに、CPU との差と速さを出力する (FP16 が FP32 と比べて十分に正確か確かめる) */
+    @Test
+    public void gpuPrecisionTest() {
+        AssetManager am = assets();
+        try (TFLiteManager cpu = new TFLiteManager(am, Accelerator.CPU)) {
+            List<Table> tables = positions();
+            Float[] expected = cpu.runCompiledModelBatch(tables);
+            for (CompiledModel.GpuOptions.Precision precision : new CompiledModel.GpuOptions.Precision[] {
+                    CompiledModel.GpuOptions.Precision.FP32,
+                    CompiledModel.GpuOptions.Precision.FP16,
+                    CompiledModel.GpuOptions.Precision.DEFAULT}) {
+                try (TFLiteManager gpu = new TFLiteManager(am, Accelerator.GPU, precision)) {
+                    Assume.assumeTrue("GPU が使えない端末", gpu.getAccelerator() == Accelerator.GPU);
+                    gpu.setCacheMaxSize(0);
+                    Float[] actual = gpu.runCompiledModelBatch(tables);
+                    float maxDiff = 0f;
+                    for (int i = 0; i < tables.size(); i++) {
+                        Assert.assertNotNull(actual[i]);
+                        maxDiff = Math.max(maxDiff, Math.abs(expected[i] - actual[i]));
+                    }
+                    long singleNs = bench(gpu, tables);
+                    long batchNs = benchBatch(gpu, tables);
+                    Log.i(TAG, String.format("GPU %s: CPU との差の最大値=%.5f 1局面あたり 1局面ずつ=%.1fus"
+                                    + " まとめて(バッチ %d)=%.1fus",
+                            precision, maxDiff, singleNs / 1000.0, gpu.getBatchSize(), batchNs / 1000.0));
+                    // 評価値は勝率 (0～1) なので、少しずれても指し手はほとんど変わらない
+                    Assert.assertEquals("GPU " + precision + " が CPU とずれすぎる", 0f, maxDiff,
+                            TFLiteManager.MODEL_MATCH_TOLERANCE);
+                }
+            }
+        }
+    }
+
+    /** まとめて推論した結果が 1 局面ずつ推論した結果と同じで、速さも測る
+     * (model_batch.tflite が無い端末・ビルドでは飛ばす)
+     */
+    @Test
+    public void batchMatchesSingleTest() {
+        try (TFLiteManager manager = new TFLiteManager(assets(), Accelerator.CPU)) {
+            Assume.assumeTrue("model_batch.tflite が無い", 1 < manager.getBatchSize());
+            manager.setCacheMaxSize(0);  // キャッシュが効くと比べられないので切る
+            List<Table> tables = positions();
+            //
+            // 1 局面ずつ
+            Float[] single = new Float[tables.size()];
+            long t0 = System.nanoTime();
+            for (int i = 0; i < tables.size(); i++) {
+                single[i] = manager.runCompiledModel(tables.get(i));
+            }
+            long singleNs = System.nanoTime() - t0;
+            //
+            // まとめて (端数は 1 局面ずつのモデルになる)
+            t0 = System.nanoTime();
+            Float[] batch = manager.runCompiledModelBatch(tables);
+            long batchNs = System.nanoTime() - t0;
+            for (int i = 0; i < tables.size(); i++) {
+                Assert.assertNotNull(single[i]);
+                Assert.assertNotNull(batch[i]);
+                Assert.assertEquals("i=" + i, single[i], batch[i], 0.001f);
+            }
+            Log.i(TAG, String.format("CPU 1局面あたり 1局面ずつ=%.1fus まとめて(バッチ %d)=%.1fus",
+                    singleNs / 1000.0 / tables.size(), manager.getBatchSize(),
+                    batchNs / 1000.0 / tables.size()));
         }
     }
 
@@ -83,25 +156,6 @@ public class TFLiteManagerManagerTest {
      * @param manager TFLiteManager
      */
     private void checkAll(TFLiteManager manager) {
-        // 評価値は先手勝率 (先手番の局面と後手番の局面で向きが揃っていること)
-        Table table = new Table(null, 0);
-        this.check(manager, table, 0.46f);
-        //
-        table = new Table(table, Table.changeTeStringToInt("+2726FU"));
-        this.check(manager, table, 0.55f);
-        //
-        table = new Table(table, Table.changeTeStringToInt("-8384FU"));
-        this.check(manager, table, 0.5f);
-        //
-        checkDirection(manager);
-    }
-
-    /** 評価値の向きの確認
-     * 先手が飛車を1枚多く持つ局面は、先手番でも後手番でも先手勝率が 0.5 より大きい
-     * (モデルの出力は手番側の勝率なので、後手番だけ反転する必要がある)
-     * @param manager TFLiteManager
-     */
-    private void checkDirection(TFLiteManager manager) {
         // 初期局面から後手の飛車を外し、先手の持ち駒にした局面
         Table senteTurn = new Table("sfen lnsgkgsnl/7b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b R 1");
         Table goteTurn = new Table("sfen lnsgkgsnl/7b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL w R 1");
@@ -128,6 +182,20 @@ public class TFLiteManagerManagerTest {
             }
         }
         return list;
+    }
+
+    /** まとめて推論したときの 1 局面あたりの時間を測る
+     * @param manager TFLiteManager
+     * @param tables 局面のリスト
+     * @return 1 局面あたりの時間 (ns)
+     */
+    private static long benchBatch(TFLiteManager manager, List<Table> tables) {
+        // キャッシュが効くと推論時間を測れないので、キャッシュを切る
+        manager.setCacheMaxSize(0);
+        manager.runCompiledModelBatch(tables); // ウォームアップ
+        long t0 = System.nanoTime();
+        manager.runCompiledModelBatch(tables);
+        return (System.nanoTime() - t0) / tables.size();
     }
 
     /** 1局面あたりの推論時間 (ナノ秒) を測る

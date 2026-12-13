@@ -72,7 +72,7 @@ public class A002DBSmall extends DBBase {
             zos.putNextEntry(zipEntry);
 
             // データの書き込み
-            byte[] buffer = new byte[1024];
+            byte[] buffer = new byte[1 << 16];  // 64 KB ずつ読む
             int length;
             while ((length = fis.read(buffer)) >= 0) {
                 zos.write(buffer, 0, length);

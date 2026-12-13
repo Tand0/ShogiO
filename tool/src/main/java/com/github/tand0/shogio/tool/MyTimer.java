@@ -41,7 +41,11 @@ public class MyTimer {
             PRIMARY KEY (key1, key2, key3, key4)
         );""";
 
-    /** 投入する SQL winとlosが1以外で同じなら加算する */
+    /** 投入する SQL。同じ局面があれば win と los を加算する。
+     * 値が 1 (ONE_LOS) は「回数なし」の印なので足さない。
+     * また、今の値が 1 (印のまま) なら、足さずに入れる値で置き換える
+     * (足すと印の 1 が回数として残り、入れた順番で勝率が変わってしまうため)
+     */
     public static final String INSERT_SQL = """
         INSERT INTO mytable (key1, key2, key3, key4, win, los)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -49,10 +53,12 @@ public class MyTimer {
             DO UPDATE SET
                 win = CASE
                     WHEN excluded.win = 1 THEN mytable.win
+                    WHEN mytable.win = 1 THEN excluded.win
                     ELSE mytable.win + excluded.win
             END,
                 los = CASE
                     WHEN excluded.los = 1 THEN mytable.los
+                    WHEN mytable.los = 1 THEN excluded.los
                     ELSE mytable.los + excluded.los
             END;""";
 
@@ -66,7 +72,7 @@ public class MyTimer {
                 max  = excluded.max
                 WHERE turn <> excluded.turn OR max <> excluded.max;""";
 
-    /** データベースをアタッチする */
+    /** データベースをアタッチする (加算の仕方は INSERT_SQL と同じ) */
     public static final String ATTACH_DATABASE = """
         INSERT INTO mytable (key1, key2, key3, key4, win, los)
             SELECT key1, key2, key3, key4, win, los FROM a.mytable
@@ -75,10 +81,12 @@ public class MyTimer {
                 DO UPDATE SET
                     win = CASE
                         WHEN excluded.win = 1 THEN mytable.win
+                        WHEN mytable.win = 1 THEN excluded.win
                         ELSE mytable.win + excluded.win
                     END,
                     los = CASE
                         WHEN excluded.los = 1 THEN mytable.los
+                        WHEN mytable.los = 1 THEN excluded.los
                         ELSE mytable.los + excluded.los
                     END;""";
 

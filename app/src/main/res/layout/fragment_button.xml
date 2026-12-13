@@ -54,13 +54,6 @@
             android:layout_marginStart="25sp"
             android:minHeight="48dp" />
         <Button
-            android:id="@+id/engine_bad_move"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/engine_bad_move"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
-        <Button
             android:id="@+id/engine_top_of_bad"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

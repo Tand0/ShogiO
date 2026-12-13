@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.linux;
 
 import com.github.tand0.shogio.engin.EngineExplorerMinMax;
-import com.github.tand0.shogio.tool.A006bDBSearch;
+import com.github.tand0.shogio.tool.A004DBSearch;
 import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.Table;
 
@@ -88,8 +88,8 @@ public class TFLiteManagerLinuxTest {
     /** 探索エンジンと組み合わせて探索値が出る */
     @Test
     public void testSearch() {
-        EngineExplorerMinMax engine = A006bDBSearch.createEngine(manager, 2, 10, 20000);
-        Float rate = A006bDBSearch.searchOne(engine, new Table(null, 0), 0);
+        EngineExplorerMinMax engine = A004DBSearch.createEngine(manager, 2, 10, 20000);
+        Float rate = A004DBSearch.searchOne(engine, new Table(null, 0), 0);
         Assert.assertNotNull(rate);
         Assert.assertTrue(0f <= rate && rate <= 1f);
     }

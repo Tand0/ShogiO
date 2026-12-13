@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "ShogiO"
 include(":app")
 include(":tool")
+include(":core")

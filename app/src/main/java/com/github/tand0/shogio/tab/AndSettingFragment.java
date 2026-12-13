@@ -2,6 +2,8 @@ package com.github.tand0.shogio.tab;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -12,7 +14,10 @@ import android.widget.Spinner;
 import android.widget.SpinnerAdapter;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.fragment.app.Fragment;
@@ -87,6 +92,23 @@ public class AndSettingFragment extends Fragment {
 
     /** 先後の view */
     private Spinner settingSpinner;
+
+    /** LAN 内の機器と通信するための権限 (Android 17 = API 37 で追加された実行時の権限) */
+    static final String PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
+
+    /** ACCESS_LOCAL_NETWORK が必要になる API レベル (Android 17) */
+    static final int API_LOCAL_NETWORK = 37;
+
+    /** ACCESS_LOCAL_NETWORK の許可を求める画面の結果を受け取る。
+     * 許可されなくても、インターネット上の将棋サーバ (floodgate など) にはつながるので接続は行う
+     */
+    private final ActivityResultLauncher<String> localNetworkPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (!granted) {
+                    viewModel.appendLog("Local network permission denied (LAN servers are not reachable)");
+                }
+                connect();
+            });
 
     /**
      * コンストラクタ
@@ -205,7 +227,7 @@ public class AndSettingFragment extends Fragment {
                     break;
                 case "setting_connect":
                     Toast.makeText(requireContext(), idString, Toast.LENGTH_SHORT).show();
-                    connect();
+                    connectWithPermission();
                     break;
                 case "setting_stop":
                     Toast.makeText(requireContext(), idString, Toast.LENGTH_SHORT).show();
@@ -410,6 +432,21 @@ public class AndSettingFragment extends Fragment {
         return idString;
     }
 
+    /** LAN 内の機器と通信する権限 (ACCESS_LOCAL_NETWORK) を確認してから接続する。
+     * Android 17 (API 37) 以降は、この権限が無いと 10.0.2.2 や 192.168.x.x などの
+     * LAN 内の将棋サーバにつながらない (送信が Operation not permitted で止められる)。
+     * まだ許可されていなければ許可を求め、結果を受け取ってから接続する
+     */
+    private void connectWithPermission() {
+        if ((Build.VERSION.SDK_INT >= API_LOCAL_NETWORK)
+                && (ContextCompat.checkSelfPermission(requireContext(), PERMISSION_ACCESS_LOCAL_NETWORK)
+                        != PackageManager.PERMISSION_GRANTED)) {
+            localNetworkPermissionLauncher.launch(PERMISSION_ACCESS_LOCAL_NETWORK);
+            return; // 許可の結果を受け取ったところで接続する
+        }
+        connect();
+    }
+
     /** 状態管理へ接続を要求する
      * 保存されている設定から接続用データを作って送る
      */
@@ -418,16 +455,16 @@ public class AndSettingFragment extends Fragment {
         if (preferences == null) {
             return;
         }
-        final String aNShogiO = "ANShogiO";
+        final String defaultLogin = "tand0.shogio"; // ユーザー名とパスワードの既定値 (アプリ名)
         String ip = this.settingIp.getText().toString();
         ip = ip.isEmpty() ? IP_DEFAULT : ip;
         String portString = this.settingPort.getText().toString();
         portString = portString.isEmpty() ? "4081" : portString;
         int port = Integer.parseInt(portString);
         String user = this.settingUser.getText().toString();
-        user = user.isEmpty() ? aNShogiO : user;
+        user = user.isEmpty() ? defaultLogin : user;
         String pass = this.settingPass.getText().toString();
-        pass = pass.isEmpty() ? aNShogiO : pass;
+        pass = pass.isEmpty() ? defaultLogin : pass;
         boolean manualMode = this.settingManual.isChecked();
         boolean extensionMode = this.settingExtension.isChecked();
         boolean loopingMode = this.settingLooping.isChecked();

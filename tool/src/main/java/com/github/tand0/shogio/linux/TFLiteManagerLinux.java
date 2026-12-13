@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * TensorFlow (SavedModel) で評価値を求めるクラス (PC 用)。
  * <p>
- * 001_create_mobilenetv5.py が model.export() で保存した SavedModel を読み込む。
+ * A001_create_mobilenetv5.py が model.export() で保存した SavedModel を読み込む。
  * TensorFlow Java には Windows 用のネイティブライブラリが無いので、Linux (WSL) で動かすこと。
  * </p>
  * <ul>
@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
 
-    /** SavedModel のフォルダ名 (001_create_mobilenetv5.py の model_name_savedmodel) */
+    /** SavedModel のフォルダ名 (A001_create_mobilenetv5.py の model_name_savedmodel) */
     public static final String SAVED_MODEL_NAME = "model_savedmodel";
 
     /** 1 回の推論でまとめる局面数の上限 */
@@ -69,7 +69,7 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
     private final ThreadLocal<InputGen> inputGen = ThreadLocal.withInitial(InputGen::new);
 
     /** コンストラクタ。
-     * app.db.eval のフォルダ (001_create_mobilenetv5.py の保存先) の model_savedmodel を読み込む。
+     * app.db.eval のフォルダ (A001_create_mobilenetv5.py の保存先) の model_savedmodel を読み込む。
      * 読み込めなかった場合は、推論結果が null になる
      */
     public TFLiteManagerLinux() {

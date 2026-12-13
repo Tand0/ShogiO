@@ -1,0 +1,276 @@
+package com.github.tand0.shogio.util;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+/** レイヤ用のテスト */
+public class InputGenTest {
+    /** テーブルを展開後、もとに戻せるか確認する */
+    @Test
+    public void basicTest() {
+        Table table = new Table(null, 0);
+        myCheck(table);
+        //
+        table = new Table(table,Table.changeTeStringToInt("+7776FU"));
+        myCheck(table);
+        //
+        table = new Table(table,Table.changeTeStringToInt("-3334FU"));
+        myCheck(table);
+        //
+        table = new Table(table,Table.changeTeStringToInt("+8822KA"));
+        myCheck(table);
+    }
+
+    /** テーブルを展開後、もとに戻せるか確認する
+     * @param table 確認するテーブル
+     */
+    public void myCheck(Table table) {
+        TableKey tableKey = new TableKey(table);
+        long[] key = tableKey.getKey();
+        //
+        InputGen inputGen = new InputGen();
+        inputGen.updateTable((new TableKey(key)).createTable());
+        Table reverse = inputGen.get3DToTable();
+        //
+        // もしも後手番の時は反転させる
+        reverse = (tableKey.getSide() == 0)? reverse : reverse.flippingVertical();
+        //
+        if (! table.equals(reverse)) {
+            // 一致しないときは左右反転させる
+            reverse = reverse.flippingHorizontal();
+            // それでも一致しないならおかしい
+            Assert.assertEquals(table,reverse);
+        }
+        //
+    }
+    /** 手コマがきちんと置かれているかを確認する
+     */
+    @Test
+    public void tegomaTest() {
+        // コマをすべて片側の持ちコマにする
+        Table table = new Table(null, 0);
+        table.clearForCSAProtocol();
+        table.endForCSAProtocol();
+        myCheck(table);
+        //
+        // 持ちコマを反転させる
+        table = new Table(null, 0);
+        table.setSide(1 - table.getSide());
+        table.endForCSAProtocol();
+        myCheck(table);
+    }
+
+    /** レイヤが生成するテーブルキーがあっているか？ */
+    @Test
+    public void testCreateInputGenKey() {
+        InputGen inputGen = new InputGen();
+        //
+        Table table1 = new Table(null, 0);
+        Table table2 = new Table(table1,Table.changeTeStringToInt("+7776FU"));
+        //
+        Assert.assertNotEquals(table1, table2);
+        //
+        TableKey key1 = new TableKey(table1);
+        TableKey key2 = new TableKey(table2);
+        //
+        TableKey key11 = inputGen.createInputGenKey(key1);
+        checkTestCreateInputGenKey(key1 , key11);
+        checkTestCreateInputGenKey(key11, key1 );
+        //
+        Table table21 = inputGen.createInputGenKey(key2)
+                .createTable().flippingVertical();
+        TableKey key21 =
+                new TableKey(table21);
+        checkTestCreateInputGenKey(key2, key21);
+        checkTestCreateInputGenKey(key21, key2);
+        //
+
+    }
+
+    /**
+     * Key が左右反転するか確認する
+     * @param key1 元となるキー
+     * @param key11 左右反転したかもしれないキー
+     */
+    public void checkTestCreateInputGenKey(TableKey key1, TableKey key11) {
+        if (! key1.equals(key11)) {
+            // 左右反転
+            TableKey key11New = new TableKey(key11.createTable().flippingHorizontal());
+            // キーは一致するはず
+            Assert.assertEquals(key1, key11New);
+        }
+    }
+
+    /**
+     * createInputGenKey のテスト (NGだったやつ)
+     */
+    @Test
+    public void testCreateInputGenKeyString() {
+        String keyString;
+        //
+        keyString = "89c3f80468cb60001000019fbc7cc700bd0524805e2ad3eb88f23b819a042cbf";
+        checkCreateInputGenKeyString(keyString);
+        //
+        keyString = "c92f6800452800000004018f869dc005c0d2120072910004c3400092f7777bff";
+        checkCreateInputGenKeyString(keyString);
+    }
+
+    /** 持ち駒の正常反転テスト
+     * @param keyString テーブルのキー
+     */
+    public void checkCreateInputGenKeyString(String keyString) {
+        InputGen inputGen = new InputGen();
+        TableKey tableKey = new TableKey(keyString);
+        //
+        //
+        Table table = tableKey.createTable();
+        TableKey tableNewKey = new TableKey(table);
+        Table tableNew = tableNewKey.createTable();
+        Assert.assertEquals(table, tableNew);
+        //
+        if (table.getSide() != 0) {  // 上下反転
+            Table reverseTable = table.flippingVertical();
+            TableKey reverseTableKey = new TableKey(reverseTable);
+            Table reverseTableFromKey = reverseTableKey.createTable();
+            Assert.assertEquals(reverseTable, reverseTableFromKey);
+            //
+            TableKey inputKey = inputGen.createInputGenKey(reverseTableKey);
+            Assert.assertNotNull(inputKey);
+        }
+        //
+        TableKey inputKey = inputGen.createInputGenKey(tableKey);
+        Assert.assertNotNull(inputKey);
+    }
+
+    /** getInput() のテスト */
+    @Test
+    public void testGetInput() {
+        InputGen inputGen = new InputGen();
+        float[] input = inputGen.getInput();
+        Assert.assertEquals(TableDefine.B_MAX * TableDefine.B_MAX * InputGen.MAX_CHANNEL,
+                input.length);
+        // set() した値が getInput() の配列に反映される
+        inputGen.set(2, 3, 4, 1.5f);
+        Assert.assertSame(input, inputGen.getInput());
+        Assert.assertEquals(1.5f,
+                input[((2 * TableDefine.B_MAX) + 3) * InputGen.MAX_CHANNEL + 4], 0f);
+        // updateTable() でゼロクリアされる
+        inputGen.updateTable(new Table(null, 0));
+        Assert.assertEquals(0f, inputGen.get(2, 3, 4), 0f);
+    }
+
+    /** 初期局面のチャネルの中身を確認する */
+    @Test
+    public void testChannelLayout() {
+        Assert.assertEquals(44, InputGen.MAX_CHANNEL);
+        InputGen inputGen = new InputGen();
+        inputGen.updateTable(new Table(null, 0));
+        // 先手の歩は 7 段目 (y=6)、後手の歩は 3 段目 (y=2)
+        int sentePawn = InputGen.getKomaChannel(TableDefine.pP);
+        int gotePawn = InputGen.getKomaChannel(TableDefine.pp);
+        Assert.assertEquals(0, sentePawn);
+        Assert.assertEquals(InputGen.KOMA_TYPE_NUM, gotePawn);
+        for (int x = 0; x < TableDefine.B_MAX; x++) {
+            Assert.assertEquals(1f, inputGen.get(x, 6, sentePawn), 0f);
+            Assert.assertEquals(1f, inputGen.get(x, 2, gotePawn), 0f);
+            Assert.assertEquals(0f, inputGen.get(x, 2, sentePawn), 0f);
+        }
+        // 王
+        Assert.assertEquals(1f, inputGen.get(4, 8, InputGen.getKomaChannel(TableDefine.pK)), 0f);
+        Assert.assertEquals(1f, inputGen.get(4, 0, InputGen.getKomaChannel(TableDefine.pk)), 0f);
+        // 持ちコマはない
+        for (int c = InputGen.TEGOMA_CHANNEL; c < InputGen.DANGER_CHANNEL; c++) {
+            Assert.assertEquals(0f, inputGen.get(4, 4, c), 0f);
+        }
+        // 先手の効き: 歩の前 (y=5) には 1 枚効いている
+        Assert.assertEquals(0.1f, inputGen.get(0, 5, InputGen.DANGER_CHANNEL), 1e-6f);
+    }
+
+    /** 成りゴマと持ちコマのチャネルを確認する */
+    @Test
+    public void testNariAndTegomaChannel() {
+        // 先手が角を取って成る
+        Table table = new Table(null, 0);
+        table = new Table(table, Table.changeTeStringToInt("+7776FU"));
+        table = new Table(table, Table.changeTeStringToInt("-3334FU"));
+        table = new Table(table, Table.changeTeStringToInt("+8822UM"));
+        // 後手が銀で馬を取り返す
+        table = new Table(table, Table.changeTeStringToInt("-3122GI"));
+        // 先手番: 先手は角を 1 枚持っている、後手は角を 1 枚持っている
+        Assert.assertEquals(0, table.getSide());
+        Assert.assertEquals(1, table.getTegoma(TableDefine.pB, 0));
+        Assert.assertEquals(1, table.getTegoma(TableDefine.pB, 1));
+        InputGen inputGen = new InputGen();
+        inputGen.updateTable(table);
+        int senteKaku = InputGen.getTegomaChannel(TableDefine.pB, 0);
+        int goteKaku = InputGen.getTegomaChannel(TableDefine.pB, 1);
+        for (int x = 0; x < TableDefine.B_MAX; x++) {
+            for (int y = 0; y < TableDefine.B_MAX; y++) {
+                // 全てのマスに 1枚 / 最大2枚 が入る
+                Assert.assertEquals(0.5f, inputGen.get(x, y, senteKaku), 0f);
+                Assert.assertEquals(0.5f, inputGen.get(x, y, goteKaku), 0f);
+            }
+        }
+        // 馬のチャネルは取られて無くなっている
+        int uma = InputGen.getKomaChannel(Table.addNariKoma(TableDefine.pB));
+        for (int x = 0; x < TableDefine.B_MAX; x++) {
+            for (int y = 0; y < TableDefine.B_MAX; y++) {
+                Assert.assertEquals(0f, inputGen.get(x, y, uma), 0f);
+            }
+        }
+        // 成りゴマのチャネルは成っていないコマと別になる
+        Assert.assertNotEquals(InputGen.getKomaChannel(TableDefine.pB), uma);
+        Assert.assertEquals(-1, InputGen.getKomaChannel(TableDefine.pNull));
+    }
+
+    /** ランダムな対局の局面で、展開後にもとに戻せるか、1 マスに 1 コマだけか確認する */
+    @Test
+    public void testRandomRoundTrip() {
+        java.util.Random random = new java.util.Random(4321);
+        InputGen inputGen = new InputGen();
+        int count = 0;
+        for (int game = 0; game < 20; game++) {
+            Table table = new Table(null, 0);
+            for (int turn = 0; turn < 150; turn++) {
+                myCheck(table);
+                inputGen.updateTable(table);
+                for (int x = 0; x < TableDefine.B_MAX; x++) {
+                    for (int y = 0; y < TableDefine.B_MAX; y++) {
+                        float sum = 0f;
+                        for (int c = InputGen.KOMA_CHANNEL; c < InputGen.TEGOMA_CHANNEL; c++) {
+                            sum += inputGen.get(x, y, c);
+                        }
+                        Assert.assertTrue("1 マスに 1 コマまで", sum <= 1f);
+                    }
+                }
+                count++;
+                java.util.List<AbstractTable> children = table.createChild();
+                if (children.isEmpty()) {
+                    break;
+                }
+                Table next = children.get(random.nextInt(children.size())).table;
+                if (next.equals(table)) {
+                    break; // WIN
+                }
+                table = next;
+            }
+        }
+        Assert.assertTrue(500 < count);
+    }
+
+    /** toString() のテスト */
+    @Test
+    public void testToString() {
+        InputGen inputGen = new InputGen();
+        inputGen.updateTable(new Table(null, 0));
+        String s = inputGen.toString();
+        String[] lines = s.split("\n");
+        // チャネルごとに見出し 1 行 + 盤面 B_MAX 行
+        Assert.assertEquals(InputGen.MAX_CHANNEL * (1 + TableDefine.B_MAX), lines.length);
+        Assert.assertEquals("Channel=0", lines[0]);
+        Assert.assertEquals("Channel=" + (InputGen.MAX_CHANNEL - 1),
+                lines[(InputGen.MAX_CHANNEL - 1) * (1 + TableDefine.B_MAX)]);
+        // 1 マスあたり 3 文字 ("0.0" など)
+        Assert.assertEquals(TableDefine.B_MAX * 3, lines[1].length());
+    }
+}

@@ -14,8 +14,8 @@
     <string name="setting_pass">パスワード</string>
     <string name="setting_ip_hint">10.0.2.2</string>
     <string name="setting_port_hint">4081</string>
-    <string name="setting_user_hint">ANShogiO</string>
-    <string name="setting_pass_hint">ANShogiO</string>
+    <string name="setting_user_hint">tand0.shogio</string>
+    <string name="setting_pass_hint">tand0.shogio</string>
     <string name="setting_manual">手動モード</string>
     <string name="setting_manual_hint">手動で指すことを許可</string>
     <string name="setting_gamename">ゲーム名</string>
@@ -46,7 +46,6 @@
     <string name="engine_db_move">DBから評価</string>
     <string name="engine_explorer">探索</string>
     <string name="engine_mate">詰み</string>
-    <string name="engine_bad_move">DBから悪手生成</string>
     <string name="engine_top_of_bad">今後待ったする手</string>
     <string name="engine_read_csa">CSAファイル読み込み</string>
     <string name="engine_read_csa_hint">外部ストレージからCSAファイルを読み込みます。</string>

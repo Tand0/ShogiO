@@ -4,32 +4,38 @@ plugins {
 java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
-
-}
-sourceSets {
-    getByName("main") {
-        java {
-            srcDirs("src/main/java", "../app/src/main/java")
-            //
-            include("com/github/tand0/shogio/engin/**")
-            include("com/github/tand0/shogio/util/**")
-            include("com/github/tand0/shogio/tool/**")
-            include("com/github/tand0/shogio/linux/**")
-        }
-    }
 }
 // WSL で tool.jar を動かすために、実行に必要なライブラリを build/libs/lib にコピーする
-// (TensorFlow Java には Windows 用のネイティブライブラリが無いので、A006bDBSearch は WSL で動かす。
+// (core.jar も runtimeClasspath に入るので一緒にコピーされる。
+//  TensorFlow Java には Windows 用のネイティブライブラリが無いので、A004DBSearch は WSL で動かす。
 //  使い方は tool/src/run_search.sh を参照)
 tasks.register<Copy>("copyRuntimeLibs") {
+    description = "copyRuntimeLibs"
     dependsOn(tasks.named("jar"))
     from(configurations.runtimeClasspath)
     into(layout.buildDirectory.dir("libs/lib"))
 }
 
+// A004DBSearch などは子プロセスで gradlew.bat を呼ぶ。
+// JAVA_HOME が無いと gradlew.bat が
+// 「JAVA_HOME is not set and no 'java' command could be found in your PATH.」で止まるので、
+// 実行に使う JDK の場所を JAVA_HOME として渡す
+val toolJavaHome: Provider<String> = javaToolchains
+    .launcherFor(java.toolchain)
+    .map { it.metadata.installationPath.asFile.absolutePath }
+    .orElse(providers.systemProperty("java.home"))
+tasks.withType<JavaExec>().configureEach {
+    val javaHome = toolJavaHome
+    doFirst { (this as JavaExec).environment("JAVA_HOME", javaHome.get()) }
+}
+tasks.withType<Test>().configureEach {
+    val javaHome = toolJavaHome
+    doFirst { (this as Test).environment("JAVA_HOME", javaHome.get()) }
+}
+
 dependencies {
-    implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
-    implementation(libs.annotations)
+    // Android に依存しない共通部分 (engin, util)。annotations と kotlin-stdlib も一緒に入る
+    implementation(project(":core"))
     implementation(libs.tensorflow.core.platform)
     // Source: https://mvnrepository.com/artifact/org.xerial/sqlite-jdbc
     implementation(libs.sqlite.jdbc)
@@ -39,4 +45,55 @@ dependencies {
     // 7z (LZMA) の圧縮・解凍をサポートするために必須のライブラリ
     implementation(libs.commons.compress)
     implementation(libs.xz)
+}
+
+// ---------------------------------------------------------------- PlantUML
+// 説明用の図 (doc/第二版/plantuml/*.puml) を画像にするための PlantUML (MIT ライセンス版)。
+//   ./gradlew :tool:uml          … com.github.tand0.shogio.linux.Uml で doc/第二版/plantuml の .puml を PNG にする
+//   ./gradlew :tool:uml -PumlDir=フォルダ … フォルダを変える
+//   ./gradlew :tool:copyPlantUml … tool/build/plantuml/plantuml.jar に置く (java -jar plantuml.jar で直接使う場合)
+val plantuml: Configuration = configurations.create("plantuml") {
+    isTransitive = false
+}
+dependencies {
+    implementation(libs.plantuml.mit)
+    plantuml(libs.plantuml.mit)
+}
+tasks.register<Copy>("copyPlantUml") {
+    description = "PlantUML の jar を tool/build/plantuml/plantuml.jar に置く"
+    from(plantuml)
+    into(layout.buildDirectory.dir("plantuml"))
+    rename { "plantuml.jar" }
+}
+tasks.register<JavaExec>("uml") {
+    description = "PlantUML の .puml を PNG にする (com.github.tand0.shogio.linux.Uml)"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.github.tand0.shogio.linux.Uml")
+    jvmArgs("-Djava.awt.headless=true")
+    val dir = providers.gradleProperty("umlDir")
+        .orElse(rootProject.layout.projectDirectory.dir("doc/第二版/plantuml").asFile.absolutePath)
+    argumentProviders.add(CommandLineArgumentProvider { listOf(dir.get()) })
+}
+
+// ---------------------------------------------------------------- A000All
+// A000All は 10 時間以上かかる。実行中に core.jar / tool.jar を作り直すと、
+// まだ読み込んでいないクラスが NoClassDefFoundError になって止まる。
+// そこで、jar を build/runAll/lib にコピーしてから、そのコピーで実行する。
+//   ./gradlew :tool:runAll              … 最初から
+//   ./gradlew :tool:runAll -PallFrom=A003 … A003DBDivide から
+val runAllLib = layout.buildDirectory.dir("runAll/lib")
+val syncRunAllLib = tasks.register<Sync>("syncRunAllLib") {
+    description = "A000All を実行するための jar を build/runAll/lib にコピーする"
+    from(tasks.named("jar"))
+    from(configurations.runtimeClasspath)
+    into(runAllLib)
+}
+tasks.register<JavaExec>("runAll") {
+    description = "jar をコピーしてから A000All を実行する (-PallFrom=A003 で途中から)"
+    dependsOn(syncRunAllLib)
+    classpath = files(runAllLib.map { it.asFileTree.matching { include("*.jar") } })
+    mainClass.set("com.github.tand0.shogio.tool.A000All")
+    workingDir = rootProject.projectDir
+    val from = providers.gradleProperty("allFrom").orElse("")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(from.get()).filter { it.isNotEmpty() } })
 }

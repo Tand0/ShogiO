@@ -17,8 +17,8 @@ android {
         applicationId = "com.github.tand0.shogio"
         minSdk = 35
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.0.5"
+        versionCode = 7
+        versionName = "1.0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -31,6 +31,11 @@ android {
         release {
             optimization {
                 enable = true
+            }
+            // ネイティブコード(LiteRT の .so)のデバッグシンボルを App Bundle に含める
+            // (Play Console の「デバッグ シンボルがアップロードされていません」警告対策)
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
             }
         }
     }
@@ -49,6 +54,9 @@ android {
 }
 
 dependencies {
+    // Android に依存しない共通部分 (engin, util)
+    implementation(project(":core"))
+
     implementation(libs.activity.ktx)
     implementation(libs.appcompat)
     implementation(libs.constraintlayout)
@@ -60,6 +68,8 @@ dependencies {
     // TensorFlow Liteのコアライブラリ
     implementation(libs.litert.main)
     implementation(libs.litert.api)
+    // GPU で推論するためのライブラリ (libLiteRtClGlAccelerator.so)。無いと GPU を指定しても CPU で動く
+    implementation(libs.litert.gpu)
 
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.ext.junit)

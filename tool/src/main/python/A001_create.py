@@ -1,0 +1,940 @@
+"""勝率を推定する model の学習と、Android 用の tflite への変換の共通処理。
+
+model の構造だけが違う A001_create_mobilenetv5.py (MobileNet 系) と A002_create_resnet.py (ResNet 系) から使う。
+  - config.properties の読み込みと、パスの変換 (以前の prop.py)
+  - A005DBWrite が書いた固定長レコードの読み込み (tf.data)
+  - value head (両方の model で同じ出力層)
+  - 学習、保存、tflite への変換、動作確認 (main())
+
+このファイルを実行すると、A002_create_resnet.py の main() を呼ぶ (ResNet 系の model を学習する)。
+
+実行方法 (CLAUDE.md を参照):
+  cd tool/src/main/python
+  wsl -e ../../../../.venv/bin/python A001_create.py
+"""
+import glob
+import json
+import os
+import pathlib
+import re
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import tensorflow as tf
+from jproperties import Properties
+from tensorflow.keras import layers
+from tensorflow.keras import models
+
+# ---------------------------------------------------------------- config.properties (以前の prop.py)
+
+# 設定ファイル。以前はカレントフォルダ (tool/src/main/python) からの相対パスだったが、
+# どこから実行しても読めるように、このファイルの場所を基準にする
+CONFIG_FILE = str(Path(__file__).resolve().parents[4] / "app" / "src" / "main" / "assets" / "config.properties")
+
+configs = None
+
+
+def get_prop(property_name):
+    """ プロパティを取得する """
+    global configs
+    if configs is None:
+        configs = Properties()
+        with open(CONFIG_FILE, "rb") as config_file:
+            configs.load(config_file)
+    result = configs.get(property_name)
+    if result is None:
+        return None
+    return configs.get(property_name).data
+
+
+def to_wsl_path(property_name):
+    """ プロパティを取得し d:// を /mnt/c/ に変換する """
+    win_path = get_prop(property_name)
+    # 最初にある「ドライブレター + : + スラッシュ/バックスラッシュ（1つ以上）」を「/mnt/小文字ドライブレター/」に置換
+    linux_path = re.sub(r'^([a-zA-Z]):[/\\]+', lambda m: f"/mnt/{m.group(1).lower()}/", win_path)
+
+    # 残りのバックスラッシュ（\）をすべてスラッシュ（/）に統一
+    return linux_path.replace('\\', '/')
+
+
+def to_bin_pass(property_name):
+    """ DB用ファイル名をbin用のファイル名に変換する """
+    parent = to_base_pass(property_name)
+    return f"{parent}/bin_{Path(to_wsl_path(property_name)).stem}"
+
+
+def to_dataset_pass(property_name):
+    """ DB用ファイル名をdataset用のファイル名に変換する """
+    parent = to_base_pass(property_name)
+    return f"{parent}/dataset_{Path(to_wsl_path(property_name)).stem}"
+
+
+def to_base_pass(property_name):
+    """ ファイルから親のフォルダだけ取り出す """
+    return f"{Path(to_wsl_path(property_name)).parent}"
+
+
+# ---------------------------------------------------------------- 学習データ (A005DBWrite の固定長レコード)
+
+# A005DBWrite が出力するファイル (bin_元の名前 フォルダの中)
+#   train_0000000.gz ... : 学習用の局面
+#   val_0000000.gz ...   : 推定用 (検証用) の局面 (Java 側で局面のキーのハッシュ値で約 5% を選んである)
+#   count.json           : レコードの大きさ、チャネル数、件数
+# 1 レコード (1 局面) は little endian で、入力 (float16、9 x 9 x channel_max)、教師信号 (float32)、学習の重み (float32) の順
+#   入力を float16 にすると、gzip の展開が速くなり、ファイルも小さくなる (入力の誤差は 0.0003 未満)
+SPLIT_TRAINING = "train"  # 学習用
+SPLIT_VALIDATION = "val"  # 推定用 (検証用)
+SPLIT_ALL = "all"         # 両方
+COUNT_FILE = "count.json"
+
+# レコードの入力の型 (A005DBWrite.INPUT_DTYPE と同じ) と、1 つの値の大きさ (バイト)
+INPUT_DTYPE = "float16"
+INPUT_VALUE_BYTES = 2
+
+
+def input_bytes(channel_max: int) -> int:
+    """1 レコードのうち、入力 (9 x 9 x channel_max の float16) の大きさ (バイト) を返す。"""
+    return 9 * 9 * channel_max * INPUT_VALUE_BYTES
+
+# FixedLengthRecordDataset の読み込みバッファ (バイト)
+RECORD_READ_BUFFER = 1024 * 1024
+
+# 同時に読むファイル数の上限
+INTERLEAVE_FILES = 8
+
+# 学習用の dataset で、まとめて混ぜる局面数 (かたまりの大きさ)。1 の場合は 1 局面ずつ混ぜる。
+# 1 より大きくすると、ファイルの中で続いている TRAIN_CHUNK 局面をかたまりにしてから混ぜるので読み込みが速い
+# (2026-12-12 の計測: 1 で 7.0 万局面/秒、8 で 20.4 万、32 で 32.8 万)。
+# ただし、精度 (val_loss) が変わらないかはまだ確かめていないので、1 局面ずつ混ぜる 1 にしてある。
+# 学習のバッチの大きさは、この値で割り切れること
+TRAIN_CHUNK = 1
+
+
+def load_count(app_name: str, channel_max: int) -> dict:
+    """A005DBWrite が書いた count.json を読み、レコードの大きさとチャネル数を確かめる。
+
+    Args:
+        app_name: config.properties のプロパティ名 (例: "app.db.total")。
+        channel_max: 入力のチャネル数 (app.channel.max の値)。
+
+    Returns:
+        count.json の中身 (record_bytes, channel_max, train, val)。
+
+    Raises:
+        FileNotFoundError: count.json が無い場合 (A005DBWrite がまだ終わっていない)。
+        ValueError: チャネル数かレコードの大きさが合わない場合。
+    """
+    count_name = f"{to_bin_pass(app_name)}/{COUNT_FILE}"
+    if not pathlib.Path(count_name).exists():
+        raise FileNotFoundError(f"{count_name} がありません。先に A005DBWrite を最後まで実行してください")
+    with open(count_name, "r", encoding="utf-8") as f:
+        count = json.load(f)
+    if count["channel_max"] != channel_max:
+        raise ValueError(f"チャネル数が違います: {count_name}={count['channel_max']}, app.channel.max={channel_max}")
+    expected = input_bytes(channel_max) + 4 + 4
+    if count["record_bytes"] != expected or count.get("input_dtype") != INPUT_DTYPE:
+        raise ValueError(
+            f"レコードの形式が違います: {count_name} の record_bytes={count['record_bytes']}, "
+            f"input_dtype={count.get('input_dtype', 'float32')} (期待値 {expected}, {INPUT_DTYPE})。"
+            f"古い形式のファイルなので、A005DBWrite を実行して作り直してください")
+    return count
+
+
+def record_dataset(app_name: str, split: str, record_bytes: int, shuffle_files: bool = False,
+                   chunk: int = 1) -> tf.data.Dataset:
+    """A005DBWrite が書いたファイルを、1 局面ずつのバイト列 (tf.string) の dataset にする。
+
+    バイト列のまま shuffle や batch をしてから parse_batch() で数値にすると速い。
+
+    Args:
+        app_name: config.properties のプロパティ名 (例: "app.db.total")。
+        split: SPLIT_TRAINING、SPLIT_VALIDATION、SPLIT_ALL のどれか。
+        record_bytes: 1 レコードの大きさ (load_count() の値)。
+        shuffle_files: True の場合は、ファイルの順番を毎回シャッフルし、
+            複数のファイルから順不同で読む (学習用)。False の場合は毎回同じ順番 (推定用)。
+        chunk: 1 より大きい場合は、同じファイルの中で続いている chunk 局面を 1 つの要素にする
+            (ファイルの最後の chunk 局面に満たない端数は使わない)。
+
+    Returns:
+        chunk が 1 の場合は 1 局面分のバイト列 (形状 ()、tf.string) の dataset。
+        1 より大きい場合は chunk 局面分のバイト列 (形状 (chunk,)、tf.string) の dataset。
+
+    Raises:
+        ValueError: split の値が不正な場合。
+    """
+    if split == SPLIT_ALL:
+        prefixes = [SPLIT_TRAINING, SPLIT_VALIDATION]
+    elif split in (SPLIT_TRAINING, SPLIT_VALIDATION):
+        prefixes = [split]
+    else:
+        raise ValueError(f"split が不正です: {split}")
+    bin_name = to_bin_pass(app_name)
+    files = sorted(f for p in prefixes for f in glob.glob(f"{bin_name}/{p}_*.gz"))
+    print(f"record dataset {app_name} {split}: {len(files)} ファイル")
+    if not files:
+        return tf.data.Dataset.from_tensor_slices(tf.constant([], dtype=tf.string))
+    dataset = tf.data.Dataset.from_tensor_slices(files)
+    if shuffle_files:
+        dataset = dataset.shuffle(len(files), reshuffle_each_iteration=True)
+    @tf.autograph.experimental.do_not_convert  # 制御構文が無いので AutoGraph の変換は不要 (警告が出るため)
+    def read_file(f):
+        records = tf.data.FixedLengthRecordDataset(
+            f, record_bytes, compression_type="GZIP", buffer_size=RECORD_READ_BUFFER)
+        if chunk > 1:
+            records = records.batch(chunk, drop_remainder=True)
+        return records
+
+    return dataset.interleave(
+        read_file,
+        cycle_length=min(INTERLEAVE_FILES, len(files)),
+        num_parallel_calls=tf.data.AUTOTUNE,
+        deterministic=not shuffle_files)
+
+
+# batch にしたバイト列を (入力, 教師信号, 重み) にする関数の型 (make_parse_batch() が返す)
+ParseBatch = Callable[[tf.Tensor], tuple[tf.Tensor, tf.Tensor, tf.Tensor]]
+
+
+def make_parse_batch(channel_max: int) -> ParseBatch:
+    """batch にしたバイト列を (入力, 教師信号, 重み) にする関数を作る。
+
+    Args:
+        channel_max: 入力のチャネル数。
+
+    Returns:
+        バイト列 (形状 (バッチ,)) を受け取り、
+        入力 (バッチ, 9, 9, channel_max)、教師信号 (バッチ, 1)、重み (バッチ,) の float32 を返す関数。
+    """
+    size = input_bytes(channel_max)
+
+    def parse_batch(raw: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor, tf.Tensor]:
+        # 入力 (float16) を float32 にする (mixed_float16 の場合は、model の中で float16 に戻る)
+        x = tf.io.decode_raw(tf.strings.substr(raw, 0, size), tf.float16, little_endian=True)
+        x = tf.reshape(tf.cast(x, tf.float32), (-1, 9, 9, channel_max))  # 添字の順は [x, y, チャネル]
+        # 教師信号と重み (float32)
+        tail = tf.io.decode_raw(tf.strings.substr(raw, size, 8), tf.float32, little_endian=True)  # (バッチ, 2)
+        y = tail[:, 0:1]
+        w = tail[:, 1]
+        return x, y, w
+    return parse_batch
+
+
+
+
+def training_dataset(app_names: list, weights: list, record_bytes: int, batch_size: int,
+                     buffer_size: int, parse_batch: ParseBatch, chunk: int = TRAIN_CHUNK) -> tf.data.Dataset:
+    """学習用の dataset (無限に繰り返す) を作る。
+
+    それぞれの app_name の学習用のファイルを chunk 局面のかたまりで読み、かたまりのまま
+    shuffle して、weights の割合で混ぜてから batch_size 局面のバッチにする。
+    1 局面ずつ混ぜるより、要素の数が 1/chunk になるので読み込みが速い。
+    shuffle のバッファは buffer_size 局面分 (buffer_size // chunk 個のかたまり) なので、
+    メモリの使用量は chunk に関係なく 1 局面の大きさ x buffer_size x len(app_names) になる。
+
+    Args:
+        app_names: config.properties のプロパティ名の一覧 (例: ["app.db.total", "app.db.remain"])。
+        weights: app_names のそれぞれから取る割合 (app_names と同じ数)。
+        record_bytes: 1 レコードの大きさ (load_count() の値)。
+        batch_size: 1 バッチの局面数。chunk で割り切れること。
+        buffer_size: shuffle のバッファの局面数 (1 つの app_name あたり)。
+        parse_batch: make_parse_batch() で作った関数。
+        chunk: かたまりの局面数。1 の場合は 1 局面ずつ混ぜる。
+
+    Returns:
+        (入力, 教師信号, 重み) のバッチの dataset。
+
+    Raises:
+        ValueError: batch_size が chunk で割り切れない場合や、app_names と weights の数が違う場合。
+    """
+    if batch_size % chunk != 0:
+        raise ValueError(f"batch_size ({batch_size}) は chunk ({chunk}) で割り切れる必要があります")
+    if len(app_names) != len(weights):
+        raise ValueError("app_names と weights の数が違います")
+    chunk_buffer = max(1, buffer_size // chunk)
+    datasets = []
+    for app_name in app_names:
+        dataset = record_dataset(app_name, SPLIT_TRAINING, record_bytes, shuffle_files=True, chunk=chunk)
+        datasets.append(dataset.shuffle(chunk_buffer, reshuffle_each_iteration=True).repeat())
+    if len(datasets) == 1:
+        dataset = datasets[0]
+    else:
+        dataset = tf.data.Dataset.sample_from_datasets(
+            datasets=datasets, weights=weights, stop_on_empty_dataset=False)
+    #
+    # かたまりのまま batch にして (形状 (batch_size // chunk, chunk))、1 次元にしてから数値にする
+    dataset = dataset.batch(batch_size // chunk, drop_remainder=True)
+
+    @tf.autograph.experimental.do_not_convert
+    def parse_chunks(raw):
+        return parse_batch(tf.reshape(raw, [-1]))
+    dataset = dataset.map(parse_chunks, num_parallel_calls=tf.data.AUTOTUNE)
+    return dataset.prefetch(tf.data.AUTOTUNE)
+
+
+class TimeBasedCheckpoint(tf.keras.callbacks.Callback):
+    """一定時間が経過するたびに、epoch の終わりで model を保存するコールバック。
+
+    Attributes:
+        save_dir: 保存先のフォルダ。
+        interval_seconds: 保存する間隔 (秒)。
+        last_saved_time: 最後に保存した時刻 (time.time() の値)。訓練開始前は None。
+    """
+    def __init__(self, save_dir, interval_minutes=120):
+        """コンストラクタ。保存先のフォルダが無ければ作る。
+
+        Args:
+            save_dir: 保存先のフォルダ。
+            interval_minutes: 保存する間隔 (分)。
+        """
+        super().__init__()
+        self.save_dir = save_dir
+        self.interval_seconds = interval_minutes * 60
+        self.last_saved_time = None
+        #
+        # 保存先ディレクトリの作成
+        os.makedirs(save_dir, exist_ok=True)
+
+    def on_train_begin(self, logs=None):
+        """訓練の開始時に呼ばれ、保存の基準時刻を今にする。
+
+        Args:
+            logs: Keras から渡される指標 (使わない)。
+        """
+        del logs  # 使わない (Keras から渡されるので引数は残す)
+        # 訓練開始時を最初の基準時間にする
+        self.last_saved_time = time.time()
+
+    def on_epoch_end(self, epoch, logs=None):
+        """epoch の終わりに呼ばれ、前回の保存から一定時間が経っていれば保存する。
+
+        保存するファイル名は model_time_checkpoint_epoch_{epoch + 1}.keras。
+
+        Args:
+            epoch: 終わった epoch の番号 (0 始まり)。
+            logs: Keras から渡される指標 (使わない)。
+        """
+        del logs  # 使わない (Keras から渡されるので引数は残す)
+        current_time = time.time()
+        elapsed_since_last_save = current_time - self.last_saved_time
+
+        # 設定した時間（秒）が経過しているかチェック
+        if elapsed_since_last_save >= self.interval_seconds:
+            # 経過分数を計算
+            total_elapsed_minutes = int((current_time - self.last_saved_time) / 60)
+            #
+            # ファイル名にエポック数を含めて保存
+            filepath = os.path.join(
+                self.save_dir,
+                f"model_time_checkpoint_epoch_{epoch + 1:02d}.keras")
+            #
+            # model の保存を実行
+            self.model.save(filepath)
+            print(f"\n[時間経過保存] 約 {total_elapsed_minutes} 分が経過した: {filepath}")
+            #
+            # 基準時間を更新
+            self.last_saved_time = current_time
+
+
+# ---------------------------------------------------------------- value head (両方の model で同じ出力層)
+
+# value head で 1x1 の畳み込みで絞るチャネル数 (Flatten 後は 81 x この値)
+VALUE_HEAD_CHANNELS = 4
+
+# value head の中間の Dense のユニット数
+VALUE_HEAD_UNITS = 256
+
+
+def value_head(x, num_classes: int):
+    """胴体 (特徴を取り出す部分) の出力から、0.0～1.0 の勝率を出す出力層を付ける。
+
+    GlobalAveragePooling は 81 マスの平均を取るので「どのマスに何があるか」が消える。
+    1x1 の畳み込みでチャネルを絞ってから Flatten し、マスごとの特徴を Dense に渡す。
+    学習不足 (学習と推定用の損失の差が小さい) なので Dropout は使わない。
+
+    Args:
+        x: 胴体の出力のテンソル (形状は (バッチ, 9, 9, チャネル))。
+        num_classes: 出力の数。勝率だけを出力する場合は 1。
+
+    Returns:
+        sigmoid を通した出力のテンソル (float32)。
+    """
+    x = layers.Conv2D(VALUE_HEAD_CHANNELS, kernel_size=1, padding='same', use_bias=False,
+                      kernel_initializer='he_normal')(x)
+    x = layers.BatchNormalization()(x)
+    x = layers.Activation(tf.keras.activations.hard_swish)(x)
+    x = layers.Flatten()(x)  # 9 x 9 x VALUE_HEAD_CHANNELS
+    x = layers.Dense(VALUE_HEAD_UNITS, activation='relu', kernel_initializer='he_normal')(x)
+    #
+    # 最後の Dense と sigmoid は float32 で計算する
+    # (mixed_float16 で学習する場合に、0 や 1 に近い勝率と損失の計算の精度を落とさないため。
+    #  float32 で学習する場合は何も変わらない)
+    x = layers.Dense(
+        num_classes,
+        activation=None,
+        kernel_initializer='glorot_uniform',
+        dtype='float32')(x)
+    # sigmoid で結果を 0.0～1.0 にする
+    return layers.Activation('sigmoid', dtype='float32')(x)
+
+
+# ---------------------------------------------------------------- 学習、保存、変換
+
+def create_png(history_name_base):
+    """
+    history情報を元に png を生成する
+    :return: なし
+    """
+    history_name = f"{history_name_base}.json"
+    history_png = f"{history_name_base}.png"
+    lr = "learning_rate"
+    #
+    with open(history_name, 'r') as f: history_dict = json.load(f)
+    #
+    # グラフの描画
+    #  dpi=100 の場合、figsize=(10, 5) は 1000ピクセル × 500ピクセル
+    fig = plt.figure(dpi=100, figsize=(10, 5))
+    if lr in history_dict:
+        ax1 = fig.add_subplot(1, 1, 1)
+    else:
+        print("history_dict not found!")
+        return
+    #
+    styles = ['bo-', 'ro-', 'co-', 'mo-', 'yo-', 'ko-', 'wo-']
+    i = 0
+    # 損失関数を表示
+    for k,v in history_dict.items():
+        if k == lr:
+            continue
+        epochs = range(1, len(v) + 1)
+        plt.plot(epochs, v, styles[i], label=k)
+        i = (i + 1) % len(styles)
+    plt.legend()
+    plt.xlabel('Epochs')
+    plt.ylabel('Loss')
+    #
+    # learning_rate があれば表示
+    k = lr
+    v = history_dict[k]
+    if v is not None:
+        # 2つ目のY軸を作成（X軸を共有し、目盛りを右側にする）
+        ax2 = ax1.twinx()
+        #
+        epochs = range(1, len(v) + 1)
+        ax2.plot(epochs, v, 'go-', label=k)
+        ax2.legend()
+    #
+    plt.savefig(history_png)
+
+
+# まとめて推論する Android 用 model (model_batch.tflite) の 1 回の推論の局面数。
+# PC の CPU (4 スレッド) で測ると、8 局面で 1 局面あたりの時間が約 0.6 倍になり、それより大きくしても速くならなかった
+INFERENCE_BATCH_SIZE = 8
+
+# 学習を混合精度 (mixed_float16) で行うか。
+# Tensor Core のある GPU (RTX 20 シリーズ以降など) で学習が速くなる。CPU で学習する場合は False にする。
+# どちらの場合も、Android 用の tflite は float32 の model に作り直してから変換する
+USE_MIXED_PRECISION = True
+
+
+def get_compute_policy(model: models.Model) -> str:
+    """model の中間の層の dtype policy の名前を返す (出力の層は float32 にしてあるので見ない)。
+
+    Args:
+        model: 調べる model。
+
+    Returns:
+        最初の Conv2D の dtype policy の名前 ("mixed_float16" や "float32")。
+    """
+    for layer in model.layers:
+        if isinstance(layer, layers.Conv2D):
+            return layer.dtype_policy.name
+    return tf.keras.mixed_precision.global_policy().name
+
+
+def is_dataset_newer(app_name: str, path: str) -> bool:
+    """学習データ (A005DBWrite が作る bin_ フォルダ) が、指定したファイルより新しいか。
+
+    フォルダの更新時刻と、A005DBWrite が最後に書く件数のファイル (count.json) の更新時刻の、
+    新しい方を学習データの時刻とする
+    (フォルダの時刻は、中のファイルを上書きしただけでは変わらないため)。
+
+    Args:
+        app_name: 学習データのプロパティ名 ("app.db.total" など)。
+        path: 比べるファイル (model.tflite など)。
+
+    Returns:
+        学習データの方が新しい場合は True。どちらかが無い場合は False。
+    """
+    bin_dir = pathlib.Path(to_bin_pass(app_name))
+    target = pathlib.Path(path)
+    if not bin_dir.exists() or not target.exists():
+        return False
+    dataset_time = bin_dir.stat().st_mtime
+    count_file = bin_dir / COUNT_FILE
+    if count_file.exists():
+        dataset_time = max(dataset_time, count_file.stat().st_mtime)
+    newer = target.stat().st_mtime < dataset_time
+    if newer:
+        print(f"学習データ {bin_dir} が {target} より新しいので学習します")
+    return newer
+
+
+def rebuild_with_policy(model: models.Model, policy_name: str,
+                        input_shape: tuple[int, int, int],
+                        build_fn) -> models.Model:
+    """同じ構造の model を指定した dtype policy で作り直し、重みを移す。
+
+    mixed_float16 でも重み (変数) は float32 で持っているので、そのまま移せる。
+    build_fn で作った model と同じ構造であること
+    (層の順番と重みの形が違う場合は set_weights() が ValueError を出す)。
+
+    Args:
+        model: 重みを取り出す model。
+        policy_name: 作り直す model の dtype policy ("float32" や "mixed_float16")。
+        input_shape: 入力の形状 (9, 9, channel_max)。
+        build_fn: model を作る関数 (input_shape と num_classes を受け取る)。
+
+    Returns:
+        作り直した model (compile はしていない)。
+    """
+    old_policy = tf.keras.mixed_precision.global_policy()
+    tf.keras.mixed_precision.set_global_policy(policy_name)
+    try:
+        new_model = build_fn(input_shape=input_shape, num_classes=1)
+    finally:
+        tf.keras.mixed_precision.set_global_policy(old_policy)
+    new_model.set_weights(model.get_weights())
+    return new_model
+
+
+def fixed_batch_model(model: models.Model, input_shape: tuple[int, int, int],
+                      batch_size: int) -> models.Model:
+    """入力のバッチの大きさを固定した model を作る (重みは model と共有する)。
+
+    バッチの大きさが決まっていないと、tflite に SHAPE / STRIDED_SLICE / PACK などの
+    形を計算する処理が残り、Android の CPU (XNNPACK) や GPU で高速化されない処理が出る。
+
+    Args:
+        model: 元の model。
+        input_shape: 入力の形状 (9, 9, channel_max)。
+        batch_size: 1 回の推論の局面数。
+
+    Returns:
+        バッチの大きさを固定した model。
+    """
+    fixed_input = tf.keras.Input(shape=input_shape, batch_size=batch_size, dtype=tf.float32)
+    return models.Model(inputs=fixed_input, outputs=model(fixed_input))
+
+
+def export_android_models(float_model: models.Model, input_shape: tuple[int, int, int],
+                          single_path: str, batch_path: str) -> None:
+    """Android 用の 2 つの tflite を作る。
+
+    - single_path: 1 局面ずつ推論する model (バッチの大きさを 1 に固定する)
+    - batch_path: INFERENCE_BATCH_SIZE 局面まとめて推論する model。
+      Android 側 (TFLiteManager) は、推論する局面が多いときだけこちらを使う
+
+    重みは同じなので、どちらも同じ値を返す。
+
+    Args:
+        float_model: float32 で計算する model。
+        input_shape: 入力の形状 (9, 9, channel_max)。
+        single_path: 1 局面ずつ推論する tflite の保存先。
+        batch_path: まとめて推論する tflite の保存先。
+    """
+    convert_to_tflite(fixed_batch_model(float_model, input_shape, 1), single_path)
+    convert_to_tflite(fixed_batch_model(float_model, input_shape, INFERENCE_BATCH_SIZE), batch_path)
+
+
+def convert_to_tflite(model: models.Model, path: str) -> None:
+    """Keras の model を Android 用の tflite に変換して保存する。
+
+    Args:
+        model: 変換する model。
+        path: 保存先のファイル名。
+    """
+    # コンバーターの初期化（SavedModelやKeras model から）
+    converter = tf.lite.TFLiteConverter.from_keras_model(model)
+    #
+    # サポートする演算子のセットにSELECT_TF_OPSを追加。
+    # TFLiteでサポートされていないTensorFlow演算子を
+    # model に含めたい場合、変換設定に
+    # tf.lite.OpsSet.SELECT_TF_OPS を追加します。
+    # これにより、AndroidやiOSなどの環境で
+    # TensorFlowの演算子を実行できるようになります
+    # エラーが出ない限り変更しないこと。
+    converter.target_spec.supported_ops = [
+        tf.lite.OpsSet.TFLITE_BUILTINS
+        # tf.lite.OpsSet.SELECT_TF_OPS  # エラーが出たら停止
+    ]
+    #
+    # 重みを float16 で保存する (ファイルが約半分になる)。
+    # 計算は float32 のままで、読み込むときに重みを float32 に戻す (DEQUANTIZE)。
+    # GPU はもともと FP16 で計算しているので、精度はほとんど変わらない
+    converter.optimizations = [tf.lite.Optimize.DEFAULT]
+    converter.target_spec.supported_types = [tf.float16]
+    #
+    # カスタムオプは使わない
+    converter.allow_custom_ops = False
+    #
+    # 新しいMLIRベースのコンバーターを使う
+    converter.experimental_new_converter = True
+    #
+    # 実行中に値が変わる変数（tf.Variable）を、変数のままモデルに残す。
+    # ふつうの推論だけなら気にしなくてよい。
+    converter.experimental_enable_resource_variables = False
+    #
+    # 変換処理の本題
+    tflite_model = converter.convert()
+    #
+    # android用に .tflite ファイルとして保存
+    with open(path, 'wb') as f:
+        f.write(tflite_model)
+    print(f"Android用を {path} に保存")
+
+
+def main(build_fn, result_dir=None):
+    """メイン処理。学習、Android 用 model への変換と動作確認を行う。
+
+    Args:
+        build_fn: model を作る関数 (input_shape と num_classes を受け取る)。
+            build_mobile_net_v5_regression (A001_create_mobilenetv5.py) や
+            build_resnet_regression (A002_create_resnet.py) を渡す。
+        result_dir: model.keras、model.tflite、history などを置くフォルダ。
+            None の場合は app.db.eval のフォルダ。
+
+    1. A005DBWrite が書いた bin フォルダの固定長レコード (estimate, total, remain) を
+       tf.data.FixedLengthRecordDataset で直接読む。
+       学習用と推定用 (検証用) は Java 側で局面のキーのハッシュ値で分けてある (推定用は約 5%)。
+    2. 学習用の total と remain を混ぜた dataset で学習し、
+       推定用の dataset で毎 epoch の val_loss を出す。
+       早期終了と学習率の調整は val_loss で判断する
+       (model.keras と model.tflite の両方がある場合は学習しない)。
+    3. model を model.keras と SavedModel で保存し、model.tflite (1 局面ずつ) と
+       model_batch.tflite (INFERENCE_BATCH_SIZE 局面まとめて) に変換する。
+    4. estimate の局面 (初期局面から数手) で推論し、教師信号と並べて表示する。
+    """
+    #
+    # ベースのフォルダを決める
+    dataset_estimate_app_name = "app.db.estimate"
+    dataset_app_name = "app.db.total"
+    dataset_remain_name = "app.db.remain"
+    #
+    channel_max = int(get_prop("app.channel.max"))
+    base_dir = to_base_pass("app.db.eval") if result_dir is None else result_dir
+    os.makedirs(base_dir, exist_ok=True)
+    model_name = f"{base_dir}/model.keras"
+    model_name_savedmodel = f"{base_dir}/model_savedmodel"
+    check_point = f"{base_dir}/time_checkpoints"
+    android_model_name = f"{base_dir}/model.tflite"
+    android_batch_model_name = f"{base_dir}/model_batch.tflite"
+    history_name_base = f"{base_dir}/history"
+    #
+    # batch_size は 1024 が最適 (2026-12-12 に ResNet 10x64、RTX 4060、820 万局面で測定。学習率は平方根で合わせた)
+    #   512: 2.9 万局面/秒、val_loss 0.1974 / 1024: 3.3 万局面/秒、0.1974
+    #   2048: 3.4 万局面/秒、0.1978 / 4096: 1.7 万局面/秒、0.1984
+    #   2048 以上は速くならず (読み込みが約 5.5 万局面/秒で頭打ち)、精度が少し落ちる
+    batch_size = 1024
+    #
+    # buffer_size は batch_size より大きくする必要がある
+    # (バイト列のまま shuffle するので、1 局面 約 7KB (入力は float16) x この値 のメモリを
+    #  total と remain の 2 つ分使う。10000 なら合計約 140MB)
+    # 読み込みの速さは 3000～30000 で変わらないので、混ざり具合を良くするためにバッチの約 10 倍にする
+    buffer_size = 10000
+    #
+    # 残す側のレートをどの程度取るか？
+    remain_rate = 0.2
+    #
+    # 件数とレコードの大きさ (A005DBWrite の count.json)
+    count_total = load_count(dataset_app_name, channel_max)
+    count_remain = load_count(dataset_remain_name, channel_max)
+    count_estimate = load_count(dataset_estimate_app_name, channel_max)
+    record_bytes = count_total["record_bytes"]
+    parse_batch = make_parse_batch(channel_max)
+    #
+    # データの個数
+    val_dataset_size = count_total["val"]
+    val_remains_size = count_remain["val"]
+    train_dataset_size = count_total["train"]
+    train_remains_size = count_remain["train"]
+    if (val_dataset_size <= 0) or (train_dataset_size <= 0):
+        raise ValueError(f"データが足りません: train={train_dataset_size}, val={val_dataset_size}")
+    steps_per_epoch = int((train_dataset_size + train_remains_size * remain_rate) / batch_size)
+    rate =  train_dataset_size / (train_dataset_size + train_remains_size * remain_rate)
+    print(f"学習用の件数: total={train_dataset_size:,}, remain={train_remains_size:,}, step_per_epoch={steps_per_epoch:,}, rate={rate}")
+    #
+    # 推定用は、学習用と同じ割合 (remain は remain_rate だけ) になるように混ぜる。
+    # 毎 epoch 同じ局面で評価するので、シャッフルしない
+    val_remains_used = int(val_remains_size * remain_rate)
+    val_dataset = record_dataset(dataset_app_name, SPLIT_VALIDATION, record_bytes)
+    val_remains = record_dataset(dataset_remain_name, SPLIT_VALIDATION, record_bytes)
+    val_dataset = val_dataset.concatenate(val_remains.take(val_remains_used))
+    val_dataset = val_dataset.batch(batch_size).map(parse_batch).prefetch(tf.data.AUTOTUNE)
+    print(f"推定用の件数: total={val_dataset_size:,}, remain={val_remains_used:,} (全 {val_remains_size:,} 件のうち)")
+    #
+    # 無限リピート＆バッファシャッフル状態にする (推定用の局面は別のファイルなので入らない)
+    # ファイルの中は A005DBWrite が ORDER BY RANDOM() で書いたのでばらばらの順になっている。
+    # さらにファイルの順番のシャッフルと、複数ファイルからの同時読み込みと、
+    # TRAIN_CHUNK 局面のかたまりでの shuffle で混ぜ、total と remain を rate の割合で混ぜる
+    if train_remains_size > 0:
+        loaded_dataset = training_dataset(
+            [dataset_app_name, dataset_remain_name], [rate, 1 - rate],
+            record_bytes, batch_size, buffer_size, parse_batch)
+    else:
+        loaded_dataset = training_dataset(
+            [dataset_app_name], [1.0], record_bytes, batch_size, buffer_size, parse_batch)
+    #
+    print(f"変化したdatasetの型:{loaded_dataset.element_spec}")
+    #
+    # データが正しいか確認する
+    for x_batch, y_batch, w_batch in loaded_dataset:
+        loop_pos = 0
+        # バッチ内の各要素を1件ずつ表示
+        for x, y, w in zip(x_batch, y_batch, w_batch):
+            print("teacher:", y.numpy().item())  # 正解ラベル
+            print("weight:", w.numpy().item())   # 学習の重み
+            print_batch_data(channel_max, x)     # 盤面
+            print("")
+            loop_pos = loop_pos + 1
+            if 3 <= loop_pos:
+                # 3件表示したら終了
+                break
+        # バッチ１個表示したら終了
+        break
+    #
+    # 混合精度ポリシー
+    #   TensorFlowでは、model を構築する前にグローバルなポリシー
+    #   を設定するだけで、内部のレイヤーが自動的に mixed_float16
+    #   で実行されるようになります。
+    #   float16の場合 約6.10 × 10^-5
+    #   float32の場合 約1.18 * 10^-38
+    #   重み (変数) は float32 のままで、計算だけが float16 になる。
+    #   出力の層は value_head() で float32 にしてある。
+    #   損失のスケーリング (LossScaleOptimizer) は compile() が自動で入れる。
+    # ※ LiteRT は FP16 を嫌うため、tflite に変換する前に float32 の model を作り直す
+    #   (rebuild_with_policy() を参照)
+    input_shape = (9, 9, channel_max)  # 入力サイズ: [縦9, 横9, channel_max チャンネル]
+    training_policy = 'mixed_float16' if USE_MIXED_PRECISION else 'float32'
+    tf.keras.mixed_precision.set_global_policy(training_policy)
+    print(f"学習の dtype policy: {training_policy}")
+    #
+    #
+    if pathlib.Path(model_name).exists():
+        #
+        # model のファイルが存在するなら、それを使う
+        model_3d = tf.keras.models.load_model(
+            model_name, safe_mode=False)
+        #
+        # model.keras にはレイヤーごとの dtype policy も保存されているので、
+        # 学習の policy と違う場合 (float32 で学習した model を mixed_float16 で続きから学習する場合など) は
+        # 作り直して重みを移す
+        if get_compute_policy(model_3d) != training_policy:
+            print(f"model の dtype policy ({get_compute_policy(model_3d)}) を {training_policy} にします")
+            model_3d = rebuild_with_policy(model_3d, training_policy, input_shape, build_fn)
+    else:
+        #
+        # model の作成
+        model_3d = build_fn(
+            input_shape=input_shape,
+            #
+            # 出力サイズ
+            num_classes=1)
+    #
+    # 構造の確認
+    model_3d.summary()
+    #
+    # x分に１回自動保存します
+    interval_minutes = 60 * 3
+    #
+    # 最大繰り返し数
+    epochs = 1000
+    #
+    # 変化がなくなったら精度を上げる
+    learning_rate_adamw = 1e-3   # 学習率(def: 0.001)
+    weight_decay        = 1e-3   # 重み減衰 (Keras の AdamW は 学習率 x この値 で減衰する)
+    learning_rate_last  = 1e-6   # 学習率の最低値
+    #
+    # 時間による自動保存 コールバックの定義
+    time_checkpoint_cb = TimeBasedCheckpoint(
+        save_dir=check_point,    # チェックポイントのセーブ先
+        interval_minutes=interval_minutes  # x分に１回自動保存します
+    )
+    #
+    # 推定用データの損失が最も良い model を保存するコールバックの定義
+    # (途中で止めてもベストの model が残る)
+    best_checkpoint_cb = tf.keras.callbacks.ModelCheckpoint(
+        filepath=os.path.join(check_point, "model_best.keras"),
+        monitor='val_loss',   # 監視する指標 (推定用データの損失)
+        mode='min',           # 損失なので小さいほど良い
+        save_best_only=True,  # 最も良くなった時だけ保存する
+        verbose=1)            # 保存したタイミングでメッセージ表示
+    #
+    # 学習しなくなったら止めるコールバックの定義
+    early_stopping = tf.keras.callbacks.EarlyStopping(
+        monitor='val_loss',        # 監視する指標 (推定用データの損失)
+        patience=5,                # 変化がなくなってから何エポック待つか
+        mode='min',                # 損失なので、値が「減少」しなくなった時を検知
+        verbose=1,                 # 早期終了したタイミングでのみメッセージ表示
+        restore_best_weights=True  # True なら最も成績が良かった時のみ反映
+    )
+    #
+    # 学習しなくなったら学習率を下げるコールバック定義
+    reduce_lr = tf.keras.callbacks.ReduceLROnPlateau(
+        monitor='val_loss', # 監視する評価値 (推定用データの損失)
+        factor=0.5,     # 学習率を掛ける値。0.5で半減、0.1で1割
+        patience=2,     # 変化がなくなってから何エポック待つか
+        verbose=1,      # 学習しなくなったタイミングでのみメッセージ表示
+        min_lr=learning_rate_last # 学習率の最小値
+    )
+    #
+    # モデルが存在 する 場合でかつandroid用のmodelが存在 する 場合 ⇒ 学習しない
+    #   (ただし、学習データ (bin_mytable_total) が android用のmodel より新しい場合は学習する)
+    # モデルが存在しない場合でかつandroid用のmodelが存在 する 場合 ⇒ 学習
+    # モデルが存在 する 場合でかつandroid用のmodelが存在しない場合 ⇒ 学習
+    # モデルが存在しない場合でかつandroid用のmodelが存在しない場合 ⇒ 学習
+    if (not pathlib.Path(model_name).exists() or not pathlib.Path(android_model_name).exists()
+            or is_dataset_newer(dataset_app_name, android_model_name)):
+        print(f"学習を開始しました")
+        #
+        # 最適化アルゴリズムの指定
+        #    Adam: Adaptive Moment Estimation
+        #    AdamW: + Weight Decay
+        #    SGD: 確率的勾配降下法
+        opt_adamw = tf.keras.optimizers.AdamW(
+            learning_rate=learning_rate_adamw, # 学習率の指定
+            weight_decay=weight_decay)   # 重み減衰
+        #
+        # BatchNormalization の gamma/beta とバイアスには重み減衰を掛けない
+        # (optimizer が build される前 = fit() の前に呼ぶ必要がある)
+        opt_adamw.exclude_from_weight_decay(var_names=["gamma", "beta", "bias"])
+        #
+        #
+        # model の訓練方法の指定
+        model_3d.compile(
+            #
+            # 最適化アルゴリズム
+            optimizer=opt_adamw,
+            #
+            # 損失関数
+            #   binary_crossentropy,
+            #   categorical_crossentropy,
+            #   accuracy: 正解率
+            #   mae: 平均絶対誤差
+            #   mse: 平均二乗誤差
+            #   losses.Huber: 外れ値の影響を受けにくい、
+            #     扱いやすい損失関数外れ値が多い場合
+            #     delta=5〜10 が最も安定する。
+            #     ⇒結果は0.0から1.0の間なので0.3に変更した。
+            # 出力は sigmoid の勝率なので、交差エントロピーにする。
+            # 教師信号は 0.0～1.0 の勝率 (ソフトラベル) のまま使える。
+            # 0 や 1 に近い教師信号でも勾配が消えにくく、勝率として較正された値になる。
+            # dataset の 3 番目の要素 (学習の重み) が sample_weight として掛かる
+            loss=tf.keras.losses.BinaryCrossentropy(),
+            # 評価指標 (重み付き)
+            weighted_metrics=['mse', 'mae']
+        )
+        history = model_3d.fit(
+            loaded_dataset,    # 学習用データ
+            validation_data=val_dataset,  # 推定用データ (毎 epoch の val_loss を出す)
+            epochs=epochs,    # 最大繰り返し数
+            callbacks=[
+                time_checkpoint_cb, # 時間による自動保存
+                best_checkpoint_cb, # 推定用データの損失が最も良い model を保存
+                early_stopping,     # 学習しなくなったら止める
+                reduce_lr],         # 学習が進まないなときに学習率を下げる
+            steps_per_epoch=steps_per_epoch)  # 1 epoch あたりのサンプル数
+        #
+        #
+        # 実行結果の保存
+        history_name = f"{history_name_base}.json"
+        with open(history_name, 'w') as f:
+            json.dump(history.history, f)
+        print(f"history を {history_name_base} に保存しました。")
+        #
+        # history の png に変更
+        create_png(history_name_base)
+        #
+        # 保存
+        model_3d.save(model_name)
+        print(f"model を {model_name} に保存しました。")
+        #
+        # 保存
+        model_3d.export(model_name_savedmodel)
+        print(f"model を {model_name_savedmodel} に保存しました。")
+    #
+    #
+    # Android 用は float32 だけで計算する model にする (LiteRT は FP16 を嫌う)。
+    # mixed_float16 で学習した場合も重みは float32 なので、float32 の model を作り直して重みを移す
+    float_model = rebuild_with_policy(model_3d, 'float32', input_shape, build_fn)
+    tf.keras.mixed_precision.set_global_policy('float32')
+    #
+    # 作り直した model が学習した model とほぼ同じ値を返すか確かめる
+    # (mixed_float16 の場合は float16 の計算の分だけずれる)
+    for x_check, _, _ in val_dataset.take(1):
+        diff = tf.reduce_max(tf.abs(
+            model_3d(x_check, training=False) - float_model(x_check, training=False)))
+        print(f"学習した model と float32 の model の出力の差の最大値: {float(diff):.6f}")
+    #
+    # Android 用に変換する (1 局面ずつの model.tflite と、まとめて推論する model_batch.tflite)
+    export_android_models(float_model, input_shape, android_model_name, android_batch_model_name)
+    #
+    #
+    # シグネチャが付いているかを確認する
+    interpreter = tf.lite.Interpreter(model_path=android_model_name)
+    print("signatures を確認する / interpreter.get_signature_list()")
+    print(interpreter.get_signature_list())
+    print("入力 shape を確認する / interpreter.get_input_details()")
+    print(interpreter.get_input_details())
+    print("出力 shape を確認する / interpreter.get_output_details()")
+    print(interpreter.get_output_details())
+    #
+    # 動作確認
+    #
+    # 推論用のデータセットのロード (学習用と推定用の両方)
+    loaded_dataset = record_dataset(
+        dataset_estimate_app_name, SPLIT_ALL, count_estimate["record_bytes"])
+    #
+    # バッチ用に１次元追加する
+    loaded_dataset = loaded_dataset.batch(batch_size).map(parse_batch)
+    #
+    print("入力・教師信号・推論を交互に表示する")
+    for x_batch, y_batch, _ in loaded_dataset:
+        # バッチごとに推論
+        pred_batch = model_3d.predict(x_batch)
+        # 表示が多くなったら打ち切り用のフラグをクリアする
+        loop_pos = 0
+        # バッチ内の各要素を1件ずつ表示
+        for x, y, p in zip(x_batch, y_batch, pred_batch):
+            print("predict:", p.item())          # モデル出力
+            print("teacher:", y.numpy().item())  # 正解ラベル
+            print_batch_data(channel_max, x)     # 盤面
+            print("")
+            loop_pos = loop_pos + 1
+            if 3 <= loop_pos:
+                # 3件表示したら終了
+                break
+
+def print_batch_data(channel_max, data_inp):
+    """1 局面分の入力を、チャネルごとに盤面の形で表示する。
+
+    Args:
+        channel_max: 表示するチャネル数。
+        data_inp: 1 局面分の入力 (形状は (9, 9, channel_max)。添字は [x, y, チャネル])。
+    """
+    for ch in range(channel_max):
+        print(f"\tlayer={ch}")
+        for y in range(9):
+            print("\t\t", end="")
+            for x in range(9):
+                print(f" {data_inp[x, y, ch]:+1.1f}".replace("+", " "), end="")
+            print()
+        if 5 < ch:
+            break  # 一定以上チャネルを表示したら終了
+
+
+if __name__ == "__main__":
+    # 実行されたら ResNet 系の model (A002_create_resnet.py) を学習する
+    import A002_create_resnet
+    A002_create_resnet.main()

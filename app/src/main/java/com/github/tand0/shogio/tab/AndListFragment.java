@@ -1,6 +1,5 @@
 package com.github.tand0.shogio.tab;
 
-import android.content.Context;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.ListView;
@@ -12,7 +11,6 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.github.tand0.shogio.MainActivity;
 import com.github.tand0.shogio.MainViewModel;
-import com.github.tand0.shogio.R;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.util.AbstractTable;
 

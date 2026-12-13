@@ -1,0 +1,327 @@
+package com.github.tand0.shogio.util;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Table Define のテスト */
+public class TableDefineTest {
+
+    /** 定義が存在するか？ */
+    @Test
+    public void testDefine() {
+        String[] keyword = {
+                TableDefine.STRING_LOS,
+                TableDefine.STRING_WIN,
+                TableDefine.STRING_DRAW,
+                TableDefine.EXTENSION_CSA,
+                TableDefine.EXTENSION_DB
+        };
+        for (String key : keyword) {
+            Assert.assertNotNull(key);
+        }
+    }
+
+    /** getRate の test */
+    @Test
+    public void testGetRate() {
+        // 'black_rate:Kristallweizen-Core2Duo-P7450+81dc9bdb52d04dc20036dbd8313ed055:3780.0
+        // 'white_rate:gikou2_1c+4849c06b4665cfdb26a86eaa9439dd53:3300.0
+        float x;
+        x = TableDefine.getRate(
+                "'black_rate:Kristallweizen-Core2Duo-P7450+81dc6dbd8313ed055:3780.0");
+        Assert.assertEquals(3780.0, x , 0.001f);
+        x = TableDefine.getRate(
+                "'white_rate:gikou2_1c+4849c06b4665cfdb26a86eaa9439dd53:3300.0");
+        Assert.assertEquals(3300.0, x , 0.001f);
+    }
+
+    /** 子が空 → 詰み判定（先手） */
+    @Test
+    public void testSenteTsumi() {
+        Table table = new Table(null, 0) {
+            @SuppressWarnings("unused")
+            public List<AbstractTable> createChild() {
+                super.createChild();
+                return new ArrayList<>();
+            }
+        }; // 子なし → 詰み
+        EvalMoveResult result = TableDefine.getEvalMoveList(null, table, 0, 0);
+
+        Assert.assertEquals(0, result.win());
+        Assert.assertEquals(1, result.los());
+    }
+
+    /** 子が空 → 詰み判定（後手） */
+    @Test
+    public void testGoteTsumi() {
+        Table table = new Table(null, 0) {
+            @SuppressWarnings("unused")
+            public List<AbstractTable> createChild() {
+                return new ArrayList<>();
+            }
+        }; // 子なし → 詰み
+        table.setSide(1);
+        EvalMoveResult result = TableDefine.getEvalMoveList(null, table, 0, 0);
+
+        Assert.assertEquals(1, result.win());
+        Assert.assertEquals(0, result.los());
+    }
+
+    /** heckWinTeTableList が true → 勝ち判定（先手） */
+    @Test
+    public void testCheckWinSente() {
+        Table table = new Table(null, 0) {
+            @SuppressWarnings("unused")
+            public List<AbstractTable> createChild() {
+                List<AbstractTable> list = new ArrayList<>();
+                list.add(new AbstractTable(new Table(null,0)));
+                return list;
+            }
+        };
+        EvalMoveResult result = TableDefine.getEvalMoveList(null, table, 0, 0);
+        Assert.assertEquals(1, result.win());
+        Assert.assertEquals(0, result.los());
+    }
+
+    /** データが全く無い → win/los をそのまま返す */
+    @Test
+    public void testNoData() {
+        Table table = new Table(null, 0);
+
+        MainDatabase base = (key -> null);
+        EvalMoveResult result = TableDefine.getEvalMoveList(base, table, 7, 3);
+
+        Assert.assertEquals(7, result.win());
+        Assert.assertEquals(3, result.los());
+    }
+
+    /** 最良の EvalTeTable を選択する */
+    @Test
+    public void testBestEvalSelection() {
+        // 子を2つ用意
+        AbstractTable child1 = new AbstractTable(new Table(null, 0));
+        AbstractTable child2 = new AbstractTable(
+                new Table(child1.table,
+                        Table.changeTeStringToInt("+2726FU")));
+        TableKey key2 = new TableKey(child2.table);
+
+        Table table = new Table(null, 0);
+
+        MainDatabase base = (key -> {
+            long[] result = null;
+            if ((new TableKey(key)).equals(key2)) {
+                result = new long[2];
+                result[0] = 9;
+                result[1] = 1;
+            }
+            return result;
+        });
+        EvalMoveResult result = TableDefine.getEvalMoveList(base, table, 0, 0);
+        //
+        Assert.assertEquals(9, result.win());
+        Assert.assertEquals(1, result.los());
+    }
+
+    // ---------------------------------------------------------------- runFileCsaStream (棋譜から勝敗を決める)
+
+    /** 盤面の 1 段を CSA の P 行にする
+     * @param row 段 (1～9)
+     * @param cells 9 マス分 (9 筋から 1 筋の順。空白は null)
+     * @return CSA の P 行
+     */
+    private static String row(int row, String... cells) {
+        StringBuilder sb = new StringBuilder("P").append(row);
+        for (String cell : cells) {
+            sb.append(cell == null ? " * " : cell);
+        }
+        return sb.toString();
+    }
+
+    /** 盤面 (P1～P9 と持ち駒、手番) に指し手と終わり方をつなげて、CSA の棋譜にする
+     * @param position 盤面の行
+     * @param moves 指し手と終わり方 (%TORYO など)
+     * @return CSA の棋譜
+     */
+    private static String csa(List<String> position, String... moves) {
+        final List<String> lines = new ArrayList<>(position);
+        lines.addAll(List.of(moves));
+        lines.add("");
+        return String.join("\n", lines);
+    }
+
+    /** CSA の棋譜を学習用に読み込む (learn = true, rate = 0)
+     * @param csa CSA の棋譜
+     * @return 読み込んだ局面のリスト (学習しない棋譜は空)
+     * @throws IOException 読み込めない場合
+     */
+    private static List<DatabaseTable> readCsa(String csa) throws IOException {
+        List<DatabaseTable> eval = new ArrayList<>();
+        TableDefine.runFileCsaStream(eval, true,
+                new ByteArrayInputStream(csa.getBytes(StandardCharsets.UTF_8)), 0);
+        return eval;
+    }
+
+    /** 後手玉 5一、先手の歩 5三、先手玉 5九で、先手が金を持っている局面 (先手番) */
+    private static final List<String> SIMPLE_POSITION = List.of(
+            "V2.2",
+            row(1, null, null, null, null, "-OU", null, null, null, null),
+            row(2, null, null, null, null, null, null, null, null, null),
+            row(3, null, null, null, null, "+FU", null, null, null, null),
+            row(4, null, null, null, null, null, null, null, null, null),
+            row(5, null, null, null, null, null, null, null, null, null),
+            row(6, null, null, null, null, null, null, null, null, null),
+            row(7, null, null, null, null, null, null, null, null, null),
+            row(8, null, null, null, null, null, null, null, null, null),
+            row(9, null, null, null, null, "+OU", null, null, null, null),
+            "P+00KI",
+            "+");
+
+    /** SIMPLE_POSITION から始まる棋譜を読み込む
+     * @param moves 指し手と終わり方 (%TORYO など)
+     * @return 読み込んだ局面のリスト
+     * @throws IOException 読み込めない場合
+     */
+    private static List<DatabaseTable> read(String... moves) throws IOException {
+        List<DatabaseTable> eval = readCsa(csa(SIMPLE_POSITION, moves));
+        Assert.assertFalse("局面が記録されていない", eval.isEmpty());
+        return eval;
+    }
+
+    /** 全ての局面で先手が勝ち (または負け) になっているか確かめる
+     * @param eval 読み込んだ局面のリスト
+     * @param senteWin 先手勝ちなら true
+     */
+    private static void assertWinner(List<DatabaseTable> eval, boolean senteWin) {
+        for (DatabaseTable t : eval) {
+            // win は先手の勝ち数、los は先手の負け数
+            Assert.assertEquals("勝敗の向きが違う: win=" + t.win + " los=" + t.los,
+                    senteWin, t.los < t.win);
+        }
+    }
+
+    /** 先手が詰ませた棋譜は、先手勝ちとして記録される (詰まされた側を勝ちにしない)。
+     * 詰み手順の局面は勝ち確定の (1, 0) になる
+     */
+    @Test
+    public void senteMateTest() throws IOException {
+        // 5二に金を打つと頭金で詰み
+        List<DatabaseTable> eval = read("+0052KI", "%TORYO");
+        assertWinner(eval, true);
+        Assert.assertEquals(2, eval.size());
+        for (DatabaseTable t : eval) {
+            Assert.assertEquals(1, t.win);
+            Assert.assertEquals(0, t.los);
+        }
+    }
+
+    /** 後手が投了した棋譜 (詰んでいない) は、先手勝ちとして記録される。
+     * 詰みは読まないので、全ての局面が通常の重み (勝ち ONE_WIN、負け ONE_LOS) になる
+     */
+    @Test
+    public void goteResignTest() throws IOException {
+        List<DatabaseTable> eval = read("+5958OU", "%TORYO");
+        assertWinner(eval, true);
+        for (DatabaseTable t : eval) {
+            Assert.assertEquals(TableDefine.ONE_WIN, t.win);
+            Assert.assertEquals(TableDefine.ONE_LOS, t.los);
+        }
+    }
+
+    /** 先手が投了した棋譜は、後手勝ち (win = ONE_LOS, los = ONE_WIN) として記録される */
+    @Test
+    public void senteResignTest() throws IOException {
+        List<DatabaseTable> eval = read("+5958OU", "-5141OU", "%TORYO");
+        assertWinner(eval, false);
+        for (DatabaseTable t : eval) {
+            Assert.assertEquals(TableDefine.ONE_LOS, t.win);
+            Assert.assertEquals(TableDefine.ONE_WIN, t.los);
+        }
+    }
+
+    /** 千日手 (勝敗が無い) は、引き分けとして同じ数を記録する */
+    @Test
+    public void drawTest() throws IOException {
+        for (DatabaseTable t : read("+5958OU", "-5141OU", "%SENNICHITE")) {
+            Assert.assertEquals(t.win, t.los);
+        }
+    }
+
+    /** 時間切れ (%TIME_UP) と反則 (%+ILLEGAL_ACTION / %-ILLEGAL_ACTION) で終わった棋譜は、学習対象から外す */
+    @Test
+    public void excludedEndTest() throws IOException {
+        for (String end : new String[] {"%TIME_UP", "%+ILLEGAL_ACTION", "%-ILLEGAL_ACTION"}) {
+            Assert.assertTrue(end, readCsa(csa(SIMPLE_POSITION, "+5958OU", "-5141OU", end)).isEmpty());
+        }
+    }
+
+    /** 学習用でない読み込み (learn = false。アプリで棋譜を開く場合) は、時間切れの棋譜も読み込む */
+    @Test
+    public void excludedEndNotLearnTest() throws IOException {
+        List<DatabaseTable> eval = new ArrayList<>();
+        TableDefine.runFileCsaStream(eval, false, new ByteArrayInputStream(
+                csa(SIMPLE_POSITION, "+5958OU", "-5141OU", "%TIME_UP").getBytes(StandardCharsets.UTF_8)), 0);
+        Assert.assertEquals(3, eval.size());
+    }
+
+    /** 先手が 1八に金を打ち、後手の金に取られて元の盤面に戻る (先手は金を 1 枚損した) 棋譜。
+     * 0: 最初の局面、1: 1八金打、2: 同金、3: 5八玉、4: 1七金、5: 4九玉、6: 4一玉、7: 5九玉、
+     * 8: 5一玉 (0 と同じ盤面で同じ先手番。equalsTableOnly は手番も比べる)
+     */
+    private static final List<String> SAME_BOARD_GAME = List.of(
+            "V2.2",
+            row(1, null, null, null, null, "-OU", null, null, null, null),
+            row(2, null, null, null, null, null, null, null, null, null),
+            row(3, null, null, null, null, null, null, null, null, null),
+            row(4, null, null, null, null, null, null, null, null, null),
+            row(5, null, null, null, null, null, null, null, null, null),
+            row(6, null, null, null, null, null, null, null, null, null),
+            row(7, null, null, null, null, null, null, null, null, "-KI"),
+            row(8, null, null, null, null, null, null, null, null, null),
+            row(9, null, null, null, null, "+OU", null, null, null, null),
+            "P+00KI",
+            "+",
+            "+0018KI",  // 先手 1八金打
+            "-1718KI",  // 後手 同金
+            "+5958OU",
+            "-1817KI",  // 後手の金が 1七に戻る
+            "+5849OU",
+            "-5141OU",
+            "+4959OU",
+            "-4151OU");  // 盤面と手番が最初と同じになる (先手の持ち駒の金が無い)
+
+    /** 同じ盤面に戻り先手が金を損した (先手不利) 棋譜で後手が勝った場合は、
+     * 同一局面以前 (最初の局面) の負け数だけを下げる
+     */
+    @Test
+    public void sameBoardDecreaseGoteWinTest() throws IOException {
+        List<DatabaseTable> eval = readCsa(csa(SAME_BOARD_GAME, "%TORYO"));  // 先手投了
+        assertWinner(eval, false);
+        Assert.assertEquals(9, eval.size());
+        for (int i = 0; i < eval.size(); i++) {
+            long los = (i == 0) ? TableDefine.ONE_WIN - TableDefine.ONE_LOS : TableDefine.ONE_WIN;
+            Assert.assertEquals("負け数 " + i, los, eval.get(i).los);
+            Assert.assertEquals("勝ち数 " + i, TableDefine.ONE_LOS, eval.get(i).win);
+        }
+    }
+
+    /** 同じ盤面に戻り先手が金を損した (先手不利) 棋譜で先手が勝った場合は、
+     * 同一局面以降 (1 手目から) の勝ち数を下げる
+     */
+    @Test
+    public void sameBoardDecreaseSenteWinTest() throws IOException {
+        List<DatabaseTable> eval = readCsa(csa(SAME_BOARD_GAME, "+5958OU", "%TORYO"));  // 後手投了
+        assertWinner(eval, true);
+        Assert.assertEquals(10, eval.size());
+        for (int i = 0; i < eval.size(); i++) {
+            long win = (i == 0) ? TableDefine.ONE_WIN : TableDefine.ONE_WIN - TableDefine.ONE_LOS;
+            Assert.assertEquals("勝ち数 " + i, win, eval.get(i).win);
+            Assert.assertEquals("負け数 " + i, TableDefine.ONE_LOS, eval.get(i).los);
+        }
+    }
+}

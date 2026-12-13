@@ -1,0 +1,228 @@
+package com.github.tand0.shogio.tool;
+
+import com.github.tand0.shogio.util.TableDefine;
+
+import org.junit.Assert;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+
+/** A001DBCreate が棋譜 (CSA) から作る DB のテスト (DB への書き込み、同じ局面の加算、DB の結合) */
+public class A001DBCreateTest {
+
+    /** 一時フォルダ */
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
+    /** DB の 1 行 (mytable と turntable を結合したもの) */
+    private record Row(long win, long los, long turn, long max) {
+        @Override
+        public String toString() {
+            return "(win=" + win + " los=" + los + " turn=" + turn + " max=" + max + ")";
+        }
+    }
+
+    /** 盤面の 1 段を CSA の P 行にする
+     * @param row 段 (1～9)
+     * @param cells 9 マス分 (9 筋から 1 筋の順。空白は null)
+     * @return CSA の P 行
+     */
+    private static String row(int row, String... cells) {
+        StringBuilder sb = new StringBuilder("P").append(row);
+        for (String cell : cells) {
+            sb.append(cell == null ? " * " : cell);
+        }
+        return sb.toString();
+    }
+
+    /** 後手玉 5一、先手の歩 5三、先手玉 5九で、先手が金を持っている局面 (先手番) から始まる棋譜
+     * @param moves 指し手と終わり方 (%TORYO など)
+     * @return CSA の棋譜
+     */
+    private static String csa(String... moves) {
+        final String e = null;
+        final List<String> lines = new ArrayList<>(List.of(
+                "V2.2",
+                row(1, e, e, e, e, "-OU", e, e, e, e),
+                row(2, e, e, e, e, e, e, e, e, e),
+                row(3, e, e, e, e, "+FU", e, e, e, e),
+                row(4, e, e, e, e, e, e, e, e, e),
+                row(5, e, e, e, e, e, e, e, e, e),
+                row(6, e, e, e, e, e, e, e, e, e),
+                row(7, e, e, e, e, e, e, e, e, e),
+                row(8, e, e, e, e, e, e, e, e, e),
+                row(9, e, e, e, e, "+OU", e, e, e, e),
+                "P+00KI",
+                "+"));
+        lines.addAll(List.of(moves));
+        lines.add("");
+        return String.join("\n", lines);
+    }
+
+    /** テーブルを作った DB に接続する
+     * @param file DB のファイル
+     * @return 接続 (自動コミットなし)
+     * @throws SQLException 接続できない場合
+     */
+    private static Connection open(File file) throws SQLException {
+        Connection conn = DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
+        conn.setAutoCommit(false);
+        try (Statement st = conn.createStatement()) {
+            new A001DBCreate().createSQL(st);
+        }
+        conn.commit();
+        return conn;
+    }
+
+    /** A001DBCreate.run() と同じ手順で、棋譜を 1 つの DB に書き込む
+     * @param file DB のファイル
+     * @param games 棋譜 (CSA)
+     * @throws Exception 書き込めない場合
+     */
+    private static void write(File file, String... games) throws Exception {
+        A001DBCreate db = new A001DBCreate();
+        // runFile() を直接呼ぶとファイル数 (fileCountSum) が 0 のままで、途中経過の表示が 0 で割ってしまう。
+        // 先に 1 回表示しておき、テスト中 (1 分以内) は表示しないようにする
+        db.printTimer(1, null, null, null, "test");
+        try (Connection conn = open(file);
+             PreparedStatement ps1 = conn.prepareStatement(MyTimer.INSERT_SQL);
+             PreparedStatement ps2 = conn.prepareStatement(MyTimer.INSERT_TURN_SQL)) {
+            int i = 0;
+            for (String game : games) {
+                db.runFile("game" + (i++) + ".csa",
+                        new ByteArrayInputStream(game.getBytes(StandardCharsets.UTF_8)),
+                        true, conn, ps1, ps2, 0);
+            }
+            db.commit(conn, ps1, ps2);
+        }
+    }
+
+    /** DB の全ての行を手数の順に読む
+     * @param file DB のファイル
+     * @return 行のリスト
+     * @throws SQLException 読めない場合
+     */
+    private static List<Row> read(File file) throws SQLException {
+        List<Row> rows = new ArrayList<>();
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(MyTimer.SELECT_ALL_TABLE + " ORDER BY t.turn")) {
+            while (rs.next()) {
+                rows.add(new Row(rs.getLong("win"), rs.getLong("los"),
+                        rs.getLong("turn"), rs.getLong("max")));
+            }
+        }
+        return rows;
+    }
+
+    /** 棋譜を 1 つ書き込んだ DB を読む
+     * @param moves 指し手と終わり方
+     * @return 行のリスト
+     * @throws Exception 書き込めない場合
+     */
+    private List<Row> writeOne(String... moves) throws Exception {
+        File file = tmp.newFile();
+        write(file, csa(moves));
+        return read(file);
+    }
+
+    /** 手数 (turn) は 0 から順に振られ、総手数 (max) は局面の数になる。
+     * 棋譜 1 局分の勝敗の値 (win, los) は TableDefine.runFileCsaStream() が決めるので TableDefineTest でテストする。
+     * ここでは A001DBCreate.runFile() が DB に入れる手数を確かめる
+     */
+    @Test
+    public void testTurnAndMax() throws Exception {
+        List<Row> rows = writeOne("+5958OU", "-5141OU", "%TORYO");
+        Assert.assertEquals(3, rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            Assert.assertEquals("手数: " + rows, i, rows.get(i).turn);
+            Assert.assertEquals("総手数: " + rows, rows.size(), rows.get(i).max);
+        }
+    }
+
+    /** 同じ局面を通る先手勝ちの棋譜を 2 つ入れると、勝ち数だけが足される */
+    @Test
+    public void testSameWinnerTwice() throws Exception {
+        File file = tmp.newFile();
+        String game = csa("+5958OU", "%TORYO");
+        write(file, game, game);
+        for (Row r : read(file)) {
+            Assert.assertEquals(2 * TableDefine.ONE_WIN, r.win);
+            Assert.assertEquals(TableDefine.ONE_LOS, r.los);
+        }
+    }
+
+    /** 同じ局面で先手勝ちと後手勝ちを 1 つずつ入れると、勝ち数と負け数が同じになる
+     * (入れる順番で勝率が変わらない)
+     */
+    @Test
+    public void testWinAndLoseSameCount() throws Exception {
+        String senteWin = csa("+5958OU", "%TORYO");
+        String goteWin = csa("+5958OU", "-5141OU", "%TORYO");
+        // 両方の棋譜にある 最初の局面 と 5八玉 の局面 (turn 0, 1)
+        File a = tmp.newFile();
+        write(a, senteWin, goteWin);
+        File b = tmp.newFile();
+        write(b, goteWin, senteWin);
+        List<Row> rowsA = read(a);
+        List<Row> rowsB = read(b);
+        for (int i = 0; i < 2; i++) {
+            Assert.assertEquals("先手勝ち→後手勝ち: " + rowsA, rowsA.get(i).win, rowsA.get(i).los);
+            Assert.assertEquals("後手勝ち→先手勝ち: " + rowsB, rowsB.get(i).win, rowsB.get(i).los);
+        }
+    }
+
+    /** 詰みで勝ち確定 (1, 0) の局面に、同じ局面の後手勝ちを入れても先手勝ちのままにはならない */
+    @Test
+    public void testMateThenLose() throws Exception {
+        File file = tmp.newFile();
+        // 最初の局面は、先手勝ち (詰み) と後手勝ちの両方に出てくる
+        write(file, csa("+0052KI", "%TORYO"), csa("+5958OU", "-5141OU", "%TORYO"));
+        Row first = read(file).getFirst();
+        Assert.assertEquals(0, first.turn);
+        // 1 勝 1 敗なので、どちらか一方に寄った値 (勝ち確定 / 負け確定) にはならない
+        Assert.assertTrue("最初の局面: " + first, (0 < first.win) && (0 < first.los));
+    }
+
+    /** 千日手 (1, 1) を入れても、先手勝ちの数は変わらない */
+    @Test
+    public void testDrawDoesNotChangeWin() throws Exception {
+        File file = tmp.newFile();
+        write(file, csa("+5958OU", "%TORYO"), csa("+5958OU", "-5141OU", "%SENNICHITE"));
+        Row first = read(file).getFirst();
+        Assert.assertEquals(TableDefine.ONE_WIN, first.win);
+        Assert.assertEquals(TableDefine.ONE_LOS, first.los);
+    }
+
+    /** 棋譜ごとの DB を attachDatabase で結合した値は、1 つの DB に全部入れた値と同じになる */
+    @Test
+    public void testAttachDatabase() throws Exception {
+        String senteWin = csa("+5958OU", "%TORYO");
+        String goteWin = csa("+5958OU", "-5141OU", "%TORYO");
+        File folder = tmp.newFolder("db");
+        // zip の名前から DB の名前が決まる (x/a.zip → folder/a.db)
+        write(new File(folder, "a.db"), senteWin);
+        write(new File(folder, "b.db"), goteWin);
+        write(new File(folder, "c.db"), senteWin, goteWin);
+        File total = new File(folder, "total.db");
+        new A001DBCreate().attachDatabase(total.getAbsolutePath(),
+                List.of("x/a.zip", "x/b.zip", "x/c.zip"), folder.getAbsolutePath());
+        //
+        File single = tmp.newFile();
+        write(single, senteWin, goteWin, senteWin, goteWin);
+        Assert.assertEquals(read(single), read(total));
+    }
+}

@@ -5,7 +5,7 @@ from contextlib import closing
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main" / "python"))
-from prop import to_wsl_path
+from A001_create import to_wsl_path  # noqa: E402  (main/python を sys.path に足してから読み込む)
 
 
 def main():

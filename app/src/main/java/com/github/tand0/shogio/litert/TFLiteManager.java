@@ -3,6 +3,7 @@ package com.github.tand0.shogio.litert;
 import android.content.res.AssetManager;
 import android.util.Log;
 
+import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.InputGen;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TensoInterface;
@@ -12,41 +13,58 @@ import com.google.ai.edge.litert.CompiledModel;
 import com.google.ai.edge.litert.LiteRtException;
 import com.google.ai.edge.litert.TensorBuffer;
 
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Tenso Flow とのアクセスを管理するクラス
+ * <p>
+ * 1 局面ずつ推論するモデル (model.tflite) と、まとめて推論するモデル (model_batch.tflite) を持つ。
+ * まとめて推論するモデルは空いた枠も計算するので、推論する局面が少ないときは 1 局面ずつのモデルを使う。
+ * model_batch.tflite が無い場合や、2 つのモデルの結果が合わない場合は 1 局面ずつのモデルだけを使う。
+ * </p>
  */
 public class TFLiteManager implements AutoCloseable, TensoInterface {
     /** ログのタグ */
     private static final String TAG = "TFLiteManager";
 
+    /** まとめて推論するモデルのパス (無くても良い) */
+    public static final String BATCH_MODEL_PATH = "model_batch.tflite";
+
+    /** GPU で計算する精度の標準値。FP16 は FP32 より速く、評価値の差は小さい */
+    public static final CompiledModel.GpuOptions.Precision DEFAULT_GPU_PRECISION =
+            CompiledModel.GpuOptions.Precision.FP16;
+
+    /** 2 つのモデルの結果 (勝率) の差の許容値。
+     * GPU は FP16 で計算し、tflite の重みも float16 なので少しずれる
+     * (2026-12-12 Pixel Tablet で GPU と CPU の差は最大 0.025。勝率で 0.03 ずれても指し手はほとんど変わらない)
+     */
+    public static final float MODEL_MATCH_TOLERANCE = 0.03f;
+
     /** 局面テーブルをインプットに変換するためのもの */
     public final InputGen inputGen = new InputGen();
 
-    /** コンパイル済みのモデル (作れなかった場合は null) */
-    public CompiledModel compiledModel = null;
+    /** 1 局面ずつ推論するモデル (作れなかった場合は null) */
+    private Runner single = null;
 
-    /** 入力のテンソルバッファ */
-    List<TensorBuffer> inputTensors = null;
+    /** まとめて推論するモデル (無い場合や使えない場合は null) */
+    private Runner batch = null;
 
-    /** 出力のテンソルバッファ */
-    List<TensorBuffer> outputTensors = null;
-
-    /** 実際に使っているアクセラレータ。モデルが作れなかった場合は NONE */
+    /** 1 局面ずつのモデルで実際に使っているアクセラレータ。モデルが作れなかった場合は NONE */
     private Accelerator accelerator = Accelerator.NONE;
+
+    /** まとめて推論するモデルで実際に使っているアクセラレータ。使わない場合は NONE */
+    private Accelerator batchAccelerator = Accelerator.NONE;
+
+    /** GPU で計算する精度 (CPU では使わない) */
+    private CompiledModel.GpuOptions.Precision gpuPrecision = DEFAULT_GPU_PRECISION;
 
     /** キャッシュする局面数の標準値 */
     public static final int DEFAULT_CACHE_SIZE = 20000;
-
-    /** モデルが 1 回の推論で受け取れる局面数 (モデルのバッチの大きさ) */
-    private int batchSize = 1;
-
-    /** まとめて推論するときのインプット (batchSize が 2 以上の場合だけ作る) */
-    private float[] batchInput = null;
 
     /** キャッシュする局面数の上限 (0 の場合はキャッシュしない) */
     private int cacheMaxSize = DEFAULT_CACHE_SIZE;
@@ -63,14 +81,17 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
         }
     };
 
-    /** コンストラクタ。GPU を試し、使えなければ CPU にする
+    /** コンストラクタ。1 局面ずつのモデルは CPU、まとめて推論するモデルは GPU (使えなければ CPU) にする。
+     * GPU は 1 回の推論ごとの待ち時間が大きく、1 局面ずつだと CPU より遅いため
+     * (2026-12-12 Pixel Tablet、ResNet 10x64 の 1 局面あたり: 1 局面ずつ GPU=15.0ms CPU=3.7ms、
+     *  8 局面まとめて GPU=2.2ms CPU=3.6ms)
      * @param am Asset Manager
      */
     public TFLiteManager(AssetManager am) {
-        this(am, Accelerator.GPU);
+        createInterpreter(am, Accelerator.CPU, Accelerator.GPU);
     }
 
-    /** コンストラクタ
+    /** コンストラクタ。2 つのモデルとも同じアクセラレータにする
      * @param am Asset Manager
      * @param preferred 優先するアクセラレータ。CPU 以外が使えなければ CPU にする
      */
@@ -78,55 +99,154 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
         createInterpreter(am, preferred);
     }
 
-    /** インタプリタの生成
+    /** コンストラクタ。2 つのモデルとも同じアクセラレータにし、GPU の精度も指定する
+     * @param am Asset Manager
+     * @param preferred 優先するアクセラレータ。CPU 以外が使えなければ CPU にする
+     * @param gpuPrecision GPU で計算する精度 (CPU では使わない)
+     */
+    public TFLiteManager(AssetManager am, Accelerator preferred,
+                         CompiledModel.GpuOptions.Precision gpuPrecision) {
+        this.gpuPrecision = gpuPrecision;
+        createInterpreter(am, preferred);
+    }
+
+    /** インタプリタの生成 (2 つのモデルとも同じアクセラレータにする)
      * @param am Asset Manager
      * @param preferred 優先するアクセラレータ。CPU 以外が使えなければ CPU にする
      */
     public synchronized void createInterpreter(AssetManager am, Accelerator preferred) {
+        createInterpreter(am, preferred, preferred);
+    }
+
+    /** インタプリタの生成
+     * @param am Asset Manager
+     * @param preferred 1 局面ずつのモデルで優先するアクセラレータ。CPU 以外が使えなければ CPU にする
+     * @param batchPreferred まとめて推論するモデルで優先するアクセラレータ。CPU 以外が使えなければ CPU にする
+     */
+    public synchronized void createInterpreter(AssetManager am, Accelerator preferred,
+                                               Accelerator batchPreferred) {
         close();
-        if ((preferred != Accelerator.CPU) && tryCreate(am, preferred)) {
+        if ((preferred != Accelerator.CPU) && tryCreate(am, preferred, batchPreferred)) {
             return;
         }
-        if (!tryCreate(am, Accelerator.CPU)) {
+        if (!tryCreate(am, Accelerator.CPU, batchPreferred)) {
             Log.e(TAG, "モデルを作れませんでした");
         }
     }
 
     /** 指定したアクセラレータでモデルを作り、1回推論して動くか確かめる
      * @param am Asset Manager
-     * @param target アクセラレータ
-     * @return 使えるなら true
+     * @param target 1 局面ずつのモデルのアクセラレータ
+     * @param batchTarget まとめて推論するモデルで優先するアクセラレータ
+     * @return 使えるなら true (まとめて推論するモデルは作れなくても良い)
      */
-    private boolean tryCreate(AssetManager am, Accelerator target) {
+    private boolean tryCreate(AssetManager am, Accelerator target, Accelerator batchTarget) {
         try {
-            this.compiledModel = CompiledModel.create(
-                    am, MODEL_PATH, new CompiledModel.Options(target));
-            this.inputTensors = this.compiledModel.createInputBuffers();
-            this.outputTensors = this.compiledModel.createOutputBuffers();
+            this.single = new Runner(am, MODEL_PATH, target, gpuPrecision);
             this.accelerator = target;
             //
-            // モデルが 1 回で何局面受け取れるかを調べる
-            this.batchSize = detectBatchSize();
-            this.batchInput = (1 < this.batchSize) ? new float[this.batchSize * InputGen.INPUT_SIZE] : null;
-            //
             // GPU は作成できても初回の推論で失敗することがあるので、ここで確かめる
-            if (runCompiledModel(new Table(null, 0)) == null) {
+            final Table init = new Table(null, 0);
+            final Float expected = runCompiledModel(init);
+            if (expected == null) {
                 throw new IllegalStateException("推論に失敗しました");
             }
-            Log.i(TAG, "アクセラレータ: " + target + " バッチ: " + this.batchSize);
-            return true;
+            Log.i(TAG, "アクセラレータ: " + target + " バッチ: " + this.single.batchSize);
         } catch (LiteRtException | RuntimeException e) {
             Log.w(TAG, target + " は使えません: " + e.getMessage());
             close();
             return false;
         }
+        if ((batchTarget == Accelerator.CPU) || !tryCreateBatch(am, batchTarget)) {
+            tryCreateBatch(am, Accelerator.CPU);
+        }
+        return true;
     }
 
-    /** 実際に使っているアクセラレータを取得する
+    /** まとめて推論するモデルを作る (無い場合や使えない場合は作らない)
+     * 1 局面ずつのモデルと結果が合わない場合 (違う学習結果を組み合わせた場合など) も使わない
+     * @param am Asset Manager
+     * @param target アクセラレータ
+     * @return 作れた場合は true
+     */
+    private boolean tryCreateBatch(AssetManager am, Accelerator target) {
+        if (!hasBatchModel(am)) {
+            return false;  // まとめて推論するモデルは無くても良い
+        }
+        try {
+            final Runner runner = new Runner(am, BATCH_MODEL_PATH, target, gpuPrecision);
+            if (runner.batchSize <= this.single.batchSize) {
+                Log.w(TAG, BATCH_MODEL_PATH + " のバッチが小さいので使いません: " + runner.batchSize);
+                runner.close();
+                return false;
+            }
+            //
+            // 1 局面ずつのモデルと同じ結果になるか確かめる (初期局面と、その子局面)
+            final List<Table> tables = new ArrayList<>();
+            final Table init = new Table(null, 0);
+            tables.add(init);
+            for (AbstractTable child : init.createChild()) {
+                if (runner.batchSize <= tables.size()) {
+                    break;
+                }
+                tables.add(child.table);
+            }
+            final List<Integer> indexList = new ArrayList<>();
+            for (int i = 0; i < tables.size(); i++) {
+                indexList.add(i);
+            }
+            final float[] batchOutput = runner.run(inputGen, tables, indexList, 0, tables.size());
+            for (int i = 0; i < tables.size(); i++) {
+                final float[] singleOutput = this.single.run(inputGen, tables, indexList, i, 1);
+                if ((batchOutput == null) || (singleOutput == null)
+                        || (MODEL_MATCH_TOLERANCE < Math.abs(batchOutput[i] - singleOutput[0]))) {
+                    Log.w(TAG, BATCH_MODEL_PATH + " の結果が " + MODEL_PATH + " と合わないので使いません");
+                    runner.close();
+                    return false;
+                }
+            }
+            this.batch = runner;
+            this.batchAccelerator = target;
+            Log.i(TAG, "まとめて推論するモデル: アクセラレータ: " + target + " バッチ: " + runner.batchSize);
+            return true;
+        } catch (LiteRtException | RuntimeException e) {
+            Log.w(TAG, BATCH_MODEL_PATH + " は " + target + " で使えません: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** assets にまとめて推論するモデル (BATCH_MODEL_PATH) があるか
+     * @param am Asset Manager
+     * @return あれば true
+     */
+    private static boolean hasBatchModel(AssetManager am) {
+        try {
+            final String[] list = am.list("");
+            return (list != null) && Arrays.asList(list).contains(BATCH_MODEL_PATH);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** 1 局面ずつのモデルで実際に使っているアクセラレータを取得する
      * @return GPU, CPU のどちらか。モデルが作れなかった場合は NONE
      */
     public Accelerator getAccelerator() {
         return accelerator;
+    }
+
+    /** まとめて推論するモデルで実際に使っているアクセラレータを取得する
+     * @return GPU, CPU のどちらか。まとめて推論するモデルを使わない場合は NONE
+     */
+    public synchronized Accelerator getBatchAccelerator() {
+        return batchAccelerator;
+    }
+
+    /** まとめて推論するモデルのバッチの大きさを取得する
+     * @return バッチの大きさ (まとめて推論するモデルを使わない場合は 1)
+     */
+    public synchronized int getBatchSize() {
+        return (batch == null) ? 1 : batch.batchSize;
     }
 
     /** テーブルを入れると InputGen に変換し、TensorFlow を使って勝率を取得する
@@ -136,7 +256,7 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      */
     @Override
     public synchronized Float runCompiledModel(Table table) throws RuntimeException {
-        if (this.compiledModel == null) {
+        if (this.single == null) {
             return null;
         }
         Float cached = cache.get(table);
@@ -147,7 +267,8 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
     }
 
     /** 複数の局面テーブルをまとめて評価する
-     * キャッシュに無い局面だけを、モデルのバッチの大きさごとにまとめて推論する
+     * キャッシュに無い局面だけを推論する。
+     * 残りの局面が多い間はまとめて推論するモデルを使い、少なくなったら 1 局面ずつのモデルを使う
      * @param tables 局面テーブルのリスト
      * @return 先手勝率の配列 (tables と同じ順番。モデルが無い場合や推論に失敗した局面は null)
      * @throws RuntimeException 取得に失敗した場合
@@ -155,7 +276,7 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
     @Override
     public synchronized Float[] runCompiledModelBatch(List<Table> tables) throws RuntimeException {
         final Float[] results = new Float[tables.size()];
-        if (this.compiledModel == null) {
+        if (this.single == null) {
             return results;
         }
         //
@@ -168,91 +289,59 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
             }
         }
         //
-        // バッチの大きさごとに推論する
-        for (int start = 0; start < missList.size(); start += batchSize) {
-            final int count = Math.min(batchSize, missList.size() - start);
-            final float[] output = runModel(tables, missList, start, count);
-            if (output == null) {
-                continue;  // 推論に失敗した局面は null のまま
+        // 残りの局面数に合わせてモデルを選んで推論する
+        int start = 0;
+        while (start < missList.size()) {
+            final int remain = missList.size() - start;
+            final Runner runner = selectRunner(remain);
+            final int count = Math.min(runner.batchSize, remain);
+            final float[] output = runner.run(inputGen, tables, missList, start, count);
+            if (output != null) {
+                setResults(tables, missList, start, count, output, results);
             }
-            for (int j = 0; j < count; j++) {
-                final int index = missList.get(start + j);
-                final Table table = tables.get(index);
-                float result = output[j];
-                if (Float.isNaN(result) || Float.isInfinite(result)) {
-                    continue;  // 異常な出力は推論失敗扱い (null のまま、キャッシュもしない)
-                }
-                // モデルの出力は手番側の勝率なので、後手番は反転して先手勝率にする
-                result = (table.getSide() == 0)  ? result : 1.0f - result;
-                results[index] = result;
-                if (0 < cacheMaxSize) {
-                    // 呼び出し元が局面テーブルを書き換えることがあるので、コピーをキーにする
-                    cache.put(table.clone(), result);
-                }
-            }
+            start += count;  // 推論に失敗した局面は null のまま
         }
         return results;
     }
 
-    /** 局面テーブルを最大 batchSize 個まとめて推論する
-     * @param tables 局面テーブルのリスト
-     * @param missList 推論する局面の tables の添字のリスト
-     * @param start missList の中で推論を始める位置
-     * @param count 推論する局面の数 (batchSize 以下)
-     * @return モデルの出力 (先頭から count 個が各局面の手番側から見た勝率)。失敗した場合は null
+    /** 残りの局面数から、使うモデルを選ぶ
+     * 残りがバッチの大きさの半分 + 1 局面以上ならまとめて推論するモデル、それより少なければ 1 局面ずつのモデルを使う
+     * (少ないときにまとめて推論すると、空いた枠を計算する無駄のほうが大きくなるため)
+     * @param remain 残りの局面数
+     * @return 使うモデル
      */
-    private float[] runModel(List<Table> tables, List<Integer> missList, int start, int count) {
-        try {
-            //
-            // インプットとして書き込む
-            if (batchInput == null) {
-                inputGen.updateTable(tables.get(missList.get(start)));
-                inputTensors.getFirst().writeFloat(inputGen.getInput());
-            } else {
-                for (int j = 0; j < count; j++) {
-                    inputGen.updateTable(tables.get(missList.get(start + j)));
-                    System.arraycopy(inputGen.getInput(), 0,
-                            batchInput, j * InputGen.INPUT_SIZE, InputGen.INPUT_SIZE);
-                }
-                // 余った枠は前回のデータのままで良い (結果は使わない)
-                inputTensors.getFirst().writeFloat(batchInput);
-            }
-            //
-            // 推論する
-            compiledModel.run(inputTensors, outputTensors);
-            //
-            // 1次元の結果を得る
-            final float[] output = outputTensors.getFirst().readFloat();
-            return (count <= output.length) ? output : null;
-        } catch (LiteRtException e) {
-            return null;
+    private Runner selectRunner(int remain) {
+        if (this.batch == null) {
+            return this.single;
         }
+        final int minCount = batch.batchSize / 2 + 1;
+        return (minCount <= remain) ? this.batch : this.single;
     }
 
-    /** モデルが 1 回の推論で受け取れる局面数を調べる
-     * 入力のテンソルバッファの大きさを 1 局面分のインプットの大きさで割って求める
-     * @return 1 回の推論で受け取れる局面数 (分からない場合は 1)
-     * @throws IllegalStateException モデルの入力が 1 局面分より小さい (チャネル数が違う) 場合
+    /** モデルの出力を先手勝率にして結果に入れ、キャッシュする
+     * @param tables 局面テーブルのリスト
+     * @param missList 推論した局面の tables の添字のリスト
+     * @param start missList の中で推論を始めた位置
+     * @param count 推論した局面の数
+     * @param output モデルの出力 (先頭から count 個が各局面の手番側から見た勝率)
+     * @param results 結果 (tables と同じ順番。上書きする)
      */
-    private int detectBatchSize() {
-        final int inputLength;
-        try {
-            inputLength = this.inputTensors.getFirst().readFloat().length;
-        } catch (Exception e) {
-            return 1;  // 大きさが分からない
-        }
-        if (inputLength < InputGen.INPUT_SIZE) {
-            // チャネル数が違う古いモデル (学習し直していない) を使っている
-            throw new IllegalStateException("モデルの入力の大きさが合いません: model=" + inputLength
-                    + " InputGen=" + InputGen.INPUT_SIZE + " (チャネル数=" + InputGen.MAX_CHANNEL + ")");
-        }
-        try {
-            final int outputLength = this.outputTensors.getFirst().readFloat().length;
-            final int size = inputLength / InputGen.INPUT_SIZE;
-            // 出力も局面数分ある場合だけまとめて推論する
-            return ((1 < size) && (size <= outputLength)) ? size : 1;
-        } catch (Exception e) {
-            return 1;
+    private void setResults(List<Table> tables, List<Integer> missList, int start, int count,
+                            float[] output, Float[] results) {
+        for (int j = 0; j < count; j++) {
+            final int index = missList.get(start + j);
+            final Table table = tables.get(index);
+            float result = output[j];
+            if (Float.isNaN(result) || Float.isInfinite(result)) {
+                continue;  // 異常な出力は推論失敗扱い (null のまま、キャッシュもしない)
+            }
+            // モデルの出力は手番側の勝率なので、後手番は反転して先手勝率にする
+            result = (table.getSide() == 0)  ? result : 1.0f - result;
+            results[index] = result;
+            if (0 < cacheMaxSize) {
+                // 呼び出し元が局面テーブルを書き換えることがあるので、コピーをキーにする
+                cache.put(table.clone(), result);
+            }
         }
     }
 
@@ -272,29 +361,157 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      */
     @Override
     public synchronized void close() {
-        closeBuffers(inputTensors);
-        closeBuffers(outputTensors);
-        inputTensors = null;
-        outputTensors = null;
-        if (compiledModel != null) {
-            compiledModel.close();
-            compiledModel = null;
+        if (single != null) {
+            single.close();
+            single = null;
+        }
+        if (batch != null) {
+            batch.close();
+            batch = null;
         }
         accelerator = Accelerator.NONE;
-        batchSize = 1;
-        batchInput = null;
+        batchAccelerator = Accelerator.NONE;
         cache.clear();
     }
 
-    /** テンソルバッファを解放する
-     * @param buffers テンソルバッファのリスト (null の場合は何もしない)
+    /**
+     * 1 つのモデルと、その入出力のテンソルバッファ。
+     * TFLiteManager が持ち続けて推論のたびに使い回し、TFLiteManager.close() でまとめて解放する。
+     * 使うたびに解放するものではないので、AutoCloseable にはしない
+     * (AutoCloseable にすると、try-with-resources を使っていないという警告が出るため)
      */
-    private static void closeBuffers(List<TensorBuffer> buffers) {
-        if (buffers == null) {
-            return;
+    private static final class Runner {
+        /** コンパイル済みのモデル */
+        private final CompiledModel compiledModel;
+
+        /** 入力のテンソルバッファ */
+        private final List<TensorBuffer> inputTensors;
+
+        /** 出力のテンソルバッファ */
+        private final List<TensorBuffer> outputTensors;
+
+        /** モデルが 1 回の推論で受け取れる局面数 (モデルのバッチの大きさ) */
+        private final int batchSize;
+
+        /** まとめて推論するときのインプット (batchSize が 2 以上の場合だけ作る) */
+        private final float[] batchInput;
+
+        /** モデルを作る
+         * @param am Asset Manager
+         * @param path モデルのパス
+         * @param target アクセラレータ
+         * @param gpuPrecision GPU で計算する精度 (target が GPU のときだけ使う)
+         * @throws LiteRtException モデルが作れない場合
+         */
+        Runner(AssetManager am, String path, Accelerator target,
+               CompiledModel.GpuOptions.Precision gpuPrecision) throws LiteRtException {
+            final CompiledModel.Options options = new CompiledModel.Options(target);
+            if (target == Accelerator.GPU) {
+                // 精度だけを指定し、ほかは null (LiteRT の標準値) のままにする
+                options.setGpuOptions(new CompiledModel.GpuOptions(
+                        null, null, null, gpuPrecision, null, null, null, null,
+                        null, null, null, null, null, null, null));
+            }
+            this.compiledModel = CompiledModel.create(am, path, options);
+            List<TensorBuffer> in = null;
+            List<TensorBuffer> out = null;
+            try {
+                in = this.compiledModel.createInputBuffers();
+                out = this.compiledModel.createOutputBuffers();
+                this.batchSize = detectBatchSize(in, out);
+            } catch (LiteRtException | RuntimeException e) {
+                closeBuffers(in);
+                closeBuffers(out);
+                this.compiledModel.close();
+                throw e;
+            }
+            this.inputTensors = in;
+            this.outputTensors = out;
+            this.batchInput = (1 < this.batchSize) ? new float[this.batchSize * InputGen.INPUT_SIZE] : null;
         }
-        for (TensorBuffer b : buffers) {
-            b.close();
+
+        /** 局面テーブルを最大 batchSize 個まとめて推論する
+         * @param inputGen 局面テーブルをインプットに変換するもの
+         * @param tables 局面テーブルのリスト
+         * @param indexList 推論する局面の tables の添字のリスト
+         * @param start indexList の中で推論を始める位置
+         * @param count 推論する局面の数 (batchSize 以下)
+         * @return モデルの出力 (先頭から count 個が各局面の手番側から見た勝率)。失敗した場合は null
+         */
+        float[] run(InputGen inputGen, List<Table> tables, List<Integer> indexList, int start, int count) {
+            try {
+                //
+                // インプットとして書き込む
+                if (batchInput == null) {
+                    inputGen.updateTable(tables.get(indexList.get(start)));
+                    inputTensors.getFirst().writeFloat(inputGen.getInput());
+                } else {
+                    for (int j = 0; j < count; j++) {
+                        inputGen.updateTable(tables.get(indexList.get(start + j)));
+                        System.arraycopy(inputGen.getInput(), 0,
+                                batchInput, j * InputGen.INPUT_SIZE, InputGen.INPUT_SIZE);
+                    }
+                    // 余った枠は前回のデータのままで良い (結果は使わない)
+                    inputTensors.getFirst().writeFloat(batchInput);
+                }
+                //
+                // 推論する
+                compiledModel.run(inputTensors, outputTensors);
+                //
+                // 1次元の結果を得る
+                final float[] output = outputTensors.getFirst().readFloat();
+                return (count <= output.length) ? output : null;
+            } catch (LiteRtException e) {
+                return null;
+            }
+        }
+
+        /** モデルが 1 回の推論で受け取れる局面数を調べる
+         * 入力のテンソルバッファの大きさを 1 局面分のインプットの大きさで割って求める
+         * @param in 入力のテンソルバッファ
+         * @param out 出力のテンソルバッファ
+         * @return 1 回の推論で受け取れる局面数 (分からない場合は 1)
+         * @throws IllegalStateException モデルの入力が 1 局面分より小さい (チャネル数が違う) 場合
+         */
+        private static int detectBatchSize(List<TensorBuffer> in, List<TensorBuffer> out) {
+            final int inputLength;
+            try {
+                inputLength = in.getFirst().readFloat().length;
+            } catch (Exception e) {
+                return 1;  // 大きさが分からない
+            }
+            if (inputLength < InputGen.INPUT_SIZE) {
+                // チャネル数が違う古いモデル (学習し直していない) を使っている
+                throw new IllegalStateException("モデルの入力の大きさが合いません: model=" + inputLength
+                        + " InputGen=" + InputGen.INPUT_SIZE + " (チャネル数=" + InputGen.MAX_CHANNEL + ")");
+            }
+            try {
+                final int outputLength = out.getFirst().readFloat().length;
+                final int size = inputLength / InputGen.INPUT_SIZE;
+                // 出力も局面数分ある場合だけまとめて推論する
+                return ((1 < size) && (size <= outputLength)) ? size : 1;
+            } catch (Exception e) {
+                return 1;
+            }
+        }
+
+        /** テンソルバッファとモデルを解放する */
+        void close() {
+            closeBuffers(inputTensors);
+            closeBuffers(outputTensors);
+            compiledModel.close();
+        }
+
+        /** テンソルバッファを解放する
+         * @param buffers テンソルバッファのリスト (null の場合は何もしない)
+         */
+        private static void closeBuffers(List<TensorBuffer> buffers) {
+            if (buffers == null) {
+                return;
+            }
+            for (TensorBuffer b : buffers) {
+                b.close();
+            }
         }
     }
 }
