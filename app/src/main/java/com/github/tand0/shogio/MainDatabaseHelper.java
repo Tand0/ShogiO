@@ -29,7 +29,7 @@ import java.util.zip.ZipInputStream;
 public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase {
 
     /** バージョンの定義 */
-    private static final int DATABASE_VERSION = 21;
+    private static final int DATABASE_VERSION = 23;
 
     /** ファイルの解凍を別スレッドで実施するためのクラス */
     private final ExecutorService executor = Executors.newSingleThreadExecutor();

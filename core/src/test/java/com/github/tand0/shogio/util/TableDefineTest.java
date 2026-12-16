@@ -324,4 +324,67 @@ public class TableDefineTest {
             Assert.assertEquals("負け数 " + i, TableDefine.ONE_LOS, eval.get(i).los);
         }
     }
+
+    /** 高速化の前に記録した testRegressionEvalMove() の値 */
+    private static final String GOLDEN_EVAL_MOVE =
+            "85abcb38968d6d4a5879448a3861c2420537fe3caf32376c4d41863f1e536200";
+
+    /** 高速化の前に記録した testRegressionCsa() の値 */
+    private static final String GOLDEN_CSA =
+            "d3449d2dd9868e83c507487260dd347ff5eab3ea790d4ff8e73b0e1af90d6245";
+
+    /** 高速化の前後で、DB の手の選び方の結果が変わらないことを確かめる (DB の値は key から決める) */
+    @Test
+    public void testRegressionEvalMove() {
+        final List<Table> tables = RegressionHelper.randomTables(20, 100);
+        final MainDatabase base = key -> {
+            final long h = key[0] ^ (key[1] * 31) ^ (key[2] * 17) ^ (key[3] * 7);
+            if ((h & 3) == 0) {
+                return null;
+            }
+            return new long[] {(h >>> 8) & 0x3FF, (h >>> 20) & 0x3FF};
+        };
+        final String actual = RegressionHelper.digest(out -> {
+            for (Table t : tables) {
+                final EvalMoveResult e = TableDefine.getEvalMoveList(base, t, 5, 7);
+                out.writeLong(e.win());
+                out.writeLong(e.los());
+                out.writeBoolean(TableDefine.checkWinTeTableList(t, t.createChild()));
+            }
+        });
+        Assert.assertEquals(GOLDEN_EVAL_MOVE, actual);
+    }
+
+    /** 高速化の前後で、棋譜の読み込み (勝敗・詰み・同じ局面の処理) の結果が変わらないことを確かめる */
+    @Test
+    public void testRegressionCsa() {
+        final String actual = RegressionHelper.digest(out -> {
+            for (int seed = 1; seed <= 30; seed++) {
+                final java.util.Random r = new java.util.Random(seed);
+                final List<String> moves = new ArrayList<>();
+                Table t = new Table(null, 0);
+                for (int ply = 0; ply < 150; ply++) {
+                    final List<AbstractTable> ch = t.createChild();
+                    if (ch.isEmpty() || ch.getFirst().table.equals(t)) {
+                        break;
+                    }
+                    final Table next = ch.get(r.nextInt(ch.size())).table;
+                    moves.add(Table.changeTeIntToString(t.getNewTe(next)));
+                    t = next;
+                }
+                moves.add((seed % 3 == 0) ? "%KACHI" : "%TORYO");
+                final List<String> position = List.of("V2.2", "PI", "+");
+                final List<DatabaseTable> eval = new ArrayList<>();
+                TableDefine.runFileCsaStream(eval, true, new ByteArrayInputStream(
+                        csa(position, moves.toArray(new String[0])).getBytes(StandardCharsets.UTF_8)), 0);
+                out.writeInt(eval.size());
+                for (DatabaseTable d : eval) {
+                    RegressionHelper.writeLongs(out, d.table.createUndo());
+                    out.writeLong(d.win);
+                    out.writeLong(d.los);
+                }
+            }
+        });
+        Assert.assertEquals(GOLDEN_CSA, actual);
+    }
 }

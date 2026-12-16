@@ -35,11 +35,23 @@ import java.util.regex.Pattern;
  */
 public class StatusManager implements SendListener, Runnable {
 
-    /** 最大長考時間(sec) */
-    final long SLEEP_MAX_TIME = 10;
+    /** 1 手に使う時間の上限 (秒) */
+    static final long SLEEP_MAX_TIME = 90;
 
-    /** 最小長考時間(sec) */
-    final long SLEEP_MIN_TIME = 2;
+    /** 1 手に使う時間の下限 (秒) */
+    static final long SLEEP_MIN_TIME = 2;
+
+    /** 時間制限が無い対局で 1 手に使う時間 (秒) */
+    static final long SLEEP_NO_LIMIT_TIME = 10;
+
+    /** 1 局で自分が指す手の数の見込み。残りの持ち時間を (この数 - 指した手の数) 手で配分する */
+    static final long EXPECTED_MY_MOVES = 45;
+
+    /** 配分する手数の下限。長い対局になっても、残りの持ち時間をこの手数より速くは使わない */
+    static final long MIN_MOVES_LEFT = 15;
+
+    /** 時間切れにならないように残しておく時間 (秒) */
+    static final long SLEEP_SAFETY_TIME = 1;
 
     /** データベース */
     private MainDatabase database;
@@ -146,35 +158,65 @@ public class StatusManager implements SendListener, Runnable {
     /** パイプの作成 */
     public final Pipe pipe;
 
-    /** 最大沈黙時間
-     * 持ち時間から計算し、SLEEP_MIN_TIME 以上 SLEEP_MAX_TIME 以下にする
+    /** 1 手に使う時間 (秒) を決める
+     * 残りの持ち時間を、この先に指す手の数の見込みで配分する (computeSleepTime() を参照)
      *
-     * @return 最大沈黙時間(秒)
+     * @return 1 手に使う時間 (秒)
      * @throws InterruptedException 割り込まれた場合
      */
     public long getSleepTime() throws InterruptedException {
-        long time;
-        // Total_Time 記述と Increment 加算時間の両方の記述が省略された場合、
-        // 対局全体を通じた時間制限は存在しない。→ SLEEP_MAX_TIME 秒にする。
-        if ((totalTime == 0) && (incrementTime == 0)) {
-            time = SLEEP_MAX_TIME;
-        } else {
-            // 残り時間 (Time_Unit 単位)。加算時間は自分が指した手の数だけ増える
-            final long remain = totalTime // 持ち時間
-                    + (myMoveCount * incrementTime) // 加算時間
-                    + byoyomiTime // 秒読み時間
-                    + delayTime // 遅延時間
-                    - this.sumTime; // 自分が使った時間
-            time = remain * timeUnitMs / 1000L; // 秒にする
-        }
+        final long time = computeSleepTime(totalTime, incrementTime, byoyomiTime, delayTime,
+                sumTime, myMoveCount, timeUnitMs);
         forGUI.send("st=" + time + " s=" + this.sumTime
-                + " tt=" + totalTime + " it=" + incrementTime);
-        // Total_Timeから経過時間は最大で SLEEP_MAX_TIME 秒とする
-        time = Math.min(SLEEP_MAX_TIME, time);
-        // 時間が2秒を切った場合、SLEEP_MIN_TIME 秒とする。
-        time = Math.max(time, SLEEP_MIN_TIME);
-        //
+                + " tt=" + totalTime + " it=" + incrementTime + " bt=" + byoyomiTime);
         return time;
+    }
+
+    /** 1 手に使う時間 (秒) を、持ち時間から計算する
+     * <ul>
+     * <li>持ち時間・加算時間・秒読みが全部無い (時間制限が無い) 場合は SLEEP_NO_LIMIT_TIME 秒</li>
+     * <li>残りの持ち時間を、この先に指す手の数の見込み (EXPECTED_MY_MOVES - 指した手の数。
+     *     ただし MIN_MOVES_LEFT 以上) で割り、この手で使える加算時間と秒読みを足す</li>
+     * <li>使える時間 (残りの持ち時間 + 秒読み + 遅延時間) から SLEEP_SAFETY_TIME 秒を残す</li>
+     * <li>SLEEP_MIN_TIME 秒以上、SLEEP_MAX_TIME 秒以下にする</li>
+     * </ul>
+     * 例: 持ち時間 1500 秒・加算 0 の対局で、序盤の 15 手を定跡 (0 秒) で指すと、16 手目は
+     * 1500 ÷ 30 = 50 秒。毎回使い切ると 30 手目ごろまで 50 秒ほどで続き、30 手を過ぎると
+     * 残りの 1/15 ずつになって短くなっていく (43 手目で約 22 秒、残り約 300 秒)。
+     * (以前は 60 手で配分していたので、実戦では 1,500 秒のうち 473 秒しか使わずに負けていた)
+     *
+     * @param totalTime 持ち時間 (Time_Unit 単位)
+     * @param incrementTime 1 手ごとの加算時間 (Time_Unit 単位)
+     * @param byoyomiTime 秒読み (Time_Unit 単位)
+     * @param delayTime 遅延時間 (Time_Unit 単位)
+     * @param sumTime 自分が使った時間 (Time_Unit 単位)
+     * @param myMoveCount 自分が指した手の数
+     * @param timeUnitMs Time_Unit (ミリ秒)
+     * @return 1 手に使う時間 (秒)
+     */
+    static long computeSleepTime(long totalTime, long incrementTime, long byoyomiTime, long delayTime,
+                                 long sumTime, int myMoveCount, long timeUnitMs) {
+        if ((totalTime == 0) && (incrementTime == 0) && (byoyomiTime == 0)) {
+            return SLEEP_NO_LIMIT_TIME;
+        }
+        // 残りの持ち時間 (秒)。加算時間は自分が指した手の数だけ増えている。秒読みに入っていたら 0
+        final long mainRemain = Math.max(0,
+                (totalTime + (myMoveCount * incrementTime) - sumTime) * timeUnitMs / 1000L);
+        final long byoyomi = byoyomiTime * timeUnitMs / 1000L;
+        final long increment = incrementTime * timeUnitMs / 1000L;
+        final long delay = delayTime * timeUnitMs / 1000L;
+        //
+        // 残りの持ち時間を配分し、この手で使える加算時間と秒読みは使い切る
+        // (加算時間は指した後に足されるので、この手でも同じだけ使って良い)
+        final long movesLeft = Math.max(MIN_MOVES_LEFT, EXPECTED_MY_MOVES - myMoveCount);
+        long time = (mainRemain / movesLeft) + Math.min(increment, mainRemain) + byoyomi;
+        //
+        // 時間切れにならないように、使える時間から少し残す
+        final long available = mainRemain + byoyomi + delay - SLEEP_SAFETY_TIME;
+        time = Math.min(time, available);
+        //
+        time = Math.min(time, SLEEP_MAX_TIME);
+        return Math.max(time, SLEEP_MIN_TIME);
     }
 
     /** コンストラクタ
@@ -303,8 +345,9 @@ public class StatusManager implements SendListener, Runnable {
                         if ((this.serverState == ST.FIGHT) && queue.isEmpty()) {
                             forGUI.send("t=" + (sleep / 1000)
                                     + " s=" + this.sumTime
-                                    + " tt=" + totalTime
-                                    + " it=" + incrementTime);
+                                    + " tt=" + this.totalTime
+                                    + " it=" + this.incrementTime
+                                    + " fs=" + this.explorer.getFactorySize());
                         }
                     }
                     Iterator<SelectionKey> it = selector.selectedKeys().iterator();
@@ -910,34 +953,6 @@ public class StatusManager implements SendListener, Runnable {
             this.sumTime += Table.changeTeStringToTime(teString);
             this.myMoveCount++;
         }
-    }
-
-    /** 自分が使った時間を取得する (テスト用)
-     * @return 自分が使った時間 (Time_Unit 単位)
-     */
-    long usedTime() {
-        return sumTime;
-    }
-
-    /** 自分が指した手の数を取得する (テスト用)
-     * @return 自分が指した手の数
-     */
-    int myMoveCount() {
-        return myMoveCount;
-    }
-
-    /** 時間の単位を取得する (テスト用)
-     * @return 時間の単位 (ミリ秒)
-     */
-    long timeUnitMs() {
-        return timeUnitMs;
-    }
-
-    /** 対局の局面のリストを取得する (テスト用)
-     * @return 開始局面からの局面のリスト
-     */
-    List<AbstractTable> allTableList() {
-        return allTableList;
     }
 
     /** 対局開始 (START) の処理。自分の手番なら指す

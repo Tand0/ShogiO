@@ -472,7 +472,7 @@ N*4e 8h7g+ 0 0 2
             AllBitboard all = new AllBitboard(table);
             //
             // 王手かどうかチェック
-            Assert.assertTrue(table.checkSelfMate(table.getSide(), all));
+            Assert.assertTrue(TableTestHelper.checkSelfMate(table, table.getSide(), all));
             //
             // 打ち歩詰めチェック
             Assert.assertTrue(table.checkFuMate(memento, all));
@@ -569,7 +569,7 @@ N*4e 8h7g+ 0 0 2
             AllBitboard all = new AllBitboard(table);
             //
             // 王手かどうかチェック
-            Assert.assertTrue(table.checkSelfMate(side, all));
+            Assert.assertTrue(TableTestHelper.checkSelfMate(table, side, all));
             //
             // 打ち歩詰めでないことチェック
             Assert.assertFalse(table.checkFuMate(memento, all));
@@ -1190,7 +1190,7 @@ N*4e 8h7g+ 0 0 2
             {29L, 174L, 5322723948L},
             {30L, 2162L, -40853390136L},
             {31L, 1384L, 32191296219L},
-            {32L, 50L, 18211975908L},
+            {32L, 129L, -10497561875L},  // 王手を受ける手の取りこぼしを直して 50 → 129 になった
             {33L, 3201L, 20491308073L},
             {34L, 2578L, -41470937986L},
             {35L, 5417L, 164888440461L},
@@ -1211,6 +1211,81 @@ N*4e 8h7g+ 0 0 2
         }
     }
 
+    /** iterate() を繰り返して作った手の列 (前の作り方)。勝ちのときは最後に WIN を入れる */
+    private static List<Integer> iterateMoves(Table parent) {
+        List<Integer> moves = new ArrayList<>();
+        long[] undo = parent.createUndo();
+        AllBitboard all = new AllBitboard(parent);
+        Table target = parent.clone();
+        int te = LOS;
+        while (((te = target.iterate(te, undo, all)) != LOS) && (te != WIN)) {
+            moves.add(te);
+            target.setUndo(undo);
+        }
+        if (te == WIN) {
+            moves.add(WIN);
+        }
+        return moves;
+    }
+
+    /** createChild() (全部の手をまとめて作る) の手の列 */
+    private static List<Integer> createChildMoves(Table parent) {
+        List<Integer> moves = new ArrayList<>();
+        for (AbstractTable c : parent.createChild()) {
+            moves.add(c.table.equals(parent) ? WIN : parent.getNewTe(c.table));
+        }
+        return moves;
+    }
+
+    /**
+     * 全部の手をまとめて作る createChild() が、iterate() を繰り返したときと同じ手を同じ順番で作ること。
+     * 王手の局面を多く通るように、王手を掛ける手を選びやすくしている
+     */
+    @Test
+    public void testCreateChildSameAsIterate() {
+        int checked = 0;
+        int oute = 0;
+        for (long seed = 1; seed <= 80; seed++) {
+            Random rand = new Random(seed);
+            Table t = new Table(null, 0);
+            for (int ply = 0; ply < 200; ply++) {
+                assertEquals("seed=" + seed + " ply=" + ply + "\n" + t,
+                        iterateMoves(t), createChildMoves(t));
+                checked++;
+                if (new AllBitboard(t).isKingAttacked(t.getSide())) {
+                    oute++;
+                }
+                List<AbstractTable> c = t.createChild();
+                if (c.isEmpty() || c.get(0).table.equals(t)) {
+                    break; // 詰み、または勝ち
+                }
+                Table next = c.get(rand.nextInt(c.size())).table;
+                for (int k = 0; k < 4; k++) {
+                    Table cand = c.get(rand.nextInt(c.size())).table;
+                    if (new AllBitboard(cand).isKingAttacked(cand.getSide())) {
+                        next = cand; // 王手を掛ける手を選ぶ
+                        break;
+                    }
+                }
+                t = next;
+            }
+        }
+        assertTrue("局面数=" + checked, 5000 < checked);
+        assertTrue("王手の局面数=" + oute, 500 < oute);
+    }
+
+    /**
+     * 王手を掛けられて玉が逃げられる局面で、玉が逃げた先より前のマスへの「王手を防ぐ手」も作ること。
+     * (iterate() は玉が逃げた先のマスを覚えたままにして、この手を取りこぼしていた)
+     */
+    @Test
+    public void testOuteBlockAfterKingMoves() {
+        Table t = randomPosition(32, 10 + 32 * 4);
+        assertTrue(new AllBitboard(t).isKingAttacked(t.getSide()));
+        assertEquals(createChildMoves(t), iterateMoves(t));
+        assertEquals(129, perft(t, 2)[0]);
+    }
+
     /** 生成された子局面で、指した側の玉に王手が掛かっていないこと (全利き計算で確認) */
     @Test
     public void testNoSelfCheck() {
@@ -1222,7 +1297,7 @@ N*4e 8h7g+ 0 0 2
                     continue; // 勝ち宣言
                 }
                 assertFalse("seed=" + seed + "\n" + c.table,
-                        c.table.checkSelfMate(side, new AllBitboard(c.table)));
+                        TableTestHelper.checkSelfMate(c.table, side, new AllBitboard(c.table)));
             }
         }
     }
@@ -1238,7 +1313,7 @@ N*4e 8h7g+ 0 0 2
         for (long seed = 1; seed <= 300; seed++) {
             Table t = randomPosition(seed, (int) (seed % 160));
             for (int side = 0; side <= 1; side++) {
-                if (t.checkSelfMate(side, new AllBitboard(t))) {
+                if (TableTestHelper.checkSelfMate(t, side, new AllBitboard(t))) {
                     continue; // 前提: 王手が掛かっていない
                 }
                 for (int pos = 0; pos < TableDefine.B_MAX * TableDefine.B_MAX; pos++) {
@@ -1249,7 +1324,7 @@ N*4e 8h7g+ 0 0 2
                     }
                     Table work = t.clone();
                     work.setKoma(TableDefine.pNull, pos);
-                    boolean expected = work.checkSelfMate(side, new AllBitboard(work));
+                    boolean expected = TableTestHelper.checkSelfMate(work, side, new AllBitboard(work));
                     boolean actual = work.isDiscoveredCheck(
                             side, pos % TableDefine.B_MAX, pos / TableDefine.B_MAX);
                     assertEquals("seed=" + seed + " side=" + side + " pos=" + pos + "\n" + t,
@@ -1366,5 +1441,40 @@ N*4e 8h7g+ 0 0 2
         Assert.assertEquals(2,Table.changeTeToOldY(te));
         Assert.assertEquals(3,Table.changeTeToNewX(te));
         Assert.assertEquals(4,Table.changeTeToNewY(te));
+    }
+
+    /** 高速化の前に記録した testRegression() の値 */
+    private static final String GOLDEN_TABLE =
+            "4c4a7922a31a222ab24d9bf48fcf6c0387b09809546e1cdf22c39fe3b5c77825";
+
+    /**
+     * 高速化の前後で、合法手の生成・ハッシュ・比較・反転の結果が変わらないことを確かめる
+     * (乱数の種を固定した対局の局面で、高速化の前の実装で記録した値と比べる)
+     */
+    @Test
+    public void testRegression() {
+        final List<Table> tables = RegressionHelper.randomTables(40, 120);
+        final String actual = RegressionHelper.digest(out -> {
+            out.writeInt(tables.size());
+            Table prev = tables.getFirst();
+            for (Table t : tables) {
+                out.writeInt(t.hashCode());
+                out.writeInt(Integer.signum(t.compareTo(prev)));
+                out.writeBoolean(t.equals(prev));
+                out.writeBoolean(t.equalsTableOnly(prev));
+                final List<AbstractTable> children = t.createChild();
+                out.writeInt(children.size());
+                for (AbstractTable c : children) {
+                    RegressionHelper.writeLongs(out, c.table.createUndo());
+                    out.writeInt(c.table.hashCode());
+                    out.writeInt(t.getNewTe(c.table));
+                }
+                RegressionHelper.writeLongs(out, t.flippingHorizontal().createUndo());
+                RegressionHelper.writeLongs(out, t.flippingVertical().createUndo());
+                out.writeInt(t.flippingHorizontal().hashCode());
+                prev = t;
+            }
+        });
+        assertEquals(GOLDEN_TABLE, actual);
     }
 }

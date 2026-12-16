@@ -55,12 +55,13 @@ public class Main {
         String gameName = "default-1500-0";
         String senGo = "*";
         boolean loopingMode = false;
-        int maxTableFactory = 100000;
-        int maxNoChange = 100000;
-        int maxLevel = 5;
-        int minSon = 10;
-        //起動する
-        new MessageConnectRequest(
+        // PC (GPU) では 1 手 50〜90 秒で 10 万局面を超えるので、時間いっぱい読めるように上げる
+        int maxTableFactory = 400000;
+        int maxNoChange = 25;
+        int maxLevel = 4;
+        int minSon = 7;
+        // 接続の要求を StatusManager に送る (アプリの「接続」ボタンと同じ)
+        final MessageConnectRequest request = new MessageConnectRequest(
                 ip,
                 port,
                 user,
@@ -74,6 +75,12 @@ public class Main {
                 maxNoChange,
                 maxLevel,
                 minSon);
+        try {
+            statusManager.send(request);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            System.out.println("connect request was interrupted");
+        }
     }
 
     /** 外部から処理を要求されたとき用 */

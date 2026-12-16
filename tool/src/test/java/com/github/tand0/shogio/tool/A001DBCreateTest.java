@@ -220,6 +220,9 @@ public class A001DBCreateTest {
         File total = new File(folder, "total.db");
         new A001DBCreate().attachDatabase(total.getAbsolutePath(),
                 List.of("x/a.zip", "x/b.zip", "x/c.zip"), folder.getAbsolutePath());
+        // 作りかけの名前で書いて、最後に本来の名前に変えている
+        Assert.assertTrue(total.exists());
+        Assert.assertFalse(MyTimer.tempDbOf(total).exists());
         //
         File single = tmp.newFile();
         write(single, senteWin, goteWin, senteWin, goteWin);

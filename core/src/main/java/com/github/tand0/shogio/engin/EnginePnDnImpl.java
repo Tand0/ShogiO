@@ -13,8 +13,11 @@ import java.util.List;
 
 /** 詰みエンジン */
 public abstract class EnginePnDnImpl {
-    /** 学習する最大局面数 */
-    private static final int MAX_TABLE = 100000;
+    /** 学習する最大局面数 (ふだんの探索の上限) */
+    static final int MAX_TABLE = 100000;
+
+    /** 今の探索の最大局面数 (先読みでは createNow(Table, int) で大きくする) */
+    private int maxTable = MAX_TABLE;
 
     /** 読み深さ */
     private static final int MAX_LEVEL = 30;
@@ -55,6 +58,23 @@ public abstract class EnginePnDnImpl {
     }
 
     /**
+     * 最大局面数を指定して、詰みがあるか確認する (先読みで、ふだんより深く読むときに使う)。
+     * 終了後に工場と同一局面回避用のスタックをクリアする
+     * @param table 局面テーブル
+     * @param maxTable 最大局面数
+     * @return 詰ませる手の PnDn テーブル (詰みが無い場合は null)
+     */
+    public PnDnTable createNow(Table table, int maxTable) {
+        final int saved = this.maxTable;
+        this.maxTable = maxTable;
+        try {
+            return createNow(table);
+        } finally {
+            this.maxTable = saved;
+        }
+    }
+
+    /**
      * 詰みがあるか確認する (工場とスタックはクリアしない)
      * @param table 局面テーブル
      * @return 詰ませる手の PnDn テーブル (詰みが無い場合は null)
@@ -68,7 +88,7 @@ public abstract class EnginePnDnImpl {
         PnDnTable calculateResult = null;
         for (;;) {
             int factorySize = factory.size();
-            if (MAX_TABLE <= factorySize) break;
+            if (maxTable <= factorySize) break;
             if (isEnd()) break;
             int pn = next.getPn(or);
             int dn = next.getDn(or);
@@ -152,6 +172,12 @@ public abstract class EnginePnDnImpl {
                 // ターゲットを残して前消し
                 resultList.clear();
                 return target;
+            } else {
+                // まだ決着していない子局面は、Pn/Dn の集計に戻す。
+                // getMinPnList() でリストから外したままにすると、AND ノードで
+                // 「他の受けは全部詰み」のとき、調べ途中の一番良い受けが無視されて
+                // 受けが無い (= 詰み) と誤判定する (玉が逃げられるのに詰みとして王手を続けてしまう)
+                resultList.add(target);
             }
         } else if (!resultList.isEmpty()) {
             // 子局面は残っているが、どれもスタックにある (同じ局面に戻る手しかない)。

@@ -57,37 +57,27 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
      */
     @Override
     public boolean equals(Object o) {
-        if (super.equals(o)) {
-            return true; // 局面が同じなら同じになる
+        // 評価値の比較を先にする (局面の比較より軽い。結果は前と同じ)
+        if ((o instanceof MinMaxEvalTable ett) && (Float.compare(ett.eval, this.eval) == 0)) {
+            return true;
         }
-        if (o instanceof MinMaxEvalTable ett) {
-            return Float.compare(ett.eval, this.eval) == 0;
-        }
-        return false;
+        return super.equals(o); // 局面が同じなら同じになる
     }
     /** 手番側にとって良い手が先になるように比較する
-     * 評価値が同じ場合は局面テーブルで比較する
+     * 評価値が同じ場合と、局面が同じ場合は 0 (前の実装で局面テーブルで比較する処理は、equals() が先に 0 を返すので使われていなかった)
      * @param o 比較対象
      * @return 小さい場合は負、同じ場合は 0、大きい場合は正
      */
     @Override
     public int compareTo(MinMaxEvalTable o) {
-        if (this.equals(o)) {
-            return 0; // 局面が同じなら同じになる
+        // 評価値の比較を先にして、評価値が違うときだけ局面を比べる (結果は前と同じ)。
+        // 評価値が同じ、または局面が同じなら 0
+        final int c = Float.compare(o.eval, this.eval);
+        if ((c == 0) || this.table.equals(o.table)) {
+            return 0;
         }
-        float diff;
-        if (o instanceof MinMaxEvalTable ett) {
-            diff = Float.compare(ett.eval, this.eval);
-        } else {
-            diff = 0.5f;
-        }
-        //
-        if (diff == 0f) {
-            return table.compareTo(o.table);
-        }
-        // 手番に応じて符号を反転
         return (this.table.getSide() == 0)
-                ? (diff > 0 ? -1 : 1)
-                : (diff > 0 ? 1 : -1);
+                ? ((c > 0) ? -1 : 1)
+                : ((c > 0) ? 1 : -1);
     }
 }

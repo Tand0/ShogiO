@@ -1,10 +1,12 @@
 package com.github.tand0.shogio.engin;
 
+import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.Table;
 
 import org.junit.Before;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +20,42 @@ public class StatusManagerProtocolTest {
 
     /** テスト対象 */
     private StatusManager manager;
+
+    /** StatusManager の private なフィールドを読む (本体にテスト用の取得メソッドを置かないため)
+     * @param name フィールド名
+     * @param <T> フィールドの型
+     * @return フィールドの値
+     */
+    @SuppressWarnings("unchecked")
+    private <T> T field(String name) {
+        try {
+            final Field f = StatusManager.class.getDeclaredField(name);
+            f.setAccessible(true);
+            return (T) f.get(manager);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** @return 自分が使った時間 (Time_Unit 単位) */
+    private long usedTime() {
+        return field("sumTime");
+    }
+
+    /** @return 自分が指した手の数 */
+    private int myMoveCount() {
+        return field("myMoveCount");
+    }
+
+    /** @return 時間の単位 (ミリ秒) */
+    private long timeUnitMs() {
+        return field("timeUnitMs");
+    }
+
+    /** @return 開始局面からの局面のリスト */
+    private List<AbstractTable> allTableList() {
+        return field("allTableList");
+    }
 
     /** GUI に送られたもの */
     private final List<Object> gui = new ArrayList<>();
@@ -69,9 +107,9 @@ public class StatusManagerProtocolTest {
                 "-8384FU,T30",   // 相手
                 "+2625FU,T7",    // 自分
                 "-8485FU,T40");  // 相手
-        assertEquals(12, manager.usedTime());
-        assertEquals(2, manager.myMoveCount());
-        assertEquals(5, manager.allTableList().size());
+        assertEquals(12, usedTime());
+        assertEquals(2, myMoveCount());
+        assertEquals(5, allTableList().size());
     }
 
     /** 後手でも同じ */
@@ -79,8 +117,8 @@ public class StatusManagerProtocolTest {
     public void usedTimeGoteTest() throws Exception {
         summary("-", "1sec");
         receive("START:test", "+2726FU,T5", "-8384FU,T30", "+2625FU,T7");
-        assertEquals(30, manager.usedTime());
-        assertEquals(1, manager.myMoveCount());
+        assertEquals(30, usedTime());
+        assertEquals(1, myMoveCount());
     }
 
     /** 次の対局では、前の対局の値が残らない */
@@ -88,12 +126,12 @@ public class StatusManagerProtocolTest {
     public void resetTest() throws Exception {
         summary("+", "1sec");
         receive("START:test", "+2726FU,T5");
-        assertEquals(5, manager.usedTime());
+        assertEquals(5, usedTime());
         receive("#RESIGN", "#WIN");  // 1 局目が終わる
         summary("-", "1min");
-        assertEquals(0, manager.usedTime());
-        assertEquals(0, manager.myMoveCount());
-        assertEquals(60_000L, manager.timeUnitMs());
+        assertEquals(0, usedTime());
+        assertEquals(0, myMoveCount());
+        assertEquals(60_000L, timeUnitMs());
     }
 
     /** Time_Unit の読み取り */
@@ -145,14 +183,14 @@ public class StatusManagerProtocolTest {
                 "-3334FU,T7",
                 "END Position",
                 "END Game_Summary");
-        List<?> tables = manager.allTableList();
+        List<?> tables = allTableList();
         assertEquals(3, tables.size());
         Table expected = new Table(new Table(new Table(null, 0),
                 Table.changeTeStringToInt("+7776FU")), Table.changeTeStringToInt("-3334FU"));
-        assertEquals(expected, manager.allTableList().getLast().table);
+        assertEquals(expected, allTableList().getLast().table);
         // 自分 (後手) が使った時間だけを数える
-        assertEquals(7, manager.usedTime());
-        assertEquals(1, manager.myMoveCount());
+        assertEquals(7, usedTime());
+        assertEquals(1, myMoveCount());
     }
 
     /** PI (平手) の局面 */
@@ -165,8 +203,8 @@ public class StatusManagerProtocolTest {
                 "+",
                 "END Position",
                 "END Game_Summary");
-        assertEquals(1, manager.allTableList().size());
-        assertEquals(new Table(null, 0), manager.allTableList().getFirst().table);
+        assertEquals(1, allTableList().size());
+        assertEquals(new Table(null, 0), allTableList().getFirst().table);
     }
 
     /** 接続を止めると、送り残したメッセージを捨てる (次の接続で送らない) */

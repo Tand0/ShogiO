@@ -19,6 +19,11 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Tenso Flow とのアクセスを管理するクラス
@@ -27,10 +32,32 @@ import java.util.Map;
  * まとめて推論するモデルは空いた枠も計算するので、推論する局面が少ないときは 1 局面ずつのモデルを使う。
  * model_batch.tflite が無い場合や、2 つのモデルの結果が合わない場合は 1 局面ずつのモデルだけを使う。
  * </p>
+ * <p>
+ * モデルを作る・推論する・解放するのは、すべて専用のスレッド (tflite) で行う。
+ * GPU (OpenGL) のモデルは作ったスレッド以外から推論すると戻ってこなくなる
+ * (2026-12-15 エミュレータで、メインスレッドで作った GPU のモデルを探索エンジンのスレッドから推論すると、
+ *  nativeRun の中で CPU を 100% 使ったまま止まり、探索エンジンが 1 手も返せなかった)。
+ * どのスレッドから呼んでも、専用のスレッドに頼んで結果を待つ。推論は専用のスレッドで 1 つずつ行うので、
+ * キャッシュなどの中身は専用のスレッドだけが触る (synchronized は要らない)。
+ * </p>
  */
 public class TFLiteManager implements AutoCloseable, TensoInterface {
     /** ログのタグ */
     private static final String TAG = "TFLiteManager";
+
+    /** 専用のスレッドの名前 */
+    public static final String WORKER_THREAD_NAME = "tflite";
+
+    /** 専用のスレッド (最初に頼みごとをしたときに作られる) */
+    private volatile Thread workerThread = null;
+
+    /** モデルを作る・推論する・解放する専用のスレッド (1 本だけ。GPU のモデルを同じスレッドから使うため) */
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+        final Thread t = new Thread(r, WORKER_THREAD_NAME);
+        t.setDaemon(true);  // アプリの終了を妨げない
+        workerThread = t;
+        return t;
+    });
 
     /** まとめて推論するモデルのパス (無くても良い) */
     public static final String BATCH_MODEL_PATH = "model_batch.tflite";
@@ -55,10 +82,10 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
     private Runner batch = null;
 
     /** 1 局面ずつのモデルで実際に使っているアクセラレータ。モデルが作れなかった場合は NONE */
-    private Accelerator accelerator = Accelerator.NONE;
+    private volatile Accelerator accelerator = Accelerator.NONE;
 
     /** まとめて推論するモデルで実際に使っているアクセラレータ。使わない場合は NONE */
-    private Accelerator batchAccelerator = Accelerator.NONE;
+    private volatile Accelerator batchAccelerator = Accelerator.NONE;
 
     /** GPU で計算する精度 (CPU では使わない) */
     private CompiledModel.GpuOptions.Precision gpuPrecision = DEFAULT_GPU_PRECISION;
@@ -114,7 +141,7 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      * @param am Asset Manager
      * @param preferred 優先するアクセラレータ。CPU 以外が使えなければ CPU にする
      */
-    public synchronized void createInterpreter(AssetManager am, Accelerator preferred) {
+    public void createInterpreter(AssetManager am, Accelerator preferred) {
         createInterpreter(am, preferred, preferred);
     }
 
@@ -123,9 +150,20 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      * @param preferred 1 局面ずつのモデルで優先するアクセラレータ。CPU 以外が使えなければ CPU にする
      * @param batchPreferred まとめて推論するモデルで優先するアクセラレータ。CPU 以外が使えなければ CPU にする
      */
-    public synchronized void createInterpreter(AssetManager am, Accelerator preferred,
-                                               Accelerator batchPreferred) {
-        close();
+    public void createInterpreter(AssetManager am, Accelerator preferred, Accelerator batchPreferred) {
+        onWorker(() -> {
+            createOnWorker(am, preferred, batchPreferred);
+            return null;
+        });
+    }
+
+    /** インタプリタの生成 (専用のスレッドで呼ぶ)
+     * @param am Asset Manager
+     * @param preferred 1 局面ずつのモデルで優先するアクセラレータ
+     * @param batchPreferred まとめて推論するモデルで優先するアクセラレータ
+     */
+    private void createOnWorker(AssetManager am, Accelerator preferred, Accelerator batchPreferred) {
+        closeOnWorker();
         if ((preferred != Accelerator.CPU) && tryCreate(am, preferred, batchPreferred)) {
             return;
         }
@@ -154,7 +192,7 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
             Log.i(TAG, "アクセラレータ: " + target + " バッチ: " + this.single.batchSize);
         } catch (LiteRtException | RuntimeException e) {
             Log.w(TAG, target + " は使えません: " + e.getMessage());
-            close();
+            closeOnWorker();
             return false;
         }
         if ((batchTarget == Accelerator.CPU) || !tryCreateBatch(am, batchTarget)) {
@@ -238,15 +276,15 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
     /** まとめて推論するモデルで実際に使っているアクセラレータを取得する
      * @return GPU, CPU のどちらか。まとめて推論するモデルを使わない場合は NONE
      */
-    public synchronized Accelerator getBatchAccelerator() {
+    public Accelerator getBatchAccelerator() {
         return batchAccelerator;
     }
 
     /** まとめて推論するモデルのバッチの大きさを取得する
      * @return バッチの大きさ (まとめて推論するモデルを使わない場合は 1)
      */
-    public synchronized int getBatchSize() {
-        return (batch == null) ? 1 : batch.batchSize;
+    public int getBatchSize() {
+        return onWorker(() -> (batch == null) ? 1 : batch.batchSize, 1);
     }
 
     /** テーブルを入れると InputGen に変換し、TensorFlow を使って勝率を取得する
@@ -255,7 +293,15 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      * @throws RuntimeException 取得に失敗した場合
      */
     @Override
-    public synchronized Float runCompiledModel(Table table) throws RuntimeException {
+    public Float runCompiledModel(Table table) throws RuntimeException {
+        return onWorker(() -> runOnWorker(table), null);
+    }
+
+    /** 1 局面の先手勝率を求める (専用のスレッドで呼ぶ)
+     * @param table 局面テーブル
+     * @return 先手勝率 (モデルが無い場合や推論に失敗した場合は null)
+     */
+    private Float runOnWorker(Table table) {
         if (this.single == null) {
             return null;
         }
@@ -263,7 +309,7 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
         if (cached != null) {
             return cached;  // キャッシュにあれば推論しない
         }
-        return runCompiledModelBatch(List.of(table))[0];
+        return runBatchOnWorker(List.of(table))[0];
     }
 
     /** 複数の局面テーブルをまとめて評価する
@@ -274,7 +320,15 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      * @throws RuntimeException 取得に失敗した場合
      */
     @Override
-    public synchronized Float[] runCompiledModelBatch(List<Table> tables) throws RuntimeException {
+    public Float[] runCompiledModelBatch(List<Table> tables) throws RuntimeException {
+        return onWorker(() -> runBatchOnWorker(tables), new Float[tables.size()]);
+    }
+
+    /** 複数の局面テーブルをまとめて評価する (専用のスレッドで呼ぶ)
+     * @param tables 局面テーブルのリスト
+     * @return 先手勝率の配列 (tables と同じ順番。モデルが無い場合や推論に失敗した局面は null)
+     */
+    private Float[] runBatchOnWorker(List<Table> tables) {
         final Float[] results = new Float[tables.size()];
         if (this.single == null) {
             return results;
@@ -349,7 +403,17 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      * 上限を下げた場合は、キャッシュを空にする
      * @param cacheMaxSize キャッシュする局面数の上限 (0 の場合はキャッシュしない)
      */
-    public synchronized void setCacheMaxSize(int cacheMaxSize) {
+    public void setCacheMaxSize(int cacheMaxSize) {
+        onWorker(() -> {
+            setCacheMaxSizeOnWorker(cacheMaxSize);
+            return null;
+        }, null);
+    }
+
+    /** キャッシュする局面数の上限を設定する (専用のスレッドで呼ぶ)
+     * @param cacheMaxSize キャッシュする局面数の上限 (0 の場合はキャッシュしない)
+     */
+    private void setCacheMaxSizeOnWorker(int cacheMaxSize) {
         if (cacheMaxSize < this.cacheMaxSize) {
             this.cache.clear();
         }
@@ -357,10 +421,87 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
     }
 
     /** AutoCloseable を使って try 文でクローズできるようにする
-     * テンソルバッファとモデルを解放し、アクセラレータを NONE に戻す。キャッシュも空にする
+     * テンソルバッファとモデルを解放し、アクセラレータを NONE に戻す。キャッシュも空にする。
+     * 専用のスレッドも止めるので、close() の後は推論できない (推論の結果は null になる)
      */
     @Override
-    public synchronized void close() {
+    public void close() {
+        onWorker(() -> {
+            closeOnWorker();
+            return null;
+        }, null);
+        worker.shutdown();
+    }
+
+    /** 専用のスレッドで処理する (専用のスレッドから呼んだ場合は、そのまま処理する)
+     * @param task 処理
+     * @param <T> 処理の結果の型
+     * @return 処理の結果
+     * @throws RuntimeException 処理が例外を投げた場合 (例外はそのまま投げ直す)
+     * @throws IllegalStateException close() の後に呼んだ場合や、待っている間に割り込まれた場合
+     */
+    private <T> T onWorker(Callable<T> task) {
+        if (Thread.currentThread() == workerThread) {
+            return callDirect(task);  // 専用のスレッドの中から呼ばれた (例えばモデルを作るときの試しの推論)
+        }
+        try {
+            return worker.submit(task).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("推論を待っている間に割り込まれました", e);
+        } catch (ExecutionException e) {
+            final Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException r) {
+                throw r;
+            }
+            if (cause instanceof Error err) {
+                throw err;
+            }
+            throw new IllegalStateException(cause);
+        } catch (RejectedExecutionException e) {
+            throw new IllegalStateException("close() の後に呼ばれました", e);
+        }
+    }
+
+    /** 専用のスレッドで処理する。close() の後や割り込まれた場合は、代わりの値を返す
+     * @param task 処理
+     * @param fallback close() の後や割り込まれた場合に返す値
+     * @param <T> 処理の結果の型
+     * @return 処理の結果 (close() の後や割り込まれた場合は fallback)
+     * @throws RuntimeException 処理が例外を投げた場合 (例外はそのまま投げ直す)
+     */
+    private <T> T onWorker(Callable<T> task, T fallback) {
+        if (worker.isShutdown() && (Thread.currentThread() != workerThread)) {
+            return fallback;
+        }
+        try {
+            return onWorker(task);
+        } catch (IllegalStateException e) {
+            if ((e.getCause() instanceof RejectedExecutionException)
+                    || (e.getCause() instanceof InterruptedException)) {
+                return fallback;
+            }
+            throw e;
+        }
+    }
+
+    /** 今のスレッドで処理する
+     * @param task 処理
+     * @param <T> 処理の結果の型
+     * @return 処理の結果
+     */
+    private static <T> T callDirect(Callable<T> task) {
+        try {
+            return task.call();
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** テンソルバッファとモデルを解放し、アクセラレータを NONE に戻す。キャッシュも空にする (専用のスレッドで呼ぶ) */
+    private void closeOnWorker() {
         if (single != null) {
             single.close();
             single = null;

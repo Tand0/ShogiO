@@ -12,11 +12,13 @@ model の構造だけが違う A001_create_mobilenetv5.py (MobileNet 系) と A0
   cd tool/src/main/python
   wsl -e ../../../../.venv/bin/python A001_create.py
 """
+import filecmp
 import glob
 import json
 import os
 import pathlib
 import re
+import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -32,6 +34,9 @@ from tensorflow.keras import models
 # 設定ファイル。以前はカレントフォルダ (tool/src/main/python) からの相対パスだったが、
 # どこから実行しても読めるように、このファイルの場所を基準にする
 CONFIG_FILE = str(Path(__file__).resolve().parents[4] / "app" / "src" / "main" / "assets" / "config.properties")
+
+# app の assets フォルダ (学習した model.tflite と model_batch.tflite を最後にここへコピーする)
+ASSETS_DIR = str(Path(CONFIG_FILE).parent)
 
 configs = None
 
@@ -453,6 +458,33 @@ def get_compute_policy(model: models.Model) -> str:
     return tf.keras.mixed_precision.global_policy().name
 
 
+LEARNING_RATE_ENV = "SHOGIO_LEARNING_RATE"
+"""学習率を渡す環境変数の名前 (A006RunPython が入れる)。"""
+
+
+def get_learning_rate(default: float, minimum: float) -> float:
+    """学習率を決める。環境変数 SHOGIO_LEARNING_RATE があればその値、無ければ default。
+
+    Args:
+        default: 環境変数が無い場合の学習率。
+        minimum: 学習率の最低値 (ReduceLROnPlateau の min_lr)。これ以下の値は受け付けない。
+
+    Returns:
+        学習率。
+
+    Raises:
+        ValueError: 環境変数の値が数でない、または minimum 以下か 1 以上の場合。
+    """
+    text = os.environ.get(LEARNING_RATE_ENV, "").strip()
+    if not text:
+        return default
+    value = float(text)
+    if not (minimum < value < 1.0):
+        raise ValueError(f"{LEARNING_RATE_ENV}={text} は {minimum} より大きく 1 より小さい値にしてください")
+    print(f"学習率: {value} ({LEARNING_RATE_ENV})")
+    return value
+
+
 def is_dataset_newer(app_name: str, path: str) -> bool:
     """学習データ (A005DBWrite が作る bin_ フォルダ) が、指定したファイルより新しいか。
 
@@ -479,6 +511,70 @@ def is_dataset_newer(app_name: str, path: str) -> bool:
     if newer:
         print(f"学習データ {bin_dir} が {target} より新しいので学習します")
     return newer
+
+
+def is_any_dataset_newer(app_names: list[str], path: str) -> bool:
+    """複数の学習データ (total、remain、estimate など) のどれか 1 つでも、指定したファイルより新しいか。
+
+    total だけを見ると、remain や estimate だけを作り直したときに学習し直さないので、全部を比べる。
+
+    Args:
+        app_names: 学習データのプロパティ名のリスト。
+        path: 比べるファイル (model.tflite など)。
+
+    Returns:
+        どれか 1 つでも新しい場合は True。
+    """
+    # any() に生成式を渡すと最初の True で止まるので、リストにして全部のメッセージを出す
+    return any([is_dataset_newer(name, path) for name in app_names])
+
+
+def temp_path(path: str) -> str:
+    """作りかけのファイル (またはフォルダ) の名前を返す。
+
+    拡張子の前に .tmp を入れる (model.keras → model.tmp.keras)。
+    Keras は保存先の名前が .keras で終わることを求めるので、後ろには付けない。
+
+    Args:
+        path: 本来の名前。
+
+    Returns:
+        作りかけの名前。
+    """
+    base, ext = os.path.splitext(path)
+    return f"{base}.tmp{ext}"
+
+
+def save_atomic(path: str, save: Callable[[str], None]) -> None:
+    """作りかけの名前で保存してから、本来の名前に変える。
+
+    保存の途中で止まっても、壊れたファイルが本来の名前で残らない
+    (残るのは作りかけの名前のものだけで、次の実行で消してから保存し直す)。
+    SavedModel のようなフォルダにも使える。
+
+    Args:
+        path: 本来の名前。
+        save: 渡された名前に保存する関数。
+    """
+    temp = temp_path(path)
+    remove_path(temp)  # 前回の実行が途中で止まった残り
+    save(temp)
+    if os.path.isdir(temp):
+        # フォルダは中身があると置き換えられないので、古い方を先に消す
+        remove_path(path)
+    os.replace(temp, path)
+
+
+def remove_path(path: str) -> None:
+    """ファイルかフォルダを消す。無ければ何もしない。
+
+    Args:
+        path: 消すファイルかフォルダ。
+    """
+    if os.path.isdir(path):
+        shutil.rmtree(path)
+    elif os.path.exists(path):
+        os.remove(path)
 
 
 def rebuild_with_policy(model: models.Model, policy_name: str,
@@ -590,8 +686,11 @@ def convert_to_tflite(model: models.Model, path: str) -> None:
     tflite_model = converter.convert()
     #
     # android用に .tflite ファイルとして保存
-    with open(path, 'wb') as f:
-        f.write(tflite_model)
+    # (作りかけの名前で書いてから本来の名前に変えるので、途中で止まっても壊れたファイルは残らない)
+    def write(name: str) -> None:
+        with open(name, 'wb') as f:
+            f.write(tflite_model)
+    save_atomic(path, write)
     print(f"Android用を {path} に保存")
 
 
@@ -615,6 +714,7 @@ def main(build_fn, result_dir=None):
     3. model を model.keras と SavedModel で保存し、model.tflite (1 局面ずつ) と
        model_batch.tflite (INFERENCE_BATCH_SIZE 局面まとめて) に変換する。
     4. estimate の局面 (初期局面から数手) で推論し、教師信号と並べて表示する。
+    5. model.tflite と model_batch.tflite が app の assets と違えば、assets にコピーする。
     """
     #
     # ベースのフォルダを決める
@@ -626,7 +726,7 @@ def main(build_fn, result_dir=None):
     base_dir = to_base_pass("app.db.eval") if result_dir is None else result_dir
     os.makedirs(base_dir, exist_ok=True)
     model_name = f"{base_dir}/model.keras"
-    model_name_savedmodel = f"{base_dir}/model_savedmodel"
+    model_name_saved_model = f"{base_dir}/model_saved_model"
     check_point = f"{base_dir}/time_checkpoints"
     android_model_name = f"{base_dir}/model.tflite"
     android_batch_model_name = f"{base_dir}/model_batch.tflite"
@@ -721,9 +821,15 @@ def main(build_fn, result_dir=None):
     print(f"学習の dtype policy: {training_policy}")
     #
     #
+    # 前回の実行で model.keras を保存している途中に止まった残りを消す
+    remove_path(temp_path(model_name))
     if pathlib.Path(model_name).exists():
         #
-        # model のファイルが存在するなら、それを使う
+        # model のファイルが存在するなら、それを使う。
+        # 学習データが新しくなって学習し直すときも、最初からではなく、この model の続きから学習する (意図どおり)。
+        #   - 前回までの学習の成果を引き継げるので、最初から学習するより短い時間で済む。
+        #   - そのため、同じデータでも何回目の実行かで結果が変わる。
+        #   - 最初から学習し直したいときは、model.keras を手で消してから実行する。
         model_3d = tf.keras.models.load_model(
             model_name, safe_mode=False)
         #
@@ -752,9 +858,10 @@ def main(build_fn, result_dir=None):
     epochs = 1000
     #
     # 変化がなくなったら精度を上げる
-    learning_rate_adamw = 1e-3   # 学習率(def: 0.001)
-    weight_decay        = 1e-3   # 重み減衰 (Keras の AdamW は 学習率 x この値 で減衰する)
     learning_rate_last  = 1e-6   # 学習率の最低値
+    # 学習率 (def: 0.001)。B000All (続きから学習する) は環境変数 SHOGIO_LEARNING_RATE で小さい値を渡す
+    learning_rate_adam_w = get_learning_rate(1e-3, learning_rate_last)
+    weight_decay        = 1e-3   # 重み減衰 (Keras の AdamW は 学習率 x この値 で減衰する)
     #
     # 時間による自動保存 コールバックの定義
     time_checkpoint_cb = TimeBasedCheckpoint(
@@ -790,32 +897,34 @@ def main(build_fn, result_dir=None):
     )
     #
     # モデルが存在 する 場合でかつandroid用のmodelが存在 する 場合 ⇒ 学習しない
-    #   (ただし、学習データ (bin_mytable_total) が android用のmodel より新しい場合は学習する)
+    #   (ただし、学習データ (bin_mytable_total、bin_mytable_remain、bin_mytable_estimate のどれか) が
+    #    android用のmodel より新しい場合は、model.keras の続きから学習する)
     # モデルが存在しない場合でかつandroid用のmodelが存在 する 場合 ⇒ 学習
     # モデルが存在 する 場合でかつandroid用のmodelが存在しない場合 ⇒ 学習
     # モデルが存在しない場合でかつandroid用のmodelが存在しない場合 ⇒ 学習
     if (not pathlib.Path(model_name).exists() or not pathlib.Path(android_model_name).exists()
-            or is_dataset_newer(dataset_app_name, android_model_name)):
+            or is_any_dataset_newer(
+                [dataset_app_name, dataset_remain_name, dataset_estimate_app_name], android_model_name)):
         print(f"学習を開始しました")
         #
         # 最適化アルゴリズムの指定
         #    Adam: Adaptive Moment Estimation
         #    AdamW: + Weight Decay
         #    SGD: 確率的勾配降下法
-        opt_adamw = tf.keras.optimizers.AdamW(
-            learning_rate=learning_rate_adamw, # 学習率の指定
+        opt_adam_w = tf.keras.optimizers.AdamW(
+            learning_rate=learning_rate_adam_w, # 学習率の指定
             weight_decay=weight_decay)   # 重み減衰
         #
         # BatchNormalization の gamma/beta とバイアスには重み減衰を掛けない
         # (optimizer が build される前 = fit() の前に呼ぶ必要がある)
-        opt_adamw.exclude_from_weight_decay(var_names=["gamma", "beta", "bias"])
+        opt_adam_w.exclude_from_weight_decay(var_names=["gamma", "beta", "bias"])
         #
         #
         # model の訓練方法の指定
         model_3d.compile(
             #
             # 最適化アルゴリズム
-            optimizer=opt_adamw,
+            optimizer=opt_adam_w,
             #
             # 損失関数
             #   binary_crossentropy,
@@ -857,12 +966,13 @@ def main(build_fn, result_dir=None):
         create_png(history_name_base)
         #
         # 保存
-        model_3d.save(model_name)
+        # (作りかけの名前で保存してから名前を変える。保存の途中で止まっても、壊れた model.keras は残らない)
+        save_atomic(model_name, model_3d.save)
         print(f"model を {model_name} に保存しました。")
         #
         # 保存
-        model_3d.export(model_name_savedmodel)
-        print(f"model を {model_name_savedmodel} に保存しました。")
+        save_atomic(model_name_saved_model, model_3d.export)
+        print(f"model を {model_name_saved_model} に保存しました。")
     #
     #
     # Android 用は float32 だけで計算する model にする (LiteRT は FP16 を嫌う)。
@@ -902,11 +1012,11 @@ def main(build_fn, result_dir=None):
     print("入力・教師信号・推論を交互に表示する")
     for x_batch, y_batch, _ in loaded_dataset:
         # バッチごとに推論
-        pred_batch = model_3d.predict(x_batch)
+        predict_batch = model_3d.predict(x_batch)
         # 表示が多くなったら打ち切り用のフラグをクリアする
         loop_pos = 0
         # バッチ内の各要素を1件ずつ表示
-        for x, y, p in zip(x_batch, y_batch, pred_batch):
+        for x, y, p in zip(x_batch, y_batch, predict_batch):
             print("predict:", p.item())          # モデル出力
             print("teacher:", y.numpy().item())  # 正解ラベル
             print_batch_data(channel_max, x)     # 盤面
@@ -915,6 +1025,34 @@ def main(build_fn, result_dir=None):
             if 3 <= loop_pos:
                 # 3件表示したら終了
                 break
+    #
+    # app の assets にコピーする (中身が同じならコピーしない)
+    copy_to_assets([android_model_name, android_batch_model_name])
+
+
+def copy_to_assets(paths: list[str], assets_dir: str = ASSETS_DIR) -> list[str]:
+    """model のファイルを app の assets フォルダにコピーする。
+
+    assets に同じ名前のファイルがあり、中身も同じならコピーしない (新しくなったときだけコピーする)。
+    コピーは作りかけの名前で書いてから本来の名前に変えるので、途中で止まっても壊れたファイルは残らない。
+
+    Args:
+        paths: コピーするファイル (model.tflite と model_batch.tflite)。
+        assets_dir: コピー先のフォルダ。
+
+    Returns:
+        コピーしたファイル (コピー先の名前) のリスト。
+    """
+    copied = []
+    for path in paths:
+        dst = os.path.join(assets_dir, os.path.basename(path))
+        if os.path.exists(dst) and filecmp.cmp(path, dst, shallow=False):
+            print(f"{dst} は {path} と同じなのでコピーしません")
+            continue
+        save_atomic(dst, lambda name, src=path: shutil.copy2(src, name))
+        print(f"{path} を {dst} にコピーしました")
+        copied.append(dst)
+    return copied
 
 def print_batch_data(channel_max, data_inp):
     """1 局面分の入力を、チャネルごとに盤面の形で表示する。

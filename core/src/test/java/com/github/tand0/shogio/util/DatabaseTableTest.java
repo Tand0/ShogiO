@@ -5,30 +5,6 @@ import org.junit.Test;
 
 /** DatabaseTable のテスト */
 public class DatabaseTableTest {
-    /** 反転のテスト */
-    @Test
-    public void flippingTest() {
-        Table table = new Table(null, 0);
-        DatabaseTable eT = new DatabaseTable(table, 2, 1);
-        //
-        // 上下反転すると先手有利になるはずである
-        Assert.assertEquals(eT, eT.flippingVertical().flippingVertical());
-        DatabaseTable flipping = eT.flippingVertical();
-        float flippingEval = DatabaseTable.getWinLosToRate(flipping.win, flipping.los);
-        float etEval = DatabaseTable.getWinLosToRate(eT.win, eT.los);
-        Assert.assertTrue(flippingEval <= etEval);
-        Assert.assertEquals(flipping.win , eT.los);
-        Assert.assertEquals(flipping.los , eT.win);
-        //
-        // 左右反転しても勝利は変わらない
-        Assert.assertEquals(eT, eT.flippingHorizontal().flippingHorizontal());
-        flipping = eT.flippingHorizontal();
-        flippingEval = DatabaseTable.getWinLosToRate(flipping.win, flipping.los);
-        etEval = DatabaseTable.getWinLosToRate(eT.win, eT.los);
-        Assert.assertEquals(flippingEval, etEval, 0.0f);
-        Assert.assertEquals(flipping.win , eT.win);
-        Assert.assertEquals(flipping.los , eT.los);
-    }
     /** compareTo() のテスト */
     @Test
     public void testCompareTo() {
@@ -98,5 +74,40 @@ public class DatabaseTableTest {
         final float many = DatabaseTable.getWinLosToRate(1000, 10000, 0, 100, 0.9);
         final float manyNeutral = DatabaseTable.getWinLosToRate(1000, 10000, 0, 100, 0.5);
         Assert.assertEquals(manyNeutral, many, 0.001f);
+    }
+
+    /** 高速化の前に記録した testRegression() の値 */
+    private static final String GOLDEN_DATABASE =
+            "e0bdcbd4bd0fc92448ae0c26bb742cb8882cb41e35336e6d5ad760dc639e7ee2";
+
+    /** 高速化の前後で、勝率・比較の結果が変わらないことを確かめる (同じ勝率・同じ局面も入れる) */
+    @Test
+    public void testRegression() {
+        final java.util.List<Table> tables = RegressionHelper.randomTables(10, 80);
+        final java.util.Random r = new java.util.Random(11);
+        final java.util.List<DatabaseTable> list = new java.util.ArrayList<>();
+        for (int i = 0; i < 600; i++) {
+            final Table t = tables.get(r.nextInt(tables.size()));
+            list.add(new DatabaseTable(t, r.nextInt(4) * 10L, r.nextInt(4) * 10L));
+        }
+        final String actual = RegressionHelper.digest(out -> {
+            for (int i = 0; i < list.size(); i++) {
+                final DatabaseTable a = list.get(i);
+                out.writeFloat(DatabaseTable.getWinLosToRate(a.win, a.los));
+                out.writeFloat(DatabaseTable.getWinLosToRate(a.win, a.los, i % 100));
+                out.writeFloat(DatabaseTable.getWinLosToRate(a.win, a.los, i % 100, 1 + (i % 7)));
+                for (int j = 0; j < 40; j++) {
+                    final DatabaseTable b = list.get((i * 7 + j * 13) % list.size());
+                    out.writeInt(a.compareTo(b));
+                    out.writeBoolean(a.equals(b));
+                }
+                RegressionHelper.writeLongs(out, a.table.flippingHorizontal().createUndo());
+                // 上下反転すると先手と後手が入れ替わるので、勝ち数と負け数も入れ替わる
+                RegressionHelper.writeLongs(out, a.table.flippingVertical().createUndo());
+                out.writeLong(a.los);
+                out.writeLong(a.win);
+            }
+        });
+        Assert.assertEquals(GOLDEN_DATABASE, actual);
     }
 }

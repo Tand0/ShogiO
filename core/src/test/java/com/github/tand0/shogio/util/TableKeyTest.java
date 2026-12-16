@@ -21,212 +21,9 @@ public class TableKeyTest {
 		String q = (new TableKey(only)).toString(); // 16進出力
 		Assert.assertEquals(64, q.length());
 		//
-		TableKey key = new TableKey(q); // もじから復元
+		TableKey key = TableTestHelper.fromHex(q); // もじから復元
 		Assert.assertEquals(q,key.toString()); // 動作確認
 		//
-	}
-	/**
-	 * 64bitテスト
-	 */
-	@Test
-    public void bitTest() {
-		TableKey key = new TableKey("0000000000000000000000000000000000000000000000000000000000000000");
-		Pointer p = new Pointer();
-		//
-		clearKey(key,p);
-		for (int i = 0 ; i < 256;i++) {
-			key.setData(p, 1, 1);
-		}
-		//
-		clearKey(key,p);
-		for (int i = 0 ; i < 256-3;i+=3) {
-			key.setData(p, 3, 0b111);
-		}
-	}
-	/**
-     * 64bitテスト
-     */
-    @Test
-    public void setBitTest() {
-        TableKey key1 = new TableKey(new Table(null, 0));
-        TableKey key2 = new TableKey(new Table(null, 0));
-        Assert.assertEquals(key1,key2);
-        //
-        Pointer p = new Pointer();
-        clearKey(key1,p);
-        clearKey(key2,p);
-        for (int i = 0 ; i < 256;i++) {
-            Assert.assertEquals(0, key1.getBit(i));
-            key1.setData(p, 1, 1);
-            Assert.assertEquals(1, key1.getBit(i));
-            //
-            Assert.assertEquals(0, key2.getBit(i));
-            key2.setBit(i, true);
-            Assert.assertEquals(1, key2.getBit(i));
-            //
-            Assert.assertEquals(key1,key2);
-        }
-    }
-
-	/** set のチェック */
-	@Test
-    public void setDataTest() {
-		Table oldTable = new Table(null, 0);
-		TableKey key = new TableKey(oldTable);
-		Pointer p = new Pointer();
-		//
-		clearKey(key,p);
-		Assert.assertEquals(
-                "0000000000000000" +
-                "0000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-		//
-		long data;
-		data = 1;
-		key.setData(p, 1, data);
-		Assert.assertEquals(
-                "8000000000000000" +
-                "0000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-		//
-		data = 0b10;
-		key.setData(p, 2, data);
-		Assert.assertEquals(
-                "c000000000000000" +
-                "0000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-		//
-		clearKey(key,p);
-		data = 0xc000000000000001L;
-		key.setData(p, 64, data);
-		Assert.assertEquals(
-                "c000000000000001" +
-                "0000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-		//
-		data = 0x1L;
-		key.setData(p, 1, data);
-		Assert.assertEquals(
-                "c000000000000001" +
-                "8000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-		//
-		data = 0x3L;
-		key.setData(p, 2, data);
-		Assert.assertEquals(
-                "c000000000000001" +
-                "e000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-		//
-		clearKey(key,p);
-		data = 0x4000000000000001L;
-		key.setData(p, 63, data);
-		Assert.assertEquals(
-                "8000000000000002" +
-                "0000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-		data = 0x7L;
-		key.setData(p, 3, data);
-		Assert.assertEquals(
-                "8000000000000003" +
-                "c000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-		//
-		clearKey(key,p);
-		data = 0x1L;
-		key.setData(p, 63, data);
-		Assert.assertEquals(
-                "0000000000000002" +
-                "0000000000000000" +
-                "0000000000000000" +
-                "0000000000000000",
-                key.toString());
-	}
-
-	/** set のチェック */
-	@Test
-    public void getDataTest() {
-		Table oldTable = new Table(null, 0);
-		TableKey key = new TableKey(oldTable);
-		Pointer p = new Pointer();
-		//
-		clearKey(key,p);
-		long data;
-		long result;
-		data = 0;
-		result = key.getData(p, 64);
-		Assert.assertEquals(data,result);
-		//
-		clearKey(key,p);
-		data = 1;
-		key.setData(p, 1, data);
-		p.clear();
-		result = key.getData(p, 1);
-		Assert.assertEquals(data,result);
-		//
-		//
-		clearKey(key,p);
-		data = 0b10;
-		key.setData(p, 2, data);
-		p.clear();
-		result = key.getData(p, 2);
-		Assert.assertEquals(data,result);
-		//
-		clearKey(key,p);
-		long data1 = 0xc000000000000001L;
-		key.setData(p, 64, data1);
-		System.out.println("p1:" + key);
-		long data2 = 0x1L;
-		key.setData(p, 1, data2);
-		System.out.println("p2:" + key);
-		long data3 = 0x3L;
-		key.setData(p, 2, data3);
-		System.out.println("p3:" + key);
-		p.clear();
-		result = key.getData(p, 64);
-		Assert.assertEquals(data1,result);
-		result = key.getData(p, 1);
-		Assert.assertEquals(data2,result);
-		result = key.getData(p, 2);
-		Assert.assertEquals(data3,result);
-		//
-		//
-		clearKey(key,p);
-		key.setData(p, 63, data1);
-		data1 = 0x4000000000000001L;
-		System.out.println("d1:" + key);
-		data2 = 0x7L;
-		key.setData(p, 3, data2);
-		System.out.println("d2:" + key);
-		p.clear();
-		result = key.getData(p, 63);
-		Assert.assertEquals(data1,result);
-		result = key.getData(p, 3);
-		Assert.assertEquals(data2,result);
-		//
-		
-		long sum = 2480048881256L;
-		clearKey(key,p);
-		key.setData(p, 39+2+2+2+2, sum);
-		p.clear();
-		result = key.getData(p, 39+2+2+2+2); 
-		Assert.assertEquals(sum,result);
 	}
 	
 	
@@ -253,19 +50,6 @@ public class TableKeyTest {
         Assert.assertEquals(oldTable, newTable);
         Assert.assertEquals(key1, key2);
     }
-    
-	/**
-	 * clear key
-	 * @param key key value
-	 * @param p pointer
-	 */
-	void clearKey(TableKey key,Pointer p) {
-		key.key[0] = 0L;
-		key.key[1] = 0L;
-		key.key[2] = 0L;
-		key.key[3] = 0L;
-		p.clear();
-	}
 
 	/** 持ちコマのテスト */
 	@Test
@@ -299,7 +83,7 @@ public class TableKeyTest {
 	public void mochiGomaNext(TableKey key) {
 		// 打ったあとにキー値を使って同じか確認する
 		String keyString = key.toString(); // キーを文字にする
-		TableKey tableKey = new TableKey(keyString); // 文字からキーを作る
+		TableKey tableKey = TableTestHelper.fromHex(keyString); // 文字からキーを作る
         // 同じキーのはずだから、同じキーになるはずだ
         Assert.assertEquals(keyString,tableKey.toString());
         //
@@ -314,7 +98,7 @@ public class TableKeyTest {
 	}
 
 	/**
-	 * constructorFromString() のテスト
+	 * toString() の 16 進文字列から元の主キーに戻せるか？
 	 */
 	@Test
 	public void testConstructorFromString() {
@@ -323,18 +107,10 @@ public class TableKeyTest {
 						"0000019af7863fef" +
 						"1f29511010720ae0" +
 						"a04e7c19a0dc5f8e");
-		TableKey key = new TableKey(hex);
+		TableKey key = TableTestHelper.fromHex(hex);
 		//
 		Assert.assertEquals(4, key.getKey().length);
 		Assert.assertEquals(hex, key.toString());
-	}
-
-	/**
-	 * 変な入力をしてエラーがでるか？
-	 */
-	@Test
-	public void testConstructorFromStringInvalidLength() {
-		Assert.assertThrows(UnsupportedOperationException.class, () -> new TableKey("1234"));
 	}
 
 	/** キーが正しく取れるか？
@@ -412,48 +188,13 @@ public class TableKeyTest {
 	/** bit 設定がうまくできるか？ */
 	@Test
 	public void testSetBitAndGetBit() {
-		TableKey key = new TableKey(makeHex64("0"));
+		TableKey key = new TableKey(new long[4]);
 
 		key.setBit(0); // 最初のビットを立てる
 		Assert.assertEquals(1, key.getBit(0));
 
 		key.setBit(63); // 64bit目
 		Assert.assertEquals(1, key.getBit(63));
-
-		key.setBit(63, false);
-		Assert.assertEquals(0, key.getBit(63));
-	}
-
-	/** bit len の設定がうまくできるか？ */
-	@Test
-	public void testSetBitLenAndGetBitLen() {
-		TableKey key = new TableKey(makeHex64("0"));
-
-		key.setBitLen(10, 4, 0b1010);
-		Assert.assertEquals(0b1010, key.getBitLen(10, 4));
-	}
-
-	/** set data, get data の設定がうまくできるか？ */
-	@Test
-	public void testSetDataAndGetData() {
-		TableKey key = new TableKey(makeHex64("0"));
-		Pointer p = new Pointer();
-
-		key.setData(p, 5, 0b10101);
-		p.pos = 0;
-
-		long result = key.getData(p, 5);
-		Assert.assertEquals(0b10101, result);
-	}
-
-	/** peek data の設定がうまくできるか？ */
-	@Test
-	public void testPeakData() {
-		TableKey key = new TableKey(makeHex64("0"));
-		Pointer p = new Pointer();
-
-		key.setData(p, 3, 0b110);
-		Assert.assertEquals(0b110, key.peakData(new Pointer(), 3));
 	}
 
 	/** 手番の確認 */
@@ -471,4 +212,122 @@ public class TableKeyTest {
 		// 後手が得られる
 		Assert.assertEquals(1, key.getSide());
 	}
+
+	/** 乱数の種を固定した対局で局面を集める (成った駒・持ち駒・後手番の局面も入る)
+	 * @return 局面のリスト
+	 */
+	private static java.util.List<Table> randomTables() {
+		java.util.List<Table> list = new java.util.ArrayList<>();
+		for (int seed = 1; seed <= 150; seed++) {
+			java.util.Random r = new java.util.Random(seed);
+			Table t = new Table(null, 0);
+			list.add(t);
+			for (int ply = 0; ply < 160; ply++) {
+				java.util.List<AbstractTable> ch = t.createChild();
+				if (ch.isEmpty() || ch.getFirst().table.equals(t)) {
+					break; // 詰み、または勝ち (玉を取れる・入玉宣言)
+				}
+				// 駒を取る手を選びやすくして、持ち駒の多い局面も作る
+				Table next = ch.get(r.nextInt(ch.size())).table;
+				for (int k = 0; k < 3; k++) {
+					Table c = ch.get(r.nextInt(ch.size())).table;
+					if (tegomaSum(c) > tegomaSum(t)) {
+						next = c;
+						break;
+					}
+				}
+				t = next;
+				list.add(t);
+			}
+		}
+		return list;
+	}
+
+	/** 持ち駒の合計
+	 * @param t 局面
+	 * @return 両者の持ち駒の合計枚数
+	 */
+	private static int tegomaSum(Table t) {
+		int sum = 0;
+		for (byte k = TableDefine.pP; k <= TableDefine.pR; k++) {
+			sum += t.getTegoma(k, 0) + t.getTegoma(k, 1);
+		}
+		return sum;
+	}
+
+	/** 局面の key 全部の SHA-256 (16 進数)
+	 * @param tables 局面のリスト
+	 * @return SHA-256
+	 */
+	private static String digest(java.util.List<Table> tables) throws Exception {
+		java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+		for (Table t : tables) {
+			md.update((new TableKey(t).toString() + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+		}
+		return java.util.HexFormat.of().formatHex(md.digest());
+	}
+
+	/**
+	 * 高速化の前後で key が変わらないことを確かめる (高速化の前の実装で記録した値)。
+	 * key は DB の主キーなので、変わると作った DB が使えなくなる
+	 */
+	@Test
+	public void testKeyRegression() throws Exception {
+		java.util.List<Table> tables = randomTables();
+		Assert.assertEquals(GOLDEN_COUNT, tables.size());
+		Assert.assertEquals(GOLDEN_DIGEST, digest(tables));
+	}
+
+	/** 代表的な局面の key (高速化の前の実装で記録した値) */
+	@Test
+	public void testKeyGolden() {
+		for (String[] g : GOLDEN_KEYS) {
+			Table t = new Table(g[0]);
+			Assert.assertEquals(g[0], g[1], new TableKey(t).toString());
+		}
+	}
+
+	/** key から作った局面の key は元と同じ。局面の手番・盤・持ち駒も元と同じ */
+	@Test
+	public void testRoundTrip() {
+		for (Table t : randomTables()) {
+			TableKey key = new TableKey(t);
+			Table back = key.createTable();
+			Assert.assertEquals(key, new TableKey(back));
+			Assert.assertEquals(t.getSide(), back.getSide());
+			Assert.assertEquals(t.getSide(), key.getSide());
+			for (int pos = 0; pos < TableDefine.B_MAX * TableDefine.B_MAX; pos++) {
+				Assert.assertEquals("pos=" + pos, t.getKoma(pos), back.getKoma(pos));
+			}
+			for (int side = 0; side < 2; side++) {
+				for (byte k = TableDefine.pP; k <= TableDefine.pR; k++) {
+					Assert.assertEquals(t.getTegoma(k, side), back.getTegoma(k, side));
+				}
+			}
+		}
+	}
+
+	/** 駒の数が多すぎる局面は例外になる */
+	@Test(expected = UnsupportedOperationException.class)
+	public void testTooManyPieces() {
+		// 歩が 19 枚 (盤に 18 枚 + 先手の持ち駒 1 枚)
+		new TableKey(new Table("sfen 4k4/9/ppppppppp/9/9/9/PPPPPPPPP/9/4K4 b P 1"));
+	}
+
+	/** testKeyRegression() の局面数 */
+	private static final int GOLDEN_COUNT = 23574;
+
+	/** testKeyRegression() の SHA-256 */
+	private static final String GOLDEN_DIGEST =
+			"e9be0fcc7e0544b62e696c9f5a53db4cdfeab978f4b45cea1dd3f4d73090d240";
+
+	/** 代表的な局面と key */
+	private static final String[][] GOLDEN_KEYS = {
+			{"sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1", "30b9ff00666560000000019bdef76e3f07caaaa800000055554f81fb37bdeedc"},
+			{"sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2", "b0b9ff00666560000000019bdef76e3f07caaaa80000022aa94f81fb37bdeedc"},
+			{"sfen 8k/9/9/9/9/9/9/9/K8 b RBGSNLPrbgsnlp2g2s2n2l16p 1", "3340ffffbbbab800000000000000000000000000012eef7c000124b6edbbbbdf"},
+			{"sfen 4k4/9/9/9/9/9/9/9/4K4 w 2R2B4G4S4N4L18P 1", "b0b8000000000000000000000000000000000000000000924b6ddb6eeeef7bff"},
+			{"sfen l6nl/5+P1gk/2np1S3/p1p4Pp/3P2Sp1/1PPb2P1P/P5GS1/R8/LN4bKL w RGgsn5p 1", "aed6dc0fe68e4c000000019a06790072d2824b8848fe8ef0200fb3f0dcef02ee"},
+			{"sfen +l+n+s1k1+s+n+l/1+r5+b1/+p+p+p+p+p+p+p+p+p/9/9/9/+P+P+P+P+P+P+P+P+P/1+B5+R1/+L+N+S1K1+S+N+L b 4G 1", "30b9ff00666507ffffffff9bc76e3f07caaaa800000055554f81fb378edceeee"},
+	};
 }

@@ -120,7 +120,7 @@ public class InputGenTest {
      */
     public void checkCreateInputGenKeyString(String keyString) {
         InputGen inputGen = new InputGen();
-        TableKey tableKey = new TableKey(keyString);
+        TableKey tableKey = TableTestHelper.fromHex(keyString);
         //
         //
         Table table = tableKey.createTable();
@@ -149,14 +149,16 @@ public class InputGenTest {
         float[] input = inputGen.getInput();
         Assert.assertEquals(TableDefine.B_MAX * TableDefine.B_MAX * InputGen.MAX_CHANNEL,
                 input.length);
-        // set() した値が getInput() の配列に反映される
-        inputGen.set(2, 3, 4, 1.5f);
-        Assert.assertSame(input, inputGen.getInput());
-        Assert.assertEquals(1.5f,
-                input[((2 * TableDefine.B_MAX) + 3) * InputGen.MAX_CHANNEL + 4], 0f);
-        // updateTable() でゼロクリアされる
+        // updateTable() で書き込んだ値が、同じ getInput() の配列に入る
         inputGen.updateTable(new Table(null, 0));
-        Assert.assertEquals(0f, inputGen.get(2, 3, 4), 0f);
+        Assert.assertSame(input, inputGen.getInput());
+        int nonZero = 0;
+        for (float v : input) {
+            if (v != 0f) {
+                nonZero++;
+            }
+        }
+        Assert.assertTrue(0 < nonZero);
     }
 
     /** 初期局面のチャネルの中身を確認する */
@@ -272,5 +274,29 @@ public class InputGenTest {
                 lines[(InputGen.MAX_CHANNEL - 1) * (1 + TableDefine.B_MAX)]);
         // 1 マスあたり 3 文字 ("0.0" など)
         Assert.assertEquals(TableDefine.B_MAX * 3, lines[1].length());
+    }
+
+    /** 高速化の前に記録した testRegression() の値 */
+    private static final String GOLDEN_INPUT =
+            "f2998cff1f2271ed77ec02c4d8d63c66c97f548d83192c882a8e021841840d0a";
+
+    /**
+     * 高速化の前後で、評価関数の入力が変わらないことを確かめる
+     * (1 つの InputGen を使い回して、前の局面の値が残らないことも確かめる)
+     */
+    @Test
+    public void testRegression() {
+        final java.util.List<Table> tables = RegressionHelper.randomTables(40, 120);
+        final InputGen gen = new InputGen();
+        final String actual = RegressionHelper.digest(out -> {
+            out.writeInt(tables.size());
+            for (Table t : tables) {
+                gen.updateTable(t);
+                for (float v : gen.getInput()) {
+                    out.writeInt(Float.floatToIntBits(v));
+                }
+            }
+        });
+        Assert.assertEquals(GOLDEN_INPUT, actual);
     }
 }

@@ -24,6 +24,16 @@ public class A000AllTest {
         Assert.assertEquals(5, A000All.startIndex(new String[]{"A006"}));
     }
 
+    /** 各処理には、開始位置の名前を除いた引数を渡す */
+    @Test
+    public void stepArgsTest() {
+        Assert.assertArrayEquals(new String[0], A000All.stepArgs(null));
+        Assert.assertArrayEquals(new String[0], A000All.stepArgs(new String[0]));
+        Assert.assertArrayEquals(new String[0], A000All.stepArgs(new String[]{"A004"}));
+        Assert.assertArrayEquals(new String[]{"limit=10", "depth=2"},
+                A000All.stepArgs(new String[]{"A004", "limit=10", "depth=2"}));
+    }
+
     /** 無い名前はエラーにする (間違って最初からやり直さないため) */
     @Test(expected = IllegalArgumentException.class)
     public void unknownNameTest() {

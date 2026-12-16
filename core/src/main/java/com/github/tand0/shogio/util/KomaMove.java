@@ -9,7 +9,7 @@ import java.util.List;
 
 /** コマの利きをチェックするクラス */
 public class KomaMove {
-    /** x,y,flagの情報 (x軸, y軸, 飛車のように先も見るならflagはtrue) */
+    /** 移動先の x, y (複数マス動くかどうかは moversFlagTrue に入っているかで決まる) */
     public final XYFlag xYFlag;
     /** コマの種類 */
     public final int[] koma;
@@ -42,30 +42,30 @@ public class KomaMove {
      */
     public final static List<KomaMove> moversFlagFalse = Arrays.asList(
             // 8方向
-            new KomaMove( 1, 1, CHECKLIST_downYoko,false),
-            new KomaMove(-1, 1, CHECKLIST_downYoko,false),
-            new KomaMove( 1,-1, CHECKLIST_up,false),
-            new KomaMove(-1,-1, CHECKLIST_up,false),
-            new KomaMove( 0,-1, CHECKLIST_upUp,false),
-            new KomaMove( 1, 0, CHECKLIST_yoko,false),
-            new KomaMove(-1, 0, CHECKLIST_yoko,false),
-            new KomaMove( 0, 1, CHECKLIST_yoko,false),
+            new KomaMove( 1, 1, CHECKLIST_downYoko),
+            new KomaMove(-1, 1, CHECKLIST_downYoko),
+            new KomaMove( 1,-1, CHECKLIST_up),
+            new KomaMove(-1,-1, CHECKLIST_up),
+            new KomaMove( 0,-1, CHECKLIST_upUp),
+            new KomaMove( 1, 0, CHECKLIST_yoko),
+            new KomaMove(-1, 0, CHECKLIST_yoko),
+            new KomaMove( 0, 1, CHECKLIST_yoko),
             //
             // 桂馬チェック
-            new KomaMove( 1,-2, CHECKLIST_kei,false),
-            new KomaMove(-1,-2, CHECKLIST_kei,false));
+            new KomaMove( 1,-2, CHECKLIST_kei),
+            new KomaMove(-1,-2, CHECKLIST_kei));
 
     /** 移動先が合法手である手を探す用(複数マス移動する香・角・飛用) */
     public final static List<KomaMove> moversFlagTrue = Arrays.asList(
             // 複数移動チェック(香角飛)
-            new KomaMove( 0,-1, CHECKLIST_kyo,true),
-            new KomaMove( 0, 1, CHECKLIST_rook,true),
-            new KomaMove( 1, 0, CHECKLIST_rook,true),
-            new KomaMove(-1, 0, CHECKLIST_rook,true),
-            new KomaMove( 1,-1, CHECKLIST_kaku,true),
-            new KomaMove( 1, 1, CHECKLIST_kaku,true),
-            new KomaMove(-1,-1, CHECKLIST_kaku,true),
-            new KomaMove(-1, 1, CHECKLIST_kaku,true)
+            new KomaMove( 0,-1, CHECKLIST_kyo),
+            new KomaMove( 0, 1, CHECKLIST_rook),
+            new KomaMove( 1, 0, CHECKLIST_rook),
+            new KomaMove(-1, 0, CHECKLIST_rook),
+            new KomaMove( 1,-1, CHECKLIST_kaku),
+            new KomaMove( 1, 1, CHECKLIST_kaku),
+            new KomaMove(-1,-1, CHECKLIST_kaku),
+            new KomaMove(-1, 1, CHECKLIST_kaku)
     );
 
     /** 移動先が合法手である手を探す用(moversFlagFalse と moversFlagTrue を合わせたもの) */
@@ -79,10 +79,9 @@ public class KomaMove {
      * @param x 移動先の x 方向 (相対位置)
      * @param y 移動先の y 方向 (相対位置、先手から見た向き)
      * @param koma コマの種類
-     * @param flag 複数移動する場合true (香,角,飛が対応)
      */
-    public KomaMove(int x,int y,int[] koma,boolean flag) {
-        this.xYFlag = new XYFlag(x,y,flag);
+    public KomaMove(int x, int y, int[] koma) {
+        this.xYFlag = new XYFlag(x, y);
         this.koma = koma;
     }
 }

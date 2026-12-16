@@ -2,6 +2,7 @@ package com.github.tand0.shogio.engin;
 
 import com.github.tand0.shogio.util.AllBitboard;
 import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.PnDnTable;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.AbstractTable;
@@ -39,11 +40,19 @@ public class EngineExplorerMinMax extends Engine {
     /** 工場 (評価済みの局面テーブルのキャッシュ) */
     private final HashMap<Table, MinMaxEvalTable> factory = new HashMap<>();
 
-    /** 推論の結果 (静的評価値) を、手をまたいで残しておく数の上限 (0 なら残さない) */
-    private int maxEvalCache = 200_000;
+    /** 推論の結果 (静的評価値) を、手をまたいで残しておく数の上限 */
+    private static final int MAX_EVAL_CACHE = 200_000;
 
     /** 先読みで、相手の応手ごとに自分の手番の探索をしておく手の数 */
-    private int ponderMoves = 3;
+    private static final int PONDER_MOVES = 3;
+
+    /** 工場の大きさを返す
+     *
+     * @return 工場の大きさ
+     */
+    public int getFactorySize() {
+        return factory.size();
+    }
 
     /**
      * 推論の結果のキャッシュ (局面 → 静的評価値)。
@@ -54,43 +63,9 @@ public class EngineExplorerMinMax extends Engine {
     private final LinkedHashMap<Table, Float> evalCache = new LinkedHashMap<>(1024, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Table, Float> eldest) {
-            return maxEvalCache < size();
+            return MAX_EVAL_CACHE < size();
         }
     };
-
-    /** 推論した局面の数 (キャッシュから取ったものは数えない) */
-    private long inferenceCount = 0;
-
-    /** 推論の結果のキャッシュの上限 の設定
-     * @param maxEvalCache 残しておく数の上限 (0 なら残さない)
-     */
-    public void maxEvalCache(int maxEvalCache) {
-        this.maxEvalCache = Math.max(0, maxEvalCache);
-        if (this.maxEvalCache == 0) {
-            evalCache.clear();
-        }
-    }
-
-    /** 先読みで自分の手番の探索をしておく手の数 の設定
-     * @param ponderMoves 手の数 (0 なら相手の手番の局面だけ読む)
-     */
-    public void ponderMoves(int ponderMoves) {
-        this.ponderMoves = Math.max(0, ponderMoves);
-    }
-
-    /** 推論した局面の数 (キャッシュから取ったものは数えない) の取得
-     * @return 推論した局面の数
-     */
-    public long inferenceCount() {
-        return this.inferenceCount;
-    }
-
-    /** 推論の結果のキャッシュの数 の取得
-     * @return キャッシュの数
-     */
-    public int evalCacheSize() {
-        return evalCache.size();
-    }
 
     /** 読みの深さ (時間制限がない場合に使う。時間制限がある場合は時間いっぱいまで深くする) */
     private int maxLevel = 5;
@@ -258,6 +233,12 @@ public class EngineExplorerMinMax extends Engine {
         nowNoChange = 0;  // 変更なしの回数
         bestMove = null;  // 初めは消す
         this.targetTime(r.targetTime());  // run() を通らずに呼ばれた場合も時間制限を効かせる
+        // 時間制限があるときは、最後に「相手の詰みを見逃さない確認」をする時間を残しておく
+        final long realTarget = this.targetTime();
+        if (0 < realTarget) {
+            final long rest = realTarget - System.currentTimeMillis();
+            this.targetTime(realTarget - Math.clamp((long) (rest * MATE_CHECK_RATIO), 0, MATE_CHECK_MAX_MS));
+        }
         final int lastDepth = (0 < this.targetTime()) ? MAX_DEPTH : this.maxLevel();
         MinMaxEvalTable prevBest = null;
         for (int depth  = 1; depth <= lastDepth; depth++) {
@@ -282,10 +263,98 @@ public class EngineExplorerMinMax extends Engine {
             }
         }
         //
+        // 選んだ手を指すと相手に詰みがあるなら、詰まされない手に替える
+        if (0 < realTarget) {
+            this.targetTime(realTarget);
+            avoidMatedMove(root, r.turn(), table.table, displayList);
+        }
+        //
         // 全消しする。
         // 過去の手を残しても良いが、
         // そうするとteが正しくなくなる問題が出たのでやめました
         factory.clear();
+    }
+
+    /** 相手の詰みの確認に残しておく時間の割合 (残り時間に対して) */
+    private static final double MATE_CHECK_RATIO = 0.2;
+
+    /** 相手の詰みの確認に残しておく時間の上限 (ミリ秒) */
+    private static final long MATE_CHECK_MAX_MS = 3000;
+
+    /** 相手の詰みを確認する候補の手の数 (最善手を含む) */
+    private static final int MATE_CHECK_MOVES = 5;
+
+    /** 相手の詰みの確認で、1 手あたりに読む最大局面数 */
+    private static final int MATE_CHECK_MAX_TABLE = 50_000;
+
+    /** 相手の詰みの確認に使う詰み探索 (時間切れや割り込みでやめる) */
+    private final EnginePnDnImpl mateChecker = new EnginePnDnImpl() {
+        @Override
+        public boolean isEnd() {
+            return EngineExplorerMinMax.this.isInterruptOrTimeout();
+        }
+    };
+
+    /**
+     * 選んだ手を指すと相手に詰みがあるなら、詰まされない手に替える (相手の詰みを見逃さない確認)。
+     * 探索の深さより長い相手の詰みを見逃さないために、手を決めた後で詰み探索で確かめる。
+     * 最善手から順に、評価の良い手を MATE_CHECK_MOVES 手まで確かめる
+     * @param root ルート局面の評価テーブル
+     * @param turn 手数
+     * @param rootTable ルート局面の局面テーブル
+     * @param displayList GUIでの表示用リスト (表示しない場合は null)
+     */
+    private void avoidMatedMove(MinMaxEvalTable root, int turn, Table rootTable, List<AbstractTable> displayList) {
+        final MinMaxEvalTable best = bestMove;
+        if ((best == null) || (root.childCache == null) || best.table.equals(rootTable)) {
+            return;  // 手が無い、または勝ち宣言
+        }
+        if ((best.eval <= EngineExplorerMinMax.MIN_VALUE) || (EngineExplorerMinMax.MAX_VALUE <= best.eval)) {
+            return;  // 読みの中で勝ち負けが決まっている
+        }
+        // 候補: 最善手、続けて評価の良い順
+        final MinMaxEvalTable[] sorted = root.childCache.clone();
+        Arrays.sort(sorted);
+        final List<MinMaxEvalTable> candidates = new ArrayList<>(MATE_CHECK_MOVES);
+        candidates.add(best);
+        for (MinMaxEvalTable c : sorted) {
+            if (MATE_CHECK_MOVES <= candidates.size()) {
+                break;
+            }
+            if (c != best) {
+                candidates.add(c);
+            }
+        }
+        final MinMaxEvalTable chosen = chooseNotMated(candidates);
+        if ((chosen == null) || (chosen == best)) {
+            return;  // 最善手のままで良い、または全部詰まされる
+        }
+        bestMove = chosen;
+        if (displayList != null) {
+            displayList.add(chosen);
+        }
+        this.setNow(new EngineResponse(
+                turn, rootTable, chosen.table, EngineExplorerMinMax.class, displayList, chosen.eval));
+    }
+
+    /**
+     * 候補の手を順に見て、指した後に相手の詰みが見つからない最初の手を返す。
+     * 時間切れで確かめられなかった手は、詰まされると分かった手よりはましなので、そのまま返す
+     * @param candidates 候補の手 (指した後の局面。相手の手番)
+     * @return 詰まされない手 (全部詰まされる場合は null)
+     */
+    MinMaxEvalTable chooseNotMated(List<MinMaxEvalTable> candidates) {
+        for (MinMaxEvalTable c : candidates) {
+            if (this.isInterruptOrTimeout()) {
+                return c;  // 時間切れ: 確かめられない
+            }
+            final PnDnTable mate = mateChecker.createNow(c.table, MATE_CHECK_MAX_TABLE);
+            if ((mate == null) || (mate.getPn(0) != 0)) {
+                return c;  // 相手の詰みは見つからなかった
+            }
+            // 相手に詰みがある: 次の候補へ
+        }
+        return null;
     }
 
     /**
@@ -529,7 +598,7 @@ public class EngineExplorerMinMax extends Engine {
                 // ダメなテーブルは評価せず最悪の値にする
                 value = new MinMaxEvalTable(cloneTable, badEval(cloneTable), nowLevel);
             } else {
-                final Float cached = (maxEvalCache == 0) ? null : evalCache.get(cloneTable);
+                final Float cached = evalCache.get(cloneTable);
                 if (cached != null) {
                     // 先読みや前の探索で推論済み
                     value = new MinMaxEvalTable(cloneTable, cached, nowLevel);
@@ -557,15 +626,12 @@ public class EngineExplorerMinMax extends Engine {
             tables.add(pending.table);
         }
         Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
-        inferenceCount += tables.size();
         for (int i = 0; i < results.length; i++) {
             Float result = results[i];
             if (result != null && (!Float.isNaN(result))) {
                 pendingList.get(i).eval = result;
                 pendingList.get(i).staticEval = result;
-                if (0 < maxEvalCache) {
-                    evalCache.put(pendingList.get(i).table, result);
-                }
+                evalCache.put(pendingList.get(i).table, result);
             }
         }
         pendingList.clear();
@@ -578,7 +644,7 @@ public class EngineExplorerMinMax extends Engine {
      * 相手の手番の間に読む (先読み)。
      * <ol>
      * <li>相手の手番の局面を読む。相手の応手と、それに対する自分の手の評価値が evalCache に溜まる。</li>
-     * <li>相手の応手を、相手にとって良い順に ponderMoves (ponderMoves(int) で設定した数) 手選び、
+     * <li>相手の応手を、相手にとって良い順に PONDER_MOVES 手選び、
      *     それぞれを自分の手番の局面として読む (相手が実際に指したときの探索とほぼ同じ局面を推論しておく)。</li>
      * </ol>
      * 結果 (指し手) は使わない。推論の結果は evalCache に残り、相手が指した後の探索で使われる。
@@ -587,14 +653,14 @@ public class EngineExplorerMinMax extends Engine {
      */
     @Override
     protected void ponder(EnginePonder p) {
-        if ((maxEvalCache == 0) || p.addTableList().isEmpty()) {
-            return;  // 結果を残せないので、読んでも意味がない
+        if (p.addTableList().isEmpty()) {
+            return;  // 読む局面が無い
         }
         final Table root = p.addTableList().getLast().table;
         createNow(new EngineRequest(NOP_LISTENER, p.turn(),
                 List.of(new AbstractTable(root)), false, 0));
         //
-        for (Table reply : likelyReplies(root, ponderMoves)) {
+        for (Table reply : likelyReplies(root, PONDER_MOVES)) {
             if (this.isInterruptOrTimeout()) {
                 return;
             }

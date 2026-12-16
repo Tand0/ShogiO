@@ -50,13 +50,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * 引数は「名前=値」の形で指定する (省略した場合は標準値)。
  * <ul>
  * <li>db=読み込む DB (プロパティ名かパス。標準: app.db.total)</li>
- * <li>limit=新しく読む局面数の上限 (0 は全部。標準: 100000)</li>
+ * <li>limit=新しく読む局面数の上限 (0 は全部。標準: 1000000)</li>
  * <li>depth=読みの深さ (標準: 1。この先は静止探索で駒の取り合いだけ読む。
  *     CPU 16 スレッドで 深さ 1 は約 6 局面/秒、深さ 2 は約 0.9 局面/秒)</li>
  * <li>son=静かな手 (駒を取らない・王手でない手) を読む数 (標準: 10)</li>
  * <li>factory=1 局面の探索で作る局面数の上限 (標準: 20000)</li>
- * <li>threads=スレッド数 (標準: CPU 数の半分)</li>
- * <li>model=SavedModel のフォルダ (標準: app.db.eval と同じフォルダの model_saved_model)</li>
+ * <li>threads=スレッド数 (標準: GPU 版は 64、CPU 版は CPU 数の半分。GPU 版はスレッドが多いほど
+ *     1 回の推論にまとまる局面が増えて速い)</li>
+ * <li>model=SavedModel のフォルダ (標準: config.properties の app.model.dir の下の model_saved_model)</li>
  * </ul>
  */
 public class A004DBSearch extends MyTimer {
@@ -81,6 +82,17 @@ public class A004DBSearch extends MyTimer {
     /** 保存済みの局面のキーの取得 */
     public static final String SELECT_SEARCH_KEY_SQL = "SELECT key1, key2, key3, key4 FROM searchtable;";
 
+    /** 探索する局面を読む SQL (ランダムな順番)。
+     * win か los が 0 の局面 (棋譜の詰み手順で、勝敗が確定している局面) は、
+     * A005DBWrite.mixTarget() が探索値を混ぜないので、探索しても無駄になる。最初から読まない
+     */
+    public static final String SELECT_TARGET_SQL = SELECT_ALL_TABLE
+            + " WHERE (0 < m.win) AND (0 < m.los) ORDER BY RANDOM();";
+
+    /** GPU 版のスレッド数の標準 (スレッドが多いほど 1 回の推論にまとまる局面が増える。
+     * 計測用の 966 局面で 11 スレッド 12 秒、44 スレッド 8 秒、128 スレッド 7 秒) */
+    static final int GPU_THREADS = 64;
+
     /** 何局面ごとに commit するか */
     private static final int COMMIT_INTERVAL = 1000;
 
@@ -96,11 +108,12 @@ public class A004DBSearch extends MyTimer {
     /** 読み込む DB (プロパティ名かパス) */
     public final static String READ_DB = PropertyDefine.APP_DB_TOTAL;
 
-    /** 新しく読む局面数の上限 (0 は全部) */
-    private long limit = 100000;
+    /** 探索値の DB に入れる局面数の上限 (0 は全部)。
+     * 作りかけの DB の続きから探索する場合は、保存済みの局面も含めた数 */
+    private long limit = 1000000;
 
     /** 読みの深さ */
-    private int depth = 3;
+    private int depth = 1;
 
     /** 静かな手を読む数 */
     private int son = 10;
@@ -109,7 +122,8 @@ public class A004DBSearch extends MyTimer {
     private long factory = 20000;
 
     /** スレッド数 */
-    private int threads = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+    private int threads = TFLiteManagerLinux.isGpuBuild()
+            ? GPU_THREADS : Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
 
     /** SavedModel のフォルダ (null は標準) */
     private String model = null;
@@ -289,6 +303,41 @@ public class A004DBSearch extends MyTimer {
         return searchDb.lastModified() < source.lastModified();
     }
 
+    /** ファイルの名前を「元の名前.old」に変えて残す (前の .old は消す)
+     * @param file 名前を変えるファイル
+     * @return 名前を変えた後のファイル
+     * @throws IOException 前の .old を消せない、または名前を変えられない場合
+     */
+    public static File moveToOld(File file) throws IOException {
+        final File old = new File(file.getPath() + ".old");
+        if (old.exists() && !old.delete()) {
+            throw new IOException("古いファイルを消せません: " + old);
+        }
+        if (!file.renameTo(old)) {
+            throw new IOException("名前を変えられません: " + file + " -> " + old);
+        }
+        return old;
+    }
+
+    /** SavedModel の本体のファイル (更新時刻で model が新しくなったかを見る)
+     * @param modelDir SavedModel のフォルダ
+     * @return saved_model.pb
+     */
+    static File savedModelFile(String modelDir) {
+        return new File(modelDir, "saved_model.pb");
+    }
+
+    /** 作りかけの DB が、今と違う処理か model で探索したものか
+     * (その場合は続きから探索せずに作り直す)
+     * @param tempDb 作りかけの DB
+     * @param source このクラスのソース
+     * @param savedModel SavedModel の本体のファイル
+     * @return ソースか model が作りかけの DB より新しい場合は true
+     */
+    static boolean isStaleTemp(File tempDb, File source, File savedModel) {
+        return isSourceNewer(tempDb, source) || isSourceNewer(tempDb, savedModel);
+    }
+
     /** 探索値を保存する DB のパスを求める (元の名前_search.db)
      * @param sourceDb 元の DB のパス
      * @return 探索値を保存する DB のパス
@@ -330,6 +379,15 @@ public class A004DBSearch extends MyTimer {
      * @return 手番側の勝率 (指し手が無い場合や評価できなかった場合は null)
      */
     public static Float searchOne(EngineExplorerMinMax engine, Table table, int turn) {
+        // 探索エンジンは、手番側がもう詰んでいる局面と、すぐ勝てる (相手の玉を取れる、入玉宣言できる) 局面では
+        // 指し手を返さない。勝敗は決まっているので、探索せずに手番側の勝率を返す (以前はここが fail になっていた)
+        final List<AbstractTable> children = table.createChild();
+        if (children.isEmpty()) {
+            return 0.0f;  // 指せる手が無い (詰み)
+        }
+        if ((children.size() == 1) && table.equals(children.getFirst().table)) {
+            return 1.0f;  // すぐ勝てる (createChild() は勝ちのとき元の局面を 1 つだけ返す)
+        }
         EngineRequest r = new EngineRequest(x -> { }, turn,
                 List.of(new AbstractTable(table)), false, 0);
         engine.fail(r);
@@ -366,24 +424,30 @@ public class A004DBSearch extends MyTimer {
         }
         final String searchDb = toSearchDbPath(sourceDb);
         final File searchDbFile = new File(searchDb);
+        // 探索は作りかけの名前 (.tmp) の DB に書き、最後まで終わってから本来の名前に変える
+        // (途中で止まっても本来の名前の DB は残らないので、次の実行で作りかけの続きから探索する)
+        final File tempDbFile = tempDbOf(searchDbFile);
+        final String modelDir = (model != null) ? MyPropertiesAccess.toLocalPath(model)
+                : TFLiteManagerLinux.defaultModelDir();
         if (searchDbFile.exists()) {
             if (!isSourceNewer(searchDbFile, new File(SOURCE_FILE))) {
-                System.out.println("skip db=" + searchDb + " : 学習したいときはこれを消してね!");
+                System.out.println("skip db=" + searchDb
+                        + " : 新しい model で探索し直すときは B000All を使ってね!");
                 return;
             }
             // 探索の処理を変えた後なので、古い探索値は使わない (消さずに名前を変えて残す)
-            final File old = new File(searchDb + ".old");
-            if (old.exists() && !old.delete()) {
-                throw new IOException("古い DB を消せません: " + old);
-            }
-            if (!searchDbFile.renameTo(old)) {
-                throw new IOException("DB の名前を変えられません: " + searchDb + " -> " + old);
-            }
+            final File old = moveToOld(searchDbFile);
             System.out.println(SOURCE_FILE + " が " + searchDb + " より新しいので、探索し直します (古い DB は "
                     + old + " に残しました)");
         }
-        final String modelDir = (model != null) ? MyPropertiesAccess.toLocalPath(model)
-                : TFLiteManagerLinux.defaultModelDir();
+        if (tempDbFile.exists()) {
+            if (isStaleTemp(tempDbFile, new File(SOURCE_FILE), savedModelFile(modelDir))) {
+                deleteTempDb(tempDbFile);
+                System.out.println("作りかけの DB は、古い処理か古い model で探索したものなので消しました: " + tempDbFile);
+            } else {
+                System.out.println("作りかけの DB の続きから探索します: " + tempDbFile);
+            }
+        }
         System.out.println(getTime(System.currentTimeMillis()) + " load=" + sourceDb);
         System.out.println(getTime(System.currentTimeMillis()) + " save=" + searchDb);
         System.out.println(getTime(System.currentTimeMillis()) + " model=" + modelDir);
@@ -403,7 +467,7 @@ public class A004DBSearch extends MyTimer {
             readConfig.setOpenMode(SQLiteOpenMode.OPEN_URI);
             try (Connection connRead = DriverManager.getConnection(toReadOnlyUrl(sourceDb),
                     readConfig.toProperties());
-                 Connection save = DriverManager.getConnection("jdbc:sqlite:" + new File(searchDb).getAbsolutePath(),
+                 Connection save = DriverManager.getConnection("jdbc:sqlite:" + tempDbFile.getAbsolutePath(),
                          DBBase.bulkWriteConfig().toProperties())) {
                 this.connSave = save;
                 try (Statement st = save.createStatement()) {
@@ -422,7 +486,7 @@ public class A004DBSearch extends MyTimer {
                         total = rs.next() ? rs.getLong("total_count") : 0;
                     }
                     final long target = Math.max(0, total - done.size());
-                    setCountMax((limit <= 0) ? target : Math.min(limit, target));
+                    setCountMax((limit <= 0) ? target : Math.min(Math.max(0, limit - done.size()), target));
                     searchAll(stRead, tenso, done);
                     synchronized (this) {
                         ps.executeBatch();
@@ -438,6 +502,7 @@ public class A004DBSearch extends MyTimer {
         if (workerError != null) {
             throw new IllegalStateException("探索中に例外が起きました", workerError);
         }
+        commitTempDb(tempDbFile, searchDbFile);  // 最後まで終わったので本来の名前にする
     }
 
     /** 保存済みの局面のキーを読み込む
@@ -472,10 +537,10 @@ public class A004DBSearch extends MyTimer {
         // try-with-resources にして、割り込まれた場合も close() でワーカーを止めて終了を待つ
         try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
             System.out.println(getTime(System.currentTimeMillis()) + "局面の読み出し (ORDER BY RANDOM) 開始");
-            try (ResultSet rs = stRead.executeQuery(SELECT_ALL_TABLE + " ORDER BY RANDOM();")) {
+            try (ResultSet rs = stRead.executeQuery(SELECT_TARGET_SQL)) {
                 boolean first = true;
                 while (rs.next() && (workerError == null)) {
-                    if ((0 < limit) && (limit <= submitted)) {
+                    if ((0 < limit) && (limit <= submitted + done.size())) {  // 保存済みも含めて数える
                         break;
                     }
                     final Key key = new Key(rs.getLong("key1"), rs.getLong("key2"),

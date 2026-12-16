@@ -195,4 +195,65 @@ public class EngineExplorerMinMaxTest {
         e.createNow(r);
         assertEquals(EngineExplorerMinMax.class, e.getNow().cls());
     }
+
+    /**
+     * 先手の手番。後手は金を持っていて、▲5九玉の頭 (5八) に金を打つと詰む (△5七歩が支える)。
+     * 先手が関係ない手 (▲1六歩) を指すと詰まされる
+     */
+    private static final String MATE_THREAT_SFEN = "sfen 4k4/9/9/9/9/9/4p3P/9/4K4 b g 1";
+
+    /** 相手の詰みがあるか (テスト用。時間制限なしで読む)
+     * @param table 指した後の局面 (相手の手番)
+     * @return 相手に詰みがあれば true
+     */
+    private static boolean opponentHasMate(Table table) {
+        EnginePnDnImpl checker = new EnginePnDnImpl() {
+            @Override
+            public boolean isEnd() {
+                return false;
+            }
+        };
+        PnDnTable mate = checker.createNow(table);
+        return (mate != null) && (mate.getPn(0) == 0);
+    }
+
+    /** 指した後に相手の詰みがある手は選ばず、詰まされない手を選ぶ */
+    @Test
+    public void chooseNotMatedTest() {
+        Table root = new Table(MATE_THREAT_SFEN);
+        Table bad = new Table(root, Table.changeTeStringToInt("+1716FU"));
+        assertTrue(opponentHasMate(bad));  // 前提: ▲1六歩 は詰まされる
+        //
+        EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>());
+        List<MinMaxEvalTable> candidates = new ArrayList<>();
+        candidates.add(new MinMaxEvalTable(bad, 0.5f, 0));
+        for (AbstractTable c : root.createChild()) {
+            if (!c.table.equals(bad)) {
+                candidates.add(new MinMaxEvalTable(c.table, 0.5f, 0));
+            }
+        }
+        MinMaxEvalTable chosen = e.chooseNotMated(candidates);
+        assertNotNull(chosen);
+        assertNotEquals(bad, chosen.table);
+        assertFalse(opponentHasMate(chosen.table));
+        //
+        // 詰まされる手しか無ければ null (最善手のままにする)
+        assertNull(e.chooseNotMated(List.of(new MinMaxEvalTable(bad, 0.5f, 0))));
+    }
+
+    /** 時間制限があるときは、手を決めた後で相手の詰みを確かめ、時間内に詰まされない手を返す */
+    @Test
+    public void avoidMatedMoveTest() {
+        Table root = new Table(MATE_THREAT_SFEN);
+        EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>());
+        List<AbstractTable> list = new ArrayList<>();
+        list.add(new AbstractTable(root));
+        long start = System.currentTimeMillis();
+        EngineRequest r = new EngineRequest(EngineTestUtil.NOP_LISTENER, 0, list, false, start + 2000);
+        EngineResponse res = EngineTestUtil.think(e, r);
+        long elapsed = System.currentTimeMillis() - start;
+        assertNotNull(res.newTable());
+        assertFalse(opponentHasMate(res.newTable()));
+        assertTrue("時間を過ぎた: " + elapsed + " ms", elapsed < 2500);
+    }
 }

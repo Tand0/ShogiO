@@ -20,32 +20,62 @@ public class MainDatabaseLinux implements AutoCloseable, MainDatabase {
     /** ステートメント */
     private PreparedStatement preparedStatement;
 
-    /** コンストラクタ */
+    /** コンストラクタ。config.properties の app.db.small の DB を開く */
     public MainDatabaseLinux() {
+        this(smallDbPath());
+    }
+
+    /** コンストラクタ
+     * @param dbPath 開く DB のパス (null や無いファイルなら DB 無しで動く)
+     */
+    public MainDatabaseLinux(String dbPath) {
+        System.out.println("database=" + dbPath);
+        if ((dbPath == null) || !(new File(dbPath)).isFile()) {
+            // SQLite は無いファイルを開くと空の DB を作ってしまうので、開かない
+            System.out.println("database not found. run without database");
+            return;
+        }
         try {
-            String targetDBString = MyPropertiesAccess.getString(PropertyDefine.APP_DB_SMALL);
-            String targetDB = MyPropertiesAccess.getString(targetDBString);
-            targetDB = "jdbc:sqlite:" + (new File(targetDB)).getAbsolutePath();
-            connSecondSelect = DriverManager.getConnection(targetDB);
+            String url = "jdbc:sqlite:" + (new File(dbPath)).getAbsolutePath();
+            connSecondSelect = DriverManager.getConnection(url);
             final String selectSql = "SELECT win,los FROM mytable " +
                     "WHERE key1=? and key2=? and key3=? and key4=?;";
             preparedStatement = connSecondSelect.prepareStatement(selectSql);
-        } catch (SQLException | IOException e) {
+        } catch (SQLException e) {
             System.out.println(e.getMessage());
             close();
         }
     }
+
+    /** app.db.small の DB のパスを返す。WSL で動くときは E:/... を /mnt/e/... に直す
+     * @return DB のパス。設定が読めないときは null
+     */
+    static String smallDbPath() {
+        try {
+            return MyPropertiesAccess.toLocalPath(
+                    MyPropertiesAccess.getString(PropertyDefine.APP_DB_SMALL));
+        } catch (IOException e) {
+            System.out.println(e.getMessage());
+            return null;
+        }
+    }
+    /** 局面の勝ち数と負け数を返す。
+     * 1 つの PreparedStatement を使い回すので、複数のエンジンから同時に呼ばれても混ざらないように synchronized にする。
+     * @param key 局面のキー (4 個)
+     * @return [win, los]。DB に無いときと読めないときは null
+     */
     @Override
-    public long[] getData(long[] key) {
+    public synchronized long[] getData(long[] key) {
         if (preparedStatement == null) {
             return null;
         }
         try {
+            // 条件の値を入れてから検索する
+            preparedStatement.setLong(1, key[0]);
+            preparedStatement.setLong(2, key[1]);
+            preparedStatement.setLong(3, key[2]);
+            preparedStatement.setLong(4, key[3]);
             try (ResultSet rs = preparedStatement.executeQuery()) {
-                preparedStatement.setLong(1, key[0]);
-                preparedStatement.setLong(2, key[1]);
-                preparedStatement.setLong(3, key[2]);
-                preparedStatement.setLong(4, key[3]);
                 if (rs.next()) {
                     long[] result;
                     long win = rs.getLong("win");
@@ -64,7 +94,7 @@ public class MainDatabaseLinux implements AutoCloseable, MainDatabase {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         if (preparedStatement != null) {
             try {
                 preparedStatement.close();

@@ -204,8 +204,8 @@
             android:layout_width="fill_parent"
             android:layout_height="match_parent"
             android:valueFrom="1000.0"
-            android:valueTo="100000.0"
-            android:value="100000.0"
+            android:valueTo="500000.0"
+            android:value="300000.0"
             android:stepSize="1000.0" />
         <TextView
             android:layout_width="wrap_content"

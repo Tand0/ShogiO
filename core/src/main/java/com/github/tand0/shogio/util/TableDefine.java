@@ -383,6 +383,8 @@ public interface TableDefine {
         long losRemain = (winLos == -1) ? ONE_LOS : (winLos == 0) ? ONE_LOS : ONE_WIN;
         //
         // 詰みチェックをして、詰んでいる場合は消していく
+        // 後ろの局面から順に作るので、先頭に足していく (ArrayList の先頭に足すと毎回ずらすので、ArrayDeque に溜めてから移す)
+        final ArrayDeque<DatabaseTable> front = new ArrayDeque<>();
         eval.clear();
         Table pre = null;
         long winMate = (winLos == -1) ? ONE_LOS : (winLos == 0) ? 1 : 0;
@@ -408,12 +410,12 @@ public interface TableDefine {
              it.hasNext(); max++) {
             Table now = it.next();
             if (notMate) {
-                eval.addFirst(new DatabaseTable(now, winRemain, losRemain));
+                front.addFirst(new DatabaseTable(now, winRemain, losRemain));
             } else if (pre == null) {  // 1手前は詰みにならないはず
                 PnDnTable target = EMI.createNow(now);
                 if (target != null) {
                     // 詰み手順がある
-                    eval.addFirst(new DatabaseTable(now, winMate, losMate));
+                    front.addFirst(new DatabaseTable(now, winMate, losMate));
                 } else {
                     pre = now;
                 }
@@ -422,14 +424,14 @@ public interface TableDefine {
                 //   ＜ 時間掛かりすぎるので。じっくり削除したいが…
                 PnDnTable target = (MAX_MATE <= max) ? null : EMI.createNow(now);
                 if (target != null) {
-                    eval.addFirst(new DatabaseTable(pre, winMate, losMate));
-                    eval.addFirst(new DatabaseTable(now, winMate, losMate));
+                    front.addFirst(new DatabaseTable(pre, winMate, losMate));
+                    front.addFirst(new DatabaseTable(now, winMate, losMate));
                     pre = null;
                 } else {
                     // 詰みがない
-                    eval.addFirst(new DatabaseTable(pre, winRemain, losRemain));
+                    front.addFirst(new DatabaseTable(pre, winRemain, losRemain));
                     pre = null;
-                    eval.addFirst(new DatabaseTable(now, winRemain, losRemain));
+                    front.addFirst(new DatabaseTable(now, winRemain, losRemain));
                     notMate = true;
                 }
             }
@@ -437,8 +439,9 @@ public interface TableDefine {
         //
         // 残処理
         if (pre != null) {
-            eval.addFirst(new DatabaseTable(pre, winRemain, losRemain));
+            front.addFirst(new DatabaseTable(pre, winRemain, losRemain));
         }
+        eval.addAll(front);
         //
         if (winLos == -1) {
             return; // 引き分けの場合、以降のチェックはしない

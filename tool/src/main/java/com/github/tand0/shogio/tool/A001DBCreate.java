@@ -83,8 +83,12 @@ public class A001DBCreate extends MyTimer {
                 System.out.println("skipping f=" + targetZipDB);
                 continue;
             }
+            // 作りかけの名前で書き、最後まで終わってから本来の名前に変える
+            // (途中で止まっても本来の名前のファイルが残らないので、次の実行で作り直される)
+            final File tempDb = tempDbOf(new File(targetZipDB));
+            deleteTempDb(tempDb);
             //
-            String url = "jdbc:sqlite:" + (new File(targetZipDB)).getAbsolutePath();
+            String url = "jdbc:sqlite:" + tempDb.getAbsolutePath();
             try (Connection conn = DriverManager.getConnection(url,
                     DBBase.bulkWriteConfig().toProperties())) {
                 conn.setAutoCommit(false);
@@ -99,6 +103,7 @@ public class A001DBCreate extends MyTimer {
                 }
                 conn.commit();
             }
+            commitTempDb(tempDb, new File(targetZipDB));
         }
         //
         // データベース同士を結合する
@@ -326,10 +331,11 @@ public class A001DBCreate extends MyTimer {
      * @param list 結合するデータベースのリスト
      * @param folder 配置するフォルダ
      * @throws SQLException 発生する例外
+     * @throws IOException 作りかけの DB を消せない、または名前を変えられないとき
      */
     public void attachDatabase(
             String targetDb, List<String> list, String folder)
-            throws SQLException {
+            throws SQLException, IOException {
         File dbFile = new File(targetDb);
         if (dbFile.exists()) {
             System.out.println("skipping f=" + dbFile.getAbsolutePath());
@@ -337,8 +343,11 @@ public class A001DBCreate extends MyTimer {
         }
         System.out.println("creating f=" + targetDb);
         // SQLを開いていく
+        // 作りかけの名前で書き、最後まで終わってから本来の名前に変える
+        final File tempDb = tempDbOf(dbFile);
+        deleteTempDb(tempDb);
         System.out.println(dbFile.getAbsoluteFile());
-        String url = "jdbc:sqlite:" + dbFile.getAbsolutePath();
+        String url = "jdbc:sqlite:" + tempDb.getAbsolutePath();
         SQLiteConfig config = new SQLiteConfig();
         // WAL モードにする // ディスクへの書き込みを高速化
         config.setJournalMode(SQLiteConfig.JournalMode.WAL);
@@ -375,5 +384,6 @@ public class A001DBCreate extends MyTimer {
             // 念押しで終了コミットを打つ
             conn.commit();
         }
+        commitTempDb(tempDb, dbFile);
     }
 }

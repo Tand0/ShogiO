@@ -49,6 +49,51 @@ public class TFLiteManagerManagerTest {
         }
     }
 
+    /** 作ったスレッドと別のスレッドから、まとめて推論しても戻ってくる
+     * (GPU のモデルを別のスレッドから推論すると、nativeRun の中で止まって戻ってこなかった)
+     * @throws Exception テストの失敗
+     */
+    @Test
+    public void otherThreadTest() throws Exception {
+        try (TFLiteManager manager = new TFLiteManager(assets())) {
+            Log.i(TAG, "otherThread accelerator=" + manager.getAccelerator()
+                    + " batch=" + manager.getBatchAccelerator() + " size=" + manager.getBatchSize());
+            // まとめて推論するモデルを使うくらいの局面数にする (初期局面の子局面)
+            final List<Table> tables = new ArrayList<>();
+            for (AbstractTable child : new Table(null, 0).createChild()) {
+                tables.add(child.table);
+            }
+            final Float[][] results = new Float[1][];
+            final Thread other = new Thread(() -> results[0] = manager.runCompiledModelBatch(tables),
+                    "other");
+            other.start();
+            other.join(30_000);
+            Assert.assertFalse("別のスレッドからの推論が 30 秒で戻らない", other.isAlive());
+            Assert.assertNotNull(results[0]);
+            Assert.assertEquals(tables.size(), results[0].length);
+            for (Float r : results[0]) {
+                Assert.assertNotNull(r);
+            }
+            // 同じ局面を 1 局面ずつ推論した結果と合う (呼んだスレッドに関係なく同じ結果)
+            manager.setCacheMaxSize(0);
+            for (int i = 0; i < tables.size(); i++) {
+                Assert.assertEquals(results[0][i], manager.runCompiledModel(tables.get(i)),
+                        TFLiteManager.MODEL_MATCH_TOLERANCE);
+            }
+        }
+    }
+
+    /** close() の後に推論しても止まらず、null を返す */
+    @Test
+    public void afterCloseTest() {
+        TFLiteManager manager = new TFLiteManager(assets(), Accelerator.CPU);
+        manager.close();
+        Assert.assertNull(manager.runCompiledModel(new Table(null, 0)));
+        Float[] r = manager.runCompiledModelBatch(List.of(new Table(null, 0)));
+        Assert.assertEquals(1, r.length);
+        Assert.assertNull(r[0]);
+    }
+
     /** CPU 指定のテスト */
     @Test
     public void cpuTest() {

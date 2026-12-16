@@ -94,4 +94,22 @@ public class A005DBWriteSearchTest {
         Assert.assertEquals(0.25, result.get(1L), 1e-9);
         Assert.assertNull(result.get(5L));
     }
+
+    /** 探索値の DB が total の学習データ (count.json) より新しい場合だけ作り直す
+     * @throws Exception ファイルを作れない場合
+     */
+    @Test
+    public void isSearchNewerTest() throws Exception {
+        File search = tmp.newFile("mytable_total_search.db");
+        java.nio.file.Path bin = tmp.newFolder("bin_mytable_total").toPath();
+        Assert.assertFalse(A005DBWrite.isSearchNewer(search, bin));  // count.json が無い (どのみち作る)
+        File count = bin.resolve(A005DBWrite.COUNT_FILE).toFile();
+        Assert.assertTrue(count.createNewFile());
+        Assert.assertTrue(count.setLastModified(1_000_000_000_000L));
+        Assert.assertTrue(search.setLastModified(1_000_000_100_000L));
+        Assert.assertTrue(A005DBWrite.isSearchNewer(search, bin));
+        Assert.assertTrue(count.setLastModified(1_000_000_200_000L));
+        Assert.assertFalse(A005DBWrite.isSearchNewer(search, bin));
+        Assert.assertFalse(A005DBWrite.isSearchNewer(new File(search + ".none"), bin));
+    }
 }

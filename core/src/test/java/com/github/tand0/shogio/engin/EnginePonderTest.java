@@ -60,19 +60,47 @@ public class EnginePonderTest {
         return new EnginePonder(list, 2);
     }
 
+    /** 推論した局面の数を数えるモック */
+    private static final class CountingTenso implements TensoInterface {
+        /** 元のモック */
+        private final TensoInterface base;
+        /** 推論した局面の数 */
+        private long count = 0;
+
+        /** コンストラクタ
+         * @param base 元のモック
+         */
+        CountingTenso(TensoInterface base) {
+            this.base = base;
+        }
+
+        @Override
+        public Float runCompiledModel(Table table) {
+            count++;
+            return base.runCompiledModel(table);
+        }
+
+        @Override
+        public Float[] runCompiledModelBatch(List<Table> tables) {
+            count += tables.size();
+            return base.runCompiledModelBatch(tables);
+        }
+    }
+
     /** 1 回読んで、推論した局面の数と応答を返す */
     private record Result(long inference, EngineResponse response) {
     }
 
     /** 局面を 1 回読む
      * @param e エンジン
+     * @param counter e が使っている、推論を数えるモック
      * @param table 自分の手番の局面
      * @return 推論した局面の数と応答
      */
-    private static Result think(EngineExplorerMinMax e, Table table) {
-        long before = e.inferenceCount();
+    private static Result think(EngineExplorerMinMax e, CountingTenso counter, Table table) {
+        long before = counter.count;
         EngineResponse res = EngineTestUtil.think(e, EngineTestUtil.request(table, 3, false));
-        return new Result(e.inferenceCount() - before, res);
+        return new Result(counter.count - before, res);
     }
 
     /**
@@ -81,15 +109,16 @@ public class EnginePonderTest {
      */
     @Test
     public void predictedReplyTest() {
-        EngineExplorerMinMax pondered = engine(EngineTestUtil.HASH_TENSO);
+        CountingTenso ponderedCounter = new CountingTenso(EngineTestUtil.HASH_TENSO);
+        EngineExplorerMinMax pondered = engine(ponderedCounter);
         pondered.ponder(ponderRequest(ponderRoot()));
-        assertTrue(0 < pondered.evalCacheSize());
+        assertTrue(0 < ponderedCounter.count);  // 先読みで推論した
         Table reply = pondered.likelyReplies(ponderRoot(), 1).getFirst();
-        Result withPonder = think(pondered, reply);
+        Result withPonder = think(pondered, ponderedCounter, reply);
         //
-        EngineExplorerMinMax plain = engine(EngineTestUtil.HASH_TENSO);
-        plain.maxEvalCache(0);  // 推論の結果を残さない (今までと同じ)
-        Result without = think(plain, reply);
+        CountingTenso plainCounter = new CountingTenso(EngineTestUtil.HASH_TENSO);
+        EngineExplorerMinMax plain = engine(plainCounter);  // 先読みしていない
+        Result without = think(plain, plainCounter, reply);
         //
         System.out.println("predicted: ponder=" + withPonder.inference() + " plain=" + without.inference());
         assertTrue(0 < without.inference());
@@ -101,28 +130,19 @@ public class EnginePonderTest {
     /** 先読みで選ばなかった手を相手が指しても、相手の手番の局面を読んだ分は使える */
     @Test
     public void otherReplyTest() {
-        EngineExplorerMinMax pondered = engine(EngineTestUtil.HASH_TENSO);
-        pondered.ponderMoves(0);  // 相手の手番の局面だけ読む
+        CountingTenso ponderedCounter = new CountingTenso(EngineTestUtil.HASH_TENSO);
+        EngineExplorerMinMax pondered = engine(ponderedCounter);
         pondered.ponder(ponderRequest(ponderRoot()));
         Table reply = EngineTestUtil.play("+7776FU", "-3334FU");
-        Result withPonder = think(pondered, reply);
+        Result withPonder = think(pondered, ponderedCounter, reply);
         //
-        EngineExplorerMinMax plain = engine(EngineTestUtil.HASH_TENSO);
-        plain.maxEvalCache(0);
-        Result without = think(plain, reply);
+        CountingTenso plainCounter = new CountingTenso(EngineTestUtil.HASH_TENSO);
+        EngineExplorerMinMax plain = engine(plainCounter);  // 先読みしていない
+        Result without = think(plain, plainCounter, reply);
         //
         System.out.println("other: ponder=" + withPonder.inference() + " plain=" + without.inference());
         assertTrue(withPonder.inference() < without.inference());
         assertEquals(without.response().newTable(), withPonder.response().newTable());
-    }
-
-    /** 推論の結果のキャッシュは、上限を超えたら古いものから消す */
-    @Test
-    public void cacheLimitTest() {
-        EngineExplorerMinMax e = engine(EngineTestUtil.HASH_TENSO);
-        e.maxEvalCache(100);
-        think(e, EngineTestUtil.initTable());
-        assertEquals(100, e.evalCacheSize());
     }
 
     /** 推論が遅いモック (先読みが長く続くようにする) */
@@ -178,8 +198,13 @@ public class EnginePonderTest {
         start(e);
         e.send(ponderRequest(ponderRoot()));
         Thread.sleep(300);
+        // createNowExclusive() は、先読みをやめさせて、やめ終わるのを待ってから読む (結果は getNow() で取る)
+        List<AbstractTable> list = new ArrayList<>();
+        list.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU")));
         long start = System.currentTimeMillis();
-        assertTrue("先読みが 5 秒以内にやめ終わらない", e.cancelPonderAndWait(5000));
+        e.createNowExclusive(new EngineRequest(r -> { }, 3, list, false, start + 1000));
+        assertNotNull("先読みをやめずに結果が出ない", e.getNow());
+        assertTrue("先読みが 10 秒以内にやめ終わらない", System.currentTimeMillis() - start < 10_000);
         System.out.println("cancel wait=" + (System.currentTimeMillis() - start) + " ms");
     }
 

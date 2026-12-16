@@ -107,4 +107,38 @@ public class PnDnTableTest {
             Assert.assertEquals(0, p.getDn(or));
         }
     }
+
+    /** 高速化の前に記録した testRegression() の値 */
+    private static final String GOLDEN_PNDN =
+            "34afa21b35b1046eb6e5943afed3d04c329ca8aa2b6855774f1d528eafd1f04b";
+
+    /** 高速化の前後で、証明数・反証数の集計の結果が変わらないことを確かめる */
+    @Test
+    public void testRegression() {
+        final java.util.Random r = new java.util.Random(3);
+        final Table t = new Table(null, 0);
+        final String actual = RegressionHelper.digest(out -> {
+            for (int n = 0; n < 2000; n++) {
+                final java.util.List<PnDnTable> list = new java.util.ArrayList<>();
+                final int size = r.nextInt(6);
+                for (int i = 0; i < size; i++) {
+                    final PnDnTable c = new PnDnTable(t, r.nextInt(5));
+                    final int pick = r.nextInt(10);
+                    c.setPn(r.nextInt(2), (pick == 0) ? Integer.MAX_VALUE : r.nextInt(1000));
+                    c.setDn(r.nextInt(2), (pick == 1) ? Integer.MAX_VALUE : r.nextInt(1000));
+                    list.add(c);
+                }
+                final int or = r.nextInt(2);
+                final PnDnTable p = new PnDnTable(t, 1);
+                p.setPnMin(list, or);
+                p.setDnSum(list, or);
+                for (int s = 0; s < 2; s++) {
+                    out.writeInt(p.getPn(s));
+                    out.writeInt(p.getDn(s));
+                }
+                out.writeBoolean(p.isNotExpand());
+            }
+        });
+        Assert.assertEquals(GOLDEN_PNDN, actual);
+    }
 }

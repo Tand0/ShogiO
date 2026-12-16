@@ -3,15 +3,33 @@ package com.github.tand0.shogio.tool;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Map;
 
-/** パイソンを実行する */
+/**
+ * WSL で Python の学習 (tool/src/run_create.sh から A001_create.py) を動かす。
+ * <p>
+ * 学習率を指定すると、環境変数 {@value #LEARNING_RATE_ENV} で Python に渡す
+ * (Windows の環境変数は、WSLENV に名前を書いたものだけが WSL に渡る)。
+ */
 public class A006RunPython {
+    /** 学習率を Python に渡す環境変数の名前 (A001_create.py が読む) */
+    public static final String LEARNING_RATE_ENV = "SHOGIO_LEARNING_RATE";
+
     /**
-     * メイン処理
-     * @param arg arg
+     * メイン処理 (学習率は Python の既定値)
+     * @param arg arg (使わない)
      * @throws IOException IO Exception
      */
     public static void main(String[] arg) throws IOException {
+        run(null);
+    }
+
+    /**
+     * 学習を動かす
+     * @param learningRate 学習率 (null の場合は Python の既定値)
+     * @throws IOException IO Exception
+     */
+    public static void run(String learningRate) throws IOException {
         File file = new File(".").getAbsoluteFile();
         file = new File(file, "tool/src");
         System.out.println(file);
@@ -20,6 +38,10 @@ public class A006RunPython {
                 //"cmd.exe", "/c", "start",
                 // A006RunPython.class.getName(),  // window title
                 "wsl.exe", "-e", "bash", "./run_create.sh");
+        if (learningRate != null) {
+            setLearningRate(pb.environment(), learningRate);
+            System.out.println("learning rate=" + learningRate);
+        }
         //
         // 標準エラー(stderr)を標準出力(stdout)に合流させる
         pb.redirectErrorStream(true);
@@ -36,6 +58,21 @@ public class A006RunPython {
             System.out.println("exit_code: " + exitCode);
         } catch (IOException | InterruptedException e) {
             System.out.println(e.getMessage());
+        }
+    }
+
+    /**
+     * 学習率を環境変数に入れ、WSL に渡るように WSLENV に名前を足す
+     * @param env 子プロセスの環境変数
+     * @param learningRate 学習率
+     */
+    static void setLearningRate(Map<String, String> env, String learningRate) {
+        env.put(LEARNING_RATE_ENV, learningRate);
+        final String wslEnv = env.get("WSLENV");
+        if ((wslEnv == null) || wslEnv.isEmpty()) {
+            env.put("WSLENV", LEARNING_RATE_ENV);
+        } else if (!(":" + wslEnv + ":").contains(":" + LEARNING_RATE_ENV + ":")) {
+            env.put("WSLENV", wslEnv + ":" + LEARNING_RATE_ENV);
         }
     }
 }

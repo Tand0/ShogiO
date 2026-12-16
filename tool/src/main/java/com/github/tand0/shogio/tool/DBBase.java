@@ -29,6 +29,9 @@ public abstract class DBBase extends MyTimer {
     /** 保存先DB名 */
     private String saveDB;
 
+    /** 実際に書き込む DB 名 (作りかけの名前。run() の中で決まる) */
+    private String writeDB;
+
     /** コンストラクタ
      */
     public DBBase() {
@@ -109,6 +112,16 @@ public abstract class DBBase extends MyTimer {
             return;
         }
         //
+        // 作りかけの名前で書き、最後まで終わってから本来の名前に変える
+        // (途中で止まっても本来の名前のファイルが残らないので、次の実行で作り直される)
+        final File tempDb = useTempDb() ? tempDbOf(new File(saveDb)) : null;
+        if (tempDb != null) {
+            deleteTempDb(tempDb);
+            this.writeDB = tempDb.getPath();
+        } else {
+            this.writeDB = saveDb;
+        }
+        //
         // SQLを開いていく
         for (String targetDBString : getLoadDb()) {
             String targetDB = MyPropertiesAccess.getString(targetDBString);
@@ -136,7 +149,26 @@ public abstract class DBBase extends MyTimer {
                 throw e;
             }
         }
-        //
+        if (tempDb != null) {
+            commitTempDb(tempDb, new File(saveDb));
+        }
+    }
+
+    /**
+     * 作りかけの名前で書いてから本来の名前に変えるなら true を返す。
+     * 保存先が DB ファイルでないクラス (フォルダに書き出す A005DBWrite など) は false を返すように上書きする。
+     * @return true: 作りかけの名前で書く、false: 保存先に直接書く
+     */
+    protected boolean useTempDb() {
+        return true;
+    }
+
+    /** 実際に書き込む DB 名を返す (作りかけの名前のことがある)
+     * @throws IOException 保存先の設定が読めないとき
+     * @return 実際に書き込む DB 名
+     */
+    protected String getWriteDb() throws IOException {
+        return this.writeDB != null ? this.writeDB : MyPropertiesAccess.getString(getSaveDb());
     }
 
     /**
@@ -288,7 +320,7 @@ public abstract class DBBase extends MyTimer {
      * @throws SQLException SQL Exception
      */
     public void runSearch(Statement stmtTarget, long countMax) throws IOException,SQLException {
-        String saveDb = MyPropertiesAccess.getString(getSaveDb());
+        String saveDb = getWriteDb();
         String allDb = MyPropertiesAccess.getString(PropertyDefine.APP_DB_ALL);
         try (MainDatabaseImpl allMainDataBase = new MainDatabaseImpl(fToU(allDb));
              Connection connSave = DriverManager.getConnection(fToU(saveDb),

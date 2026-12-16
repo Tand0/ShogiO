@@ -45,6 +45,52 @@ public class A004DBSearchTest {
         Assert.assertEquals("/x/y_search.db", A004DBSearch.toSearchDbPath("/x/y"));
     }
 
+    /** 名前を .old に変えて残す (前の .old は置き換える)
+     * @throws IOException ファイルを作れない場合
+     */
+    @Test
+    public void testMoveToOld() throws IOException {
+        File dir = java.nio.file.Files.createTempDirectory("moveToOld").toFile();
+        File db = new File(dir, "a.db");
+        File old = new File(dir, "a.db.old");
+        try {
+            java.nio.file.Files.writeString(db.toPath(), "new");
+            java.nio.file.Files.writeString(old.toPath(), "older");
+            Assert.assertEquals(old, A004DBSearch.moveToOld(db));
+            Assert.assertFalse(db.exists());
+            Assert.assertEquals("new", java.nio.file.Files.readString(old.toPath()));
+        } finally {
+            Assert.assertTrue(old.delete());
+            Assert.assertTrue(dir.delete());
+        }
+    }
+
+    /** 作りかけの DB は、ソースか model の方が新しければ使わない
+     * @throws IOException ファイルを作れない場合
+     */
+    @Test
+    public void testIsStaleTemp() throws IOException {
+        File temp = File.createTempFile("search", ".db.tmp");
+        File source = File.createTempFile("A004DBSearch", ".java");
+        File model = File.createTempFile("saved_model", ".pb");
+        try {
+            Assert.assertTrue(temp.setLastModified(1_000_000_100_000L));
+            Assert.assertTrue(source.setLastModified(1_000_000_000_000L));
+            Assert.assertTrue(model.setLastModified(1_000_000_000_000L));
+            Assert.assertFalse(A004DBSearch.isStaleTemp(temp, source, model));  // 続きから探索する
+            Assert.assertTrue(model.setLastModified(1_000_000_200_000L));
+            Assert.assertTrue(A004DBSearch.isStaleTemp(temp, source, model));   // model が新しい
+            Assert.assertTrue(model.setLastModified(1_000_000_000_000L));
+            Assert.assertTrue(source.setLastModified(1_000_000_200_000L));
+            Assert.assertTrue(A004DBSearch.isStaleTemp(temp, source, model));   // ソースが新しい
+            Assert.assertEquals(new File("m", "saved_model.pb"), A004DBSearch.savedModelFile("m"));
+        } finally {
+            Assert.assertTrue(temp.delete());
+            Assert.assertTrue(source.delete());
+            Assert.assertTrue(model.delete());
+        }
+    }
+
     /** 探索値を手番側の勝率にする (詰みの ±10 は 0.0 / 1.0 にする) */
     /** ソースが探索値の DB より新しいかの判定
      * @throws IOException ファイルを作れない場合
@@ -114,5 +160,45 @@ public class A004DBSearchTest {
     @Test(expected = IllegalArgumentException.class)
     public void testUnknownArg() {
         new A004DBSearch().parseArgs(new String[] {"foo=1"});
+    }
+
+    /** 探索する局面は、win と los がどちらも 0 より大きい局面だけ (詰み手順の局面は読まない) */
+    @Test
+    public void testSelectTargetSql() throws Exception {
+        try (java.sql.Connection c = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:");
+             java.sql.Statement st = c.createStatement()) {
+            st.execute(MyTimer.CREATE_TABLE_SQL);
+            st.execute(MyTimer.CREATE_TURN_TABLE_SQL);
+            st.execute("INSERT INTO mytable VALUES (1, 0, 0, 0, 10, 1), (2, 0, 0, 0, 1, 0),"
+                    + " (3, 0, 0, 0, 0, 1), (4, 0, 0, 0, 1, 10)");
+            st.execute("INSERT INTO turntable VALUES (1, 0, 0, 0, 5, 80), (2, 0, 0, 0, 79, 80),"
+                    + " (3, 0, 0, 0, 79, 80), (4, 0, 0, 0, 6, 80)");
+            java.util.Set<Long> keys = new java.util.TreeSet<>();
+            try (java.sql.ResultSet rs = st.executeQuery(A004DBSearch.SELECT_TARGET_SQL)) {
+                while (rs.next()) {
+                    keys.add(rs.getLong("key1"));
+                }
+            }
+            Assert.assertEquals(java.util.Set.of(1L, 4L), keys);
+        }
+    }
+
+    /** 手番側がもう詰んでいる (指せる手が無い) 局面は、探索せずに手番側の勝率 0.0 を返す (fail にしない) */
+    @Test
+    public void testSearchMated() {
+        // 後手玉 1一、先手の金 1二 (歩 1三 が守る)。後手番で指せる手が無い
+        Table table = new Table("sfen 8k/8G/8P/9/9/9/9/9/K8 w - 1");
+        Assert.assertTrue(table.createChild().isEmpty());
+        EngineExplorerMinMax engine = A004DBSearch.createEngine(MATERIAL, 2, 10, 20000);
+        Assert.assertEquals(0.0f, A004DBSearch.searchOne(engine, table, 80), 0f);
+    }
+
+    /** 手番側がすぐ勝てる (相手の玉を取れる) 局面は、探索せずに手番側の勝率 1.0 を返す (fail にしない) */
+    @Test
+    public void testSearchWin() {
+        // 先手の飛車 1八 から後手玉 1一 を取れる。先手番
+        Table table = new Table("sfen 8k/9/9/9/9/9/9/8R/K8 b - 1");
+        EngineExplorerMinMax engine = A004DBSearch.createEngine(MATERIAL, 2, 10, 20000);
+        Assert.assertEquals(1.0f, A004DBSearch.searchOne(engine, table, 80), 0f);
     }
 }

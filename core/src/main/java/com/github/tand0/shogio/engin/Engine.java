@@ -7,7 +7,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /** 将棋ソフトの思考エンジン。
@@ -202,28 +201,10 @@ public abstract class Engine implements Runnable, SendListener {
 
     /**
      * 先読みをやめさせる (ほかのスレッドから呼ぶ)。
-     * やめ終わるのを待つには cancelPonderAndWait() を使う
+     * やめ終わるのを待ってから読むには createNowExclusive() を使う
      */
     public final void cancelPonder() {
         ponderCancel = true;
-    }
-
-    /**
-     * 先読みをやめさせて、やめ終わるのを待つ (ほかのスレッドから呼ぶ)
-     * @param timeoutMs 待つ時間の上限 (ミリ秒)
-     * @return 時間内にやめ終わったら true
-     * @throws InterruptedException 待っている間に割り込まれた場合
-     */
-    public final boolean cancelPonderAndWait(long timeoutMs) throws InterruptedException {
-        cancelPonder();
-        if (!ponderLock.tryLock(timeoutMs, TimeUnit.MILLISECONDS)) {
-            return false;
-        }
-        try {
-            return true;  // ロックが取れた = 先読みが終わっている
-        } finally {
-            ponderLock.unlock();  // 先読みが終わったことが分かれば良いので、すぐに放す
-        }
     }
 
     /**

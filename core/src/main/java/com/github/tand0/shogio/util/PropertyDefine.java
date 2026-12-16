@@ -10,9 +10,6 @@ public interface PropertyDefine {
      */
     String APP_RATE_MIN = "app.rate.min";
 
-    /** レイヤ最大数 */
-    String APP_CHANNEL_MAX = "app.channel.max";
-
     /** 大量の棋譜置き場 */
     String APP_LOAD_TARGET = "app.load.target";
 
@@ -31,8 +28,8 @@ public interface PropertyDefine {
     /** 棋譜をボーダーで縮小したもの */
     String APP_DB_SMALL = "app.db.small";
 
-    /** 棋譜をボーダーで縮小したもので学習かけたもの */
-    String APP_DB_EVAL = "app.db.eval";
+    /** 定跡 (app.db.small) に入れる局面の手数の上限。これより後の局面は定跡にしない */
+    String APP_DB_SMALL_MAX_TURN = "app.db.small.max.turn";
 
     /** 棋譜を小さくしたものの残り物 */
     String APP_DB_REMAIN = "app.db.remain";
@@ -40,6 +37,6 @@ public interface PropertyDefine {
     /** 評価用のテーブル */
     String APP_DB_ESTIMATE = "app.db.estimate";
 
-    /** 全てのデータセット */
-    String APP_DATASET_ALL = "app.dataset.all";
+    /** 学習した model の置き場 (model.keras、model_saved_model、model.tflite など) */
+    String APP_MODEL_DIR = "app.model.dir";
 }

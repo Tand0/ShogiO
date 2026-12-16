@@ -19,6 +19,7 @@ import org.tensorflow.types.TFloat32;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,15 +35,54 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>入出力の名前は SavedModel のシグネチャ (serving_default) から取得する</li>
  * <li>入力は [局面数, 9, 9, チャネル数] の形にして、まとめて推論する</li>
  * <li>モデルの出力は手番側の勝率なので、後手番は反転して先手勝率にする (TFLiteManager と同じ)</li>
+ * <li>GPU 版の TensorFlow (run_search.sh が GPU を見つけた場合) では、複数のスレッドの推論を BatchMerger で 1 回にまとめる</li>
  * </ul>
  */
 public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
 
-    /** SavedModel のフォルダ名 (A001_create_mobilenetv5.py の model_name_savedmodel) */
-    public static final String SAVED_MODEL_NAME = "model_savedmodel";
+    /** SavedModel のフォルダ名 (A001_create.py の model_name_saved_model) */
+    public static final String SAVED_MODEL_NAME = "model_saved_model";
+
+    /** 1 回の推論でまとめる局面数の上限 (CPU) */
+    public static final int MAX_BATCH = 256;
+
+    /** 1 回の推論でまとめる局面数の上限 (GPU。GPU はまとめるほど速い) */
+    public static final int MAX_BATCH_GPU = 1024;
+
+    /** 推論に渡す局面数の最小の大きさ (これより少ないときは空の局面で埋める) */
+    static final int MIN_PADDED_BATCH = 16;
+
+    /** 256 を超えたときに切り上げる刻み */
+    static final int PADDED_STEP = 128;
+
+    /** 推論に渡す局面数を、決まった大きさに切り上げる。
+     * TensorFlow は入力の大きさ (局面数) が初めての値のときに、その大きさ用の準備をやり直すので、とても遅い
+     * (RTX 4060 で、局面数を毎回変えると 1 回 100 ms 以上。同じ大きさなら 256 局面で約 11 ms)。
+     * 16, 32, 64, 128, 256 と、それより上は 128 刻みにして、大きさの種類を少なくする
+     * @param count 実際の局面数
+     * @return 推論に渡す局面数 (count 以上)
+     */
+    static int paddedBatch(int count) {
+        if (count <= MIN_PADDED_BATCH) {
+            return MIN_PADDED_BATCH;
+        }
+        if (count <= 256) {
+            return Integer.highestOneBit(count - 1) << 1;  // 2 のべき乗に切り上げる
+        }
+        return ((count + PADDED_STEP - 1) / PADDED_STEP) * PADDED_STEP;
+    }
+
+    /** GPU 版の TensorFlow を使っているか (run_search.sh が GPU を見つけたときに付ける javacpp の設定) */
+    public static final String PLATFORM_EXTENSION = "org.bytedeco.javacpp.platform.extension";
+
+    /** 複数のスレッドの推論を 1 回にまとめるか (標準: GPU 版を使っている場合だけ true) */
+    public static final String MERGE_PROPERTY = "shogio.tf.merge";
+
+    /** 複数のスレッドの推論をまとめる仕組み (まとめない場合は null) */
+    private final BatchMerger<Table, Float> merger;
 
     /** 1 回の推論でまとめる局面数の上限 */
-    public static final int MAX_BATCH = 256;
+    private final int maxBatch;
 
     /** モデル (読み込めなかった場合は null) */
     private volatile SavedModelBundle model;
@@ -69,7 +109,7 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
     private final ThreadLocal<InputGen> inputGen = ThreadLocal.withInitial(InputGen::new);
 
     /** コンストラクタ。
-     * app.db.eval のフォルダ (A001_create_mobilenetv5.py の保存先) の model_savedmodel を読み込む。
+     * app.model.dir のフォルダ (A002_create_resnet.py の保存先) の model_saved_model を読み込む。
      * 読み込めなかった場合は、推論結果が null になる
      */
     public TFLiteManagerLinux() {
@@ -80,6 +120,9 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
      * @param modelDir SavedModel のフォルダ (null の場合は読み込まない)
      */
     public TFLiteManagerLinux(String modelDir) {
+        final boolean merge = isMergeEnabled();
+        this.maxBatch = merge ? MAX_BATCH_GPU : MAX_BATCH;
+        this.merger = merge ? new BatchMerger<>(t -> Arrays.asList(runDirect(t)), MAX_BATCH_GPU) : null;
         if (modelDir == null) {
             return;
         }
@@ -91,18 +134,24 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         }
     }
 
-    /** 標準の SavedModel のフォルダを求める
+    /** 標準の SavedModel のフォルダを求める。
+     * config.properties の app.model.dir (学習した model の置き場。Python 側と同じ設定) の下の model_saved_model
      * @return SavedModel のフォルダ (求められない場合は null)
      */
     public static String defaultModelDir() {
         try {
-            final String evalDb = MyPropertiesAccess.toLocalPath(
-                    MyPropertiesAccess.getString(PropertyDefine.APP_DB_EVAL));
-            final File parent = new File(evalDb).getAbsoluteFile().getParentFile();
-            return new File(parent, SAVED_MODEL_NAME).toString();
+            return modelDirOf(MyPropertiesAccess.getString(PropertyDefine.APP_MODEL_DIR));
         } catch (IOException e) {
             return null;
         }
+    }
+
+    /** app.model.dir の値から、SavedModel のフォルダを求める
+     * @param modelDir app.model.dir の値 (Windows のパスでもよい)
+     * @return SavedModel のフォルダ (実行している OS で使えるパス)
+     */
+    static String modelDirOf(String modelDir) {
+        return new File(MyPropertiesAccess.toLocalPath(modelDir), SAVED_MODEL_NAME).toString();
     }
 
     /** SavedModel を読み込み、入出力の名前を決める
@@ -129,7 +178,8 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         this.inputName = signature.inputNames().iterator().next();
         this.outputName = signature.outputNames().iterator().next();
         System.out.println("モデルを読み込みました: " + modelDir
-                + " input=" + inputName + " output=" + outputName);
+                + " input=" + inputName + " output=" + outputName
+                + ((merger != null) ? " (GPU 版: 複数のスレッドの推論を 1 回にまとめる)" : ""));
     }
 
     /** モデルが使えるか
@@ -156,13 +206,42 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
      */
     @Override
     public Float[] runCompiledModelBatch(List<Table> tables) throws RuntimeException {
+        if ((merger == null) || (this.function == null)) {
+            return runDirect(tables);
+        }
+        return merger.run(tables).toArray(new Float[0]);
+    }
+
+    /** GPU 版の TensorFlow を使っているか
+     * @return true: GPU 版 (javacpp の platform.extension に gpu が入っている)
+     */
+    public static boolean isGpuBuild() {
+        return System.getProperty(PLATFORM_EXTENSION, "").contains("gpu");
+    }
+
+    /** 複数のスレッドの推論を 1 回にまとめるか。
+     * GPU は複数のスレッドから同時に呼ぶと取り合って遅くなり、まとめるほど速いので、GPU 版ではまとめる。
+     * CPU は各スレッドが同時に計算した方が速いので、まとめない。
+     * システムプロパティ shogio.tf.merge で変えられる
+     * @return true: まとめる
+     */
+    static boolean isMergeEnabled() {
+        return Boolean.parseBoolean(System.getProperty(MERGE_PROPERTY, String.valueOf(isGpuBuild())));
+    }
+
+    /** 複数の局面の先手勝率を、ほかのスレッドとまとめずに求める
+     * @param tables 局面テーブルのリスト
+     * @return 先手勝率の配列 (tables と同じ順番。モデルが無い場合や異常な出力の局面は null)
+     * @throws RuntimeException 推論に失敗した場合
+     */
+    private Float[] runDirect(List<Table> tables) throws RuntimeException {
         final Float[] results = new Float[tables.size()];
         final SessionFunction f = this.function;
         if (f == null) {
             return results;
         }
-        for (int start = 0; start < tables.size(); start += MAX_BATCH) {
-            final int count = Math.min(MAX_BATCH, tables.size() - start);
+        for (int start = 0; start < tables.size(); start += maxBatch) {
+            final int count = Math.min(maxBatch, tables.size() - start);
             final long t0 = System.nanoTime();
             final float[] output = runModel(f, tables, start, count);
             evalNanos.addAndGet(System.nanoTime() - t0);
@@ -201,14 +280,19 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
      */
     private float[] runModel(SessionFunction f, List<Table> tables, int start, int count) {
         final InputGen gen = inputGen.get();
-        final float[] input = new float[count * InputGen.INPUT_SIZE];
+        // 局面数を決まった大きさに切り上げ、余りは 0 (空の入力) で埋める。余りの出力は使わない
+        final int padded = paddedBatch(count);
+        final float[] input = new float[padded * InputGen.INPUT_SIZE];
         for (int j = 0; j < count; j++) {
             gen.updateTable(tables.get(start + j));
             System.arraycopy(gen.getInput(), 0, input, j * InputGen.INPUT_SIZE, InputGen.INPUT_SIZE);
         }
-        final Shape shape = Shape.of(count, TableDefine.B_MAX, TableDefine.B_MAX, InputGen.MAX_CHANNEL);
+        final Shape shape = Shape.of(padded, TableDefine.B_MAX, TableDefine.B_MAX, InputGen.MAX_CHANNEL);
         try (TFloat32 inputTensor = TFloat32.tensorOf(shape, DataBuffers.of(input, true, false));
              Result result = f.call(Map.of(inputName, inputTensor))) {
+            // 出力の Tensor は Result が持っていて、Result の close() で一緒に解放される。
+            // ここで try-with-resources にすると二重に解放するので、閉じない
+            //noinspection resource
             final Tensor tensor = result.get(outputName).orElseGet(() -> result.get(0));
             final TFloat32 out = (TFloat32) tensor;
             final float[] output = new float[count];

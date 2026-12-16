@@ -1,7 +1,10 @@
 package com.github.tand0.shogio.engin;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.PnDnTable;
@@ -13,9 +16,12 @@ import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -100,6 +106,101 @@ public class EnginePnDnTest {
         mateEngine("test_08_tume_両王手.csa", false, false);
         mateEngine("test_09_tume_移動NG.csa", false, false);
         //
+    }
+
+    /** 詰みの局面と、その 1 手前 (相手の手番) の局面 */
+    private record MatePosition(Table before, Table mate) {
+    }
+
+    /**
+     * 後手の手番の局面 (1 手前) と、後手が △9六歩 と指した後の、先手に詰みがある局面。
+     * 詰みの形は test_01_tume.csa と同じで、後手の歩を 1 枚足して、後手の応手を少なくしてある
+     * @return 1 手前の局面と詰みの局面
+     * @throws IOException 例外
+     */
+    private static MatePosition matePosition() throws IOException {
+        final String csa = String.join("\n",
+                "V2.2",
+                "P1 *  *  *  *  *  *  * -KE-OU",
+                "P2 *  *  *  *  *  *  * -KY * ",
+                "P3 *  *  *  *  *  *  * +KI * ",
+                "P4 *  *  *  *  *  *  *  *  * ",
+                "P5-FU *  *  *  *  *  *  *  * ",
+                "P6 *  *  *  *  *  *  *  *  * ",
+                "P7 *  *  *  *  *  *  *  *  * ",
+                "P8 *  *  *  *  *  *  *  *  * ",
+                "P9 *  *  *  *  *  *  *  * +OU",
+                "P+00KI",
+                "P-",
+                "-",
+                "");
+        List<DatabaseTable> eval = new ArrayList<>();
+        try (InputStream in = new ByteArrayInputStream(csa.getBytes(StandardCharsets.UTF_8))) {
+            Assert.assertTrue(TableDefine.runFile("ponder.csa", in, eval, false, 0));
+        }
+        final Table before = eval.getLast().table;
+        assertEquals(1, before.getSide());  // 後手の手番
+        final Table mate = new Table(before, Table.changeTeStringToInt("-9596FU"));
+        return new MatePosition(before, mate);
+    }
+
+    /** 時間切れの要求で 1 回読む (探索はすぐに止まるので、覚えている結果だけが返る)
+     * @param e 詰みエンジン
+     * @param table 局面
+     * @return 応答
+     */
+    private static EngineResponse thinkWithoutTime(EnginePnDn e, Table table) {
+        List<AbstractTable> list = new ArrayList<>();
+        list.add(new AbstractTable(table));
+        EngineRequest req = new EngineRequest(null, -1, list, true, 0);
+        e.targetTime(1);  // もう時間を過ぎている
+        e.fail(req);
+        e.createNow(req);
+        return e.getNow();
+    }
+
+    /** 先読みで見つけた詰みを、相手が指した後に探索せずに返す */
+    @Test
+    public void ponderTest() throws IOException {
+        MatePosition p = matePosition();
+        //
+        // 先読みしていなければ、時間が無いので詰みは見つからない
+        EnginePnDn plain = new EnginePnDn();
+        assertEquals(TableDefine.LOS, thinkWithoutTime(plain, p.mate()).te());
+        //
+        // 先読みで、相手の応手の後の詰みを見つけておく
+        EnginePnDn pondered = new EnginePnDn();
+        List<AbstractTable> list = new ArrayList<>();
+        list.add(new AbstractTable(p.before()));
+        pondered.ponder(new EnginePonder(list, 1));
+        EngineResponse res = thinkWithoutTime(pondered, p.mate());
+        assertNotEquals(TableDefine.LOS, res.te());
+        assertEquals((p.mate().getSide() == 0) ? 1.0f : 0.0f, res.eval(), 0f);
+        assertTrue(res.displayList().getFirst() instanceof PnDnTable);
+        //
+        // 時間があるときに探索した手と同じ手を返す
+        EnginePnDn normal = new EnginePnDn();
+        List<AbstractTable> list2 = new ArrayList<>();
+        list2.add(new AbstractTable(p.mate()));
+        EngineRequest req = new EngineRequest(null, -1, list2, false, 0);
+        normal.fail(req);
+        normal.createNow(req);
+        assertEquals(normal.getNow().te(), res.te());
+    }
+
+    /** 次の要求が来ていたら、先読みはすぐにやめる */
+    @Test
+    public void ponderInterruptTest() throws Exception {
+        MatePosition p = matePosition();
+        EnginePnDn e = new EnginePnDn();
+        e.send(new EngineStop());  // 次の要求が来ている (スレッドは動かしていないのでキューに残る)
+        List<AbstractTable> list = new ArrayList<>();
+        list.add(new AbstractTable(p.before()));
+        long start = System.currentTimeMillis();
+        e.ponder(new EnginePonder(list, 1));
+        assertTrue(System.currentTimeMillis() - start < 1000);
+        // 何も読んでいないので、覚えている詰みは無い
+        assertEquals(TableDefine.LOS, thinkWithoutTime(e, p.mate()).te());
     }
 
     /**

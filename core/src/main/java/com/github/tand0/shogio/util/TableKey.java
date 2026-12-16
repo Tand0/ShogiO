@@ -3,12 +3,23 @@ package com.github.tand0.shogio.util;
 
 import org.jetbrains.annotations.NotNull;
 
-import java.util.Arrays;
-
-/** 局面をハフマンで圧縮したkeyを作る */
+/** 局面をハフマンで圧縮したkeyを作る。
+ * <p>
+ * 速くするための工夫 (key の値は高速化の前と同じ。TableKeyTest で確かめている):
+ * <ul>
+ * <li>ビットを 1 つずつ読み書きするループをやめ、何ビットでも 1 回 (long をまたぐときは 2 回) のシフトで読み書きする</li>
+ * <li>駒の種類ごとの switch や if の連鎖をやめ、駒の種類を添字にした表 (符号・長さ・ビット位置) を引く</li>
+ * <li>key → 局面では、先の数ビットをまとめて読み、表を 1 回引くだけで駒の種類と符号の長さが分かる</li>
+ * <li>駒の枚数は配列で数え、「全部そろったか」は合計の 40 枚と比べるだけにする</li>
+ * <li>小さなメソッドは static にして、JIT がインライン展開しやすくする</li>
+ * </ul>
+ */
 public class TableKey implements Comparable<TableKey> {
     /** 主キー値 */
     protected final long[] key = new long[4];
+
+    /** key の長さ (ビット) */
+    private static final int KEY_BITS = 256;
 
     /** 主キー値の取得
      * @return 主キー
@@ -17,41 +28,27 @@ public class TableKey implements Comparable<TableKey> {
         return key;
     }
 
+    /** 16 進数の文字 */
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
+
     /** 主キー値を文字列にする
      * @return 16進数 64 文字の主キー値
      */
     @Override
     public @NotNull String toString() {
-        StringBuilder b = new StringBuilder();
-        //
-        for (long x : key) {
-            b.append(String.format("%016x", x));
+        final char[] c = new char[64];
+        for (int i = 0; i < 4; i++) {
+            final long x = key[i];
+            final int base = i << 4;
+            for (int j = 0; j < 16; j++) {
+                c[base + j] = HEX[(int) (x >>> (60 - (j << 2))) & 0xF];
+            }
         }
-        return  b.toString();
-    }
-    
-    /**
-     * コンストラクタ
-     * @param moji 16進数 64 文字の主キー値 (toString() の値)
-     * @throws UnsupportedOperationException 64 文字でない場合
-     */
-    public TableKey(String moji) {
-        if (moji.length() != 64) {
-            throw new UnsupportedOperationException();
-        }
-        // indexごとに分割してループ
-        for (int i = 0 ; i < 4 ; i++) {
-            // 負の数bitで変な動作になるのを恐れて２つに分けました
-            String cut1 = moji.substring(i*16, i*16+8);
-            long cut116 = Long.parseLong(cut1,16);
-            String cut2 = moji.substring(i*16+8, i*16+16);
-            long cut216 = Long.parseLong(cut2,16);
-            key[i] =(cut116 << 32) | cut216;
-        }
+        return new String(c);
     }
 
     /** 先手後手どちらが持っているかのチェックビット位置
-     * 後手の場合1、先手なら0になる
+     * 後手の場合1、先手なら0になる (添字は駒の種類。TableDefine.pB = 6、TableDefine.pR = 7)
      */
     public static final int[] SENTE_BIT_POS = {
             0,             // 空
@@ -60,17 +57,109 @@ public class TableKey implements Comparable<TableKey> {
             18 + 4,        // 桂
             18 +(4*2),     // 銀
             18 +(4*3) + 4, // 金
-            18 +(4*3),     // 飛
-            18 +(4*3) + 2, // 角
+            18 +(4*3),     // 角
+            18 +(4*3) + 2, // 飛
     };
-    
+
     /** 成りかどうかのチェックビット位置
      * 手のコマか、成りの場合は1、成らずなら0になる
      */
     public static final int NARI_BIT_BASE = 18 + (4*4) + 4;
 
+    /** 手番 (1) + 王手 (1) + 王の位置 (13) の後ろから、後手ビットが始まる */
+    private static final int SIDE_BIT_START = 1 + 7 + 7;
+
+    /** 後手ビットの位置 (添字は駒の種類。この位置に、その種類の何枚目かを足す) */
+    private static final int[] ENEMY_BIT = new int[8];
+
+    /** 成りビットの位置 (添字は駒の種類。この位置に、その種類の何枚目かを足す) */
+    private static final int[] NARI_BIT = new int[8];
+
+    /** 盤上の駒の符号 (先頭の 1 は「駒あり」。添字は駒の種類。0 は空きの「0」) */
+    private static final long[] BOARD_CODE = {
+            0b0,       // 空
+            0b10,      // 歩
+            0b1100,    // 香
+            0b1101,    // 桂
+            0b1110,    // 銀
+            0b11110,   // 金
+            0b111111,  // 角
+            0b111110,  // 飛
+    };
+
+    /** 盤上の駒の符号の長さ (添字は駒の種類) */
+    private static final int[] BOARD_LEN = {1, 2, 4, 4, 4, 5, 6, 6};
+
+    /** 持ち駒の符号 (添字は駒の種類) */
+    private static final long[] HAND_CODE = {
+            0,         // 使わない
+            0b0,       // 歩
+            0b100,     // 香
+            0b101,     // 桂
+            0b110,     // 銀
+            0b1110,    // 金
+            0b11111,   // 角
+            0b11110,   // 飛
+    };
+
+    /** 持ち駒の符号の長さ (添字は駒の種類) */
+    private static final int[] HAND_LEN = {0, 1, 3, 3, 3, 4, 5, 5};
+
+    /** 持ち駒を書く順番 (歩 香 桂 銀 金 飛 角) */
+    private static final byte[] HAND_ORDER = {
+            TableDefine.pP, TableDefine.pL, TableDefine.pN, TableDefine.pS,
+            TableDefine.pG, TableDefine.pR, TableDefine.pB,
+    };
+
+    /** 駒の種類ごとの枚数 (添字は駒の種類。0 は空き) */
+    private static final int[] MAX_COUNT = {0, 18, 4, 4, 4, 4, 2, 2, 2};
+
+    /** 玉も含めた駒の合計の枚数 */
+    private static final int ALL_COUNT = 40;
+
+    /** 盤上の駒を読むときに、先読みするビット数 */
+    private static final int BOARD_PEEK = 6;
+
+    /** 持ち駒を読むときに、先読みするビット数 */
+    private static final int HAND_PEEK = 5;
+
+    /** 盤上の駒の読み出し表 (先の 6 ビット → 駒の種類 &lt;&lt; 8 | 符号の長さ) */
+    private static final int[] BOARD_DECODE = new int[1 << BOARD_PEEK];
+
+    /** 持ち駒の読み出し表 (先の 5 ビット → 駒の種類 &lt;&lt; 8 | 符号の長さ) */
+    private static final int[] HAND_DECODE = new int[1 << HAND_PEEK];
+
+    static {
+        for (int k = 1; k < 8; k++) {
+            ENEMY_BIT[k] = SIDE_BIT_START + SENTE_BIT_POS[k];
+            NARI_BIT[k] = ENEMY_BIT[k] + NARI_BIT_BASE;
+        }
+        // 符号から表を作る (先頭が符号と一致する値は、すべてその駒)
+        for (int k = 0; k < 8; k++) {
+            fillDecode(BOARD_DECODE, BOARD_PEEK, BOARD_CODE[k], BOARD_LEN[k], k);
+        }
+        for (int k = 1; k < 8; k++) {
+            fillDecode(HAND_DECODE, HAND_PEEK, HAND_CODE[k], HAND_LEN[k], k);
+        }
+    }
+
+    /** 読み出し表を埋める
+     * @param table 表
+     * @param peek 先読みするビット数
+     * @param code 符号
+     * @param len 符号の長さ
+     * @param koma 駒の種類
+     */
+    private static void fillDecode(int[] table, int peek, long code, int len, int koma) {
+        final int rest = peek - len;
+        final int start = (int) code << rest;
+        for (int i = 0; i < (1 << rest); i++) {
+            table[start + i] = (koma << 8) | len;
+        }
+    }
+
     /** 局面上の処理
-     * 駒 数 Hafuman   持成 必要
+     * 駒 数 Huffman   持成 必要
      * 先  1 ------ -  - -  1 mySide (0=先手,1=後手)
      * 王  2 ------ -  - - 13 pK
      * 空 41 0XXXXX 1  - - 41 pNull
@@ -82,6 +171,9 @@ public class TableKey implements Comparable<TableKey> {
      * 飛  2 111110 6  1 1 16 pR
      * 角  2 111111 6  1 1 16 pB
      * 合計 251
+     * <p>
+     * 盤は 1 筋目の上から順に読み、駒が 40 枚そろったら、そこから先の空きは書かない。
+     * key は 0 から始まるので、0 のビットは書かずに位置だけ進める
      * @param table 局面テーブル (null の場合は初期局面)
      * @throws UnsupportedOperationException コマの数が上限を超えている場合
      */
@@ -89,139 +181,84 @@ public class TableKey implements Comparable<TableKey> {
         if (table == null) { // null を渡されたら初期局面にする
             table = new Table(null, 0);
         }
-        final Pointer p = new Pointer();
+        final int[] count = new int[9]; // 駒の種類ごとの枚数
+        int all = 0;                     // 玉も含めた枚数
         //
-        // 王角飛の位置を決める
-        int ou0 = table.getMyOu(0);
-        int ou1 = table.getMyOu(1);
+        // 手番 (1 ビット)
+        orBits(key, 0, 1, table.getSide());
+        // 王手 (1 ビット、いつも 0。table.isMyOute() は重いので消した)
+        // 王の位置 (13 ビット)
+        orBits(key, 2, 13, (table.getMyOu(0) * 82L) + table.getMyOu(1));
+        // 後手ビットと成りビット (書くのは駒ごと)
+        int pos = 2 + 13 + NARI_BIT_BASE + (NARI_BIT_BASE - 4);
         //
-        setData(p, 1, table.getSide()); // 手番
+        // 盤上の駒 (駒のあるマスだけを、局面のビットボードから順に取り出す)
+        // 空きの符号は「0」の 1 ビットなので、空きのマスの数だけ位置を進めれば良い
+        long lo = table.occupiedLo(); // 0～63 のマス
+        long hi = table.occupiedHi(); // 64～80 のマス
+        int next = 0;                 // まだ数えていない最初のマス
+        while ((all < ALL_COUNT) && ((lo | hi) != 0)) {
+            final int sq;
+            if (lo != 0) {
+                sq = Long.numberOfTrailingZeros(lo);
+                lo &= lo - 1;
+            } else {
+                sq = 64 + Long.numberOfTrailingZeros(hi);
+                hi &= hi - 1;
+            }
+            pos += sq - next; // 間の空きのマス
+            next = sq + 1;
+            final byte koma = table.getKoma(sq);
+            final int komaOnly = Table.getKomaOnly(koma);
+            if (komaOnly == TableDefine.pK) {
+                all = countUp(count, komaOnly, all); // 玉の位置は先に書いてある
+                continue;
+            }
+            orBits(key, pos, BOARD_LEN[komaOnly], BOARD_CODE[komaOnly]);
+            pos += BOARD_LEN[komaOnly];
+            final int sum = count[komaOnly];
+            if (Table.isSideKoma(koma) != 0) {
+                setBit(ENEMY_BIT[komaOnly] + sum);
+            }
+            // 金は成れないので、成りビットは無い
+            if ((komaOnly != TableDefine.pG) && Table.isNariKoma(koma)) {
+                setBit(NARI_BIT[komaOnly] + sum);
+            }
+            all = countUp(count, komaOnly, all);
+        }
+        if (all < ALL_COUNT) {
+            // 持ち駒があるときは、盤の最後のマスまでの空きも書く
+            pos += TableDefine.B_MAX * TableDefine.B_MAX - next;
+        }
         //
-        // 王手が掛かっているか？(table.isMyOute() は重いので消した)
-        setData(p, 1,  0);
-        //
-        setData(p, 13, (ou0 * 82L) + ou1); // 王の位置
-        //
-        setData(p, NARI_BIT_BASE, 0L); // 成りのコマか？bitを飛ばす
-        setData(p, NARI_BIT_BASE - 4, 0L); // 成りコマbitを飛ばす(金は成らない)
-        //
-        // 局面上の処理をする
-        // 持ちコマの処理
-        for (int y = 0; (y < TableDefine.B_MAX) && !p.okSum(); y++) {
-            for (int x = 0 ;  (x < TableDefine.B_MAX) && !p.okSum(); x++) {
-                // 一つでも超過があったらそれはおかしいので終了
-                p.checkSum();
-                //
-                byte koma = table.getKoma(x + y*TableDefine.B_MAX);
-                int komaOnly = Table.getKomaOnly(koma);
-                if (komaOnly == TableDefine.pK) {
-                    p.pKSum++;
-                    continue;
-                }
-                //
-                int komaSide = Table.isSideKoma(koma);
-                int komaNari  = Table.isNariKoma(koma) ? 1 : 0;
-                if (komaOnly == TableDefine.pNull) {
-                    setData(p,1,0);
-                    continue;
-                }
-                // コマあり
-                setData(p, 1, 1);
-                switch (komaOnly) {
-                case TableDefine.pP:
-                    setData(p, 1, 0b0);
-                    setKomaEnemyBit(komaOnly,komaSide,p.pPSum);
-                    setKomaNariBit( komaOnly,komaNari ,p.pPSum);
-                    p.pPSum++;
-                    break;
-                case TableDefine.pL:
-                    setData(p, 3, 0b100);
-                    setKomaEnemyBit(komaOnly,komaSide,p.pLSum);
-                    setKomaNariBit( komaOnly,komaNari ,p.pLSum);
-                    p.pLSum++;
-                    break;
-                case TableDefine.pN:
-                    setData(p, 3, 0b101);
-                    setKomaEnemyBit(komaOnly,komaSide,p.pNSum);
-                    setKomaNariBit( komaOnly,komaNari ,p.pNSum);
-                    p.pNSum++;
-                    break;
-                case TableDefine.pS:
-                    setData(p, 3, 0b110);
-                    setKomaEnemyBit(komaOnly,komaSide,p.pSSum);
-                    setKomaNariBit( komaOnly,komaNari ,p.pSSum);
-                    p.pSSum++;
-                    break;
-                case TableDefine.pG:
-                    setData(p, 4, 0b1110);
-                    setKomaEnemyBit(komaOnly,komaSide,p.pGSum);
-                    //金は成れません
-                    p.pGSum++;
-                    break;
-                case TableDefine.pR:
-                    setData(p, 5, 0b11110);
-                    setKomaEnemyBit(komaOnly,komaSide,p.pRSum);
-                    setKomaNariBit( komaOnly,komaNari ,p.pRSum);
-                    p.pRSum++;
-                    break;
-                case TableDefine.pB:
-                default:
-                    setData(p, 5, 0b11111);
-                    setKomaEnemyBit(komaOnly,komaSide,p.pBSum);
-                    setKomaNariBit( komaOnly,komaNari ,p.pBSum);
-                    p.pBSum++;
-                    break;
+        // 持ち駒 (先手、後手の順。種類は 歩 香 桂 銀 金 飛 角 の順)
+        for (int side = 0; (side < 2) && (all < ALL_COUNT); side++) {
+            for (final byte komaOnly : HAND_ORDER) {
+                final int num = table.getTegoma(komaOnly, side);
+                for (int i = 0; i < num; i++) {
+                    orBits(key, pos, HAND_LEN[komaOnly], HAND_CODE[komaOnly]);
+                    pos += HAND_LEN[komaOnly];
+                    if (side != 0) {
+                        setBit(ENEMY_BIT[komaOnly] + count[komaOnly]);
+                    }
+                    all = countUp(count, komaOnly, all);
                 }
             }
         }
-        for (int mySide = 0 ; mySide < 2 ; mySide++) { // 手番処理
-            if (p.okSum()) {
-                break; // すべてのコマが揃ったらループ不要
-            }
-            long sum = table.getTegoma(TableDefine.pP, mySide);
-            for (int i = 0; i < sum ; i++) {
-                setData(p, 1, 0b0);
-                setKomaEnemyBit(TableDefine.pP, mySide, p.pPSum);
-                p.pPSum++;
-            }
-            sum = table.getTegoma(TableDefine.pL, mySide);
-            for (int i = 0; i < sum ; i++) {
-                setData(p, 3, 0b100);
-                setKomaEnemyBit(TableDefine.pL, mySide, p.pLSum);
-                p.pLSum++;
-            }
-            sum = table.getTegoma(TableDefine.pN, mySide);
-            for (int i = 0; i < sum ; i++) {
-                setData(p, 3, 0b101);
-                setKomaEnemyBit(TableDefine.pN, mySide, p.pNSum);
-                p.pNSum++;
-            }
-            sum = table.getTegoma(TableDefine.pS, mySide);
-            for (int i = 0; i < sum ; i++) {
-                setData(p, 3, 0b110);
-                setKomaEnemyBit(TableDefine.pS, mySide, p.pSSum);
-                p.pSSum++;
-            }
-            sum = table.getTegoma(TableDefine.pG, mySide);
-            for (int i = 0; i < sum ; i++) {
-                setData(p, 4, 0b1110);
-                setKomaEnemyBit(TableDefine.pG, mySide, p.pGSum);
-                p.pGSum++;
-            }
-            sum = table.getTegoma(TableDefine.pR, mySide);
-            for (int i = 0; i < sum ; i++) {
-                setData(p, 5, 0b11110);
-                setKomaEnemyBit(TableDefine.pR, mySide, p.pRSum);
-                p.pRSum++;
-            }
-            sum = table.getTegoma(TableDefine.pB, mySide);
-            for (int i = 0; i < sum ; i++) {
-                setData(p, 5, 0b11111);
-                setKomaEnemyBit(TableDefine.pB, mySide, p.pBSum);
-                p.pBSum++;
-            }
+    }
+
+    /** 駒を 1 枚数える
+     * @param count 駒の種類ごとの枚数
+     * @param komaOnly 駒の種類
+     * @param all 玉も含めた枚数
+     * @return 数えた後の、玉も含めた枚数
+     * @throws UnsupportedOperationException その種類の枚数が上限を超えた場合
+     */
+    private static int countUp(int[] count, int komaOnly, int all) {
+        if (MAX_COUNT[komaOnly] < ++count[komaOnly]) {
+            throw new UnsupportedOperationException("NG koma=" + komaOnly + " count=" + count[komaOnly]);
         }
-        p.checkSum();
+        return all + 1;
     }
 
     /** コンストラクタ
@@ -233,72 +270,51 @@ public class TableKey implements Comparable<TableKey> {
         this.key[2] = key[2];
         this.key[3] = key[3];
     }
-    /**
-     * 後手bitを立てる
-     * @param komaOnly コマの種類
-     * @param komaEnemy 手番 (0:先手, 1:後手)
-     * @param sum コマの種類の中で何枚目のコマか？
-     */
-    public void setKomaEnemyBit(int komaOnly, int komaEnemy, int sum) {
-        if (komaEnemy != 0) setBit(1 + 7 + 7 + SENTE_BIT_POS[komaOnly] + sum);
-
-    }
-    /**
-     * 成りbitを立てる
-     * @param komaOnly コマの種類
-     * @param komaNari 0:成っていない, 0以外:成り
-     * @param sum コマの種類の中で何枚目のコマか？
-     */
-    public void setKomaNariBit(int komaOnly, int komaNari, int sum) {
-        if (komaNari  != 0) setBit(1 + 7 + 7 + SENTE_BIT_POS[komaOnly] + sum + NARI_BIT_BASE);
-    }
-    /**
-     * 後手bitが立っているか取得する
-     * @param komaOnly コマの種類
-     * @param sum コマの種類の中で何枚目のコマか？
-     * @return 手番 (0:先手, 1:後手)
-     */
-    public int getKomaSide(int komaOnly, int sum) {
-        return (getBit(1 + 7 + 7 + SENTE_BIT_POS[komaOnly] + sum) != 0) ? 1 : 0;
-    }
-    /**
-     * 成りbitが立っているか取得する
-     * @param komaOnly コマの種類
-     * @param sum コマの種類の中で何枚目のコマか？
-     * @return true: 成り, false: 成っていない
-     */
-    public boolean getKomaNariBit(int komaOnly, int sum) {
-        return getBit(1 + 7 + 7 + SENTE_BIT_POS[komaOnly] + sum + NARI_BIT_BASE) != 0;
-    }
 
 
-    /** 主キー値を先頭から比較する
+    /** 主キー値を先頭から比較する (符号付きの long として比べる)
      * @param target 比較対象
      * @return 小さい場合は負、同じ場合は 0、大きい場合は正
      */
     @Override
     public int compareTo(TableKey target) {
-        return Arrays.compare(this.key, target.key);
+        final long[] a = this.key;
+        final long[] b = target.key;
+        if (a[0] != b[0]) {
+            return Long.compare(a[0], b[0]);
+        }
+        if (a[1] != b[1]) {
+            return Long.compare(a[1], b[1]);
+        }
+        if (a[2] != b[2]) {
+            return Long.compare(a[2], b[2]);
+        }
+        return Long.compare(a[3], b[3]);
     }
 
-    /** 主キー値が同じか？ (先頭から 2 bit 目は無視する)
+    /** 主キー値が同じか？
      * @param o 比較対象
      * @return true:同じ、 false:同じでない
      */
     @Override
     public boolean equals(Object o) {
         if (o instanceof TableKey target) {
-            return Arrays.compare(this.key, target.key) == 0;
+            final long[] a = this.key;
+            final long[] b = target.key;
+            return (a[0] == b[0]) && (a[1] == b[1]) && (a[2] == b[2]) && (a[3] == b[3]);
         }
         return false;
     }
 
-    /** ハッシュコード
+    /** ハッシュコード (Arrays.hashCode(key) と同じ値)
      * @return ハッシュコード
      */
     @Override
     public int hashCode() {
-        return Arrays.hashCode(this.key);
+        int h = 31 + Long.hashCode(key[0]);
+        h = (31 * h) + Long.hashCode(key[1]);
+        h = (31 * h) + Long.hashCode(key[2]);
+        return (31 * h) + Long.hashCode(key[3]);
     }
 
     /**
@@ -307,165 +323,71 @@ public class TableKey implements Comparable<TableKey> {
      * @throws UnsupportedOperationException コマの数が上限を超えている場合
      */
     public Table createTable() {
-        Table table = Table.createNullTable();
-        //
-        Pointer p = new Pointer();
+        final Table table = Table.createNullTable();
+        final int[] count = new int[9]; // 駒の種類ごとの枚数
+        int all = 0;                     // 玉も含めた枚数
         //
         // 手番を設定する
-        table.setSide((int)getData(p,1));
+        table.setSide((int) getBits(key, 0, 1));
         //
-        // 王角飛車の設定の取得
+        // 王の位置 (王手フラグは飛ばす)
+        final long sum = getBits(key, 2, 13);
+        final int ou1 = (int) (sum % (9*9 + 1));
+        final int ou0 = (int) (sum / (9*9 + 1));
+        table.setKoma(TableDefine.pK, ou0);
+        table.setKoma(TableDefine.pk, ou1);
+        // 後手ビットと成りビットを飛ばす
+        int pos = 2 + 13 + NARI_BIT_BASE + (NARI_BIT_BASE - 4);
         //
-        // 値を投入する
-        getData(p, 1); // 王手フラグを飛ばす
-        long sum = getData(p, 13);
-        long ou1 = sum % (9*9 + 1);
-        long ou0 = sum / (9*9 + 1);
-        table.setKoma(TableDefine.pK, (int)ou0);
-        table.setKoma(TableDefine.pk, (int)ou1);
-        //
-        getData(p, NARI_BIT_BASE);     // どとらのコマか？bitを飛ばす
-        getData(p, NARI_BIT_BASE - 4); // 成りコマbitを飛ばす(金は成らない)
-        //
-        // ハフマン処理ここから
-        for (int y = 0 ;  (y < TableDefine.B_MAX) && !p.okSum() ; y++) {
-            for (int x = 0 ;  x < TableDefine.B_MAX && !p.okSum() ; x++) {
-                //
-                // 超過チェック
-                p.checkSum();
-                //
-                if ( ((x == ou0%9) && (y == ou0/9)) ||  ((x == ou1%9) && (y == ou1/9)) ) {
-                    p.pKSum++;
-                    continue; // すでにコマが置かれている
-                }
-                //
-                // 空かどうかチェックする
-                long check = getData(p,1);
-                if (check == 0) {
-                    continue; // 空だ
-                }
-                //
-                // 中身のデータ
-                check = getData(p,1);
-                byte koma;
-                int side;
-                boolean nari = false;
-                if (check == 0) { // 00XXX
-                    // 歩である
-                    koma = TableDefine.pP;
-                    side = getKomaSide(koma,p.pPSum);
-                    nari = getKomaNariBit(koma,p.pPSum);
-                    p.pPSum++;
-                } else { // 1XXXX
-                    check = getData(p,2);
-                    if (check == 0b0) {
-                        koma = TableDefine.pL;
-                        side = getKomaSide(koma,p.pLSum);
-                        nari = getKomaNariBit(koma,p.pLSum);
-                        p.pLSum++;
-                    } else if (check == 0b1) {
-                        koma = TableDefine.pN;
-                        side = getKomaSide(koma,p.pNSum);
-                        nari = getKomaNariBit(koma,p.pNSum);
-                        p.pNSum++;
-                    } else if (check == 0b10) {
-                        koma = TableDefine.pS;
-                        side = getKomaSide(koma,p.pSSum);
-                        nari = getKomaNariBit(koma,p.pSSum);
-                        p.pSSum++;
-                    } else { // 0b11
-                        check = getData(p,1);
-                        if (check == 0) {
-                            koma = TableDefine.pG;
-                            side = getKomaSide(koma,p.pGSum);
-                            p.pGSum++;
-                            // 金に成りはない
-                        } else {
-                            check = getData(p,1);
-                            if (check == 0) {
-                                koma = TableDefine.pR;
-                                side = getKomaSide(koma,p.pRSum);
-                                nari = getKomaNariBit(koma,p.pRSum);
-                                p.pRSum++;
-                            } else {
-                                koma = TableDefine.pB;
-                                side = getKomaSide(koma,p.pBSum);
-                                nari = getKomaNariBit(koma,p.pBSum);
-                                p.pBSum++;
-                            }
-                        }
-                    }
-                }
-                koma = Table.addSideKoma(Table.addNariKoma(koma, nari? 1 : 0), side);
-                table.setKoma(koma, x + y*TableDefine.B_MAX);
+        // 盤上の駒
+        final int squares = TableDefine.B_MAX * TableDefine.B_MAX;
+        int sq = 0;
+        while ((sq < squares) && (all < ALL_COUNT)) {
+            if ((sq == ou0) || (sq == ou1)) {
+                all = countUp(count, TableDefine.pK, all); // すでにコマが置かれている
+                sq++;
+                continue;
             }
+            final long bits = peekBits(key, pos, 64);
+            if (bits >= 0) {
+                // 先頭が 0 = 空き。続く 0 の数だけ、まとめて空きのマスを飛ばす
+                // (玉のマスはビットを使わないので、次の玉のマスの手前で止める)
+                final int nextOu = Math.min((sq < ou0) ? ou0 : squares, (sq < ou1) ? ou1 : squares);
+                final int skip = Math.min(Long.numberOfLeadingZeros(bits), nextOu - sq);
+                sq += skip;
+                pos += skip;
+                continue;
+            }
+            final int decode = BOARD_DECODE[(int) (bits >>> (64 - BOARD_PEEK))];
+            final int komaOnly = decode >>> 8;
+            pos += decode & 0xFF;
+            final int n = count[komaOnly];
+            final int side = (int) getBit(ENEMY_BIT[komaOnly] + n);
+            // 金は成れない
+            final int nari = (komaOnly == TableDefine.pG) ? 0 : (int) getBit(NARI_BIT[komaOnly] + n);
+            all = countUp(count, komaOnly, all);
+            final byte koma = Table.addSideKoma(Table.addNariKoma((byte) komaOnly, nari), side);
+            table.setKoma(koma, sq);
+            sq++;
         }
         //
-        // 持ちコマチェック
-        while (! p.okSum()) {
-            //
-            // 超過チェック
-            p.checkSum();
-            //
-            byte koma;
-            int side;
-            long check = peakData(p,1);
-            if (check == 0b0) { //0b0
-                getData(p,1);
-                koma = TableDefine.pP;
-                side = getKomaSide(koma,p.pPSum);
-                p.pPSum++;// 歩である
-                p.checkSum();
-            } else { // 0b1
-                check = peakData(p,3);
-                if (check == 0b100) {
-                    getData(p,3);
-                    koma = TableDefine.pL;
-                    side = getKomaSide(koma,p.pLSum);
-                    p.pLSum++;
-                    p.checkSum();
-                } else if (check == 0b101) {
-                    getData(p,3);
-                    koma = TableDefine.pN;                     
-                    side = getKomaSide(koma,p.pNSum);
-                    p.pNSum++;
-                    p.checkSum();
-                } else if (check == 0b110) {
-                    getData(p,3);
-                    koma = TableDefine.pS;                     
-                    side = getKomaSide(koma,p.pSSum);
-                    p.pSSum++;
-                    p.checkSum();
-                } else { //0b111
-                    check = peakData(p,4);
-                    if (check == 0b1110) {
-                        getData(p,4);
-                        koma = TableDefine.pG;
-                        side = getKomaSide(koma,p.pGSum);
-                        p.pGSum++;
-                        p.checkSum();
-                    } else { // 0b1111
-                        check = peakData(p,5);
-                        getData(p,5);
-                        if (check == 0b11110) {
-                            koma = TableDefine.pR;
-                            side = getKomaSide(koma,p.pRSum);
-                            p.pRSum++;
-                            p.checkSum();
-                        } else { // 0b11111
-                            koma = TableDefine.pB;
-                            side = getKomaSide(koma,p.pBSum);
-                            p.pBSum++;
-                            p.checkSum();
-                        }
-                    }
+        // 持ち駒
+        final int[][] tegoma = new int[2][8];
+        while (all < ALL_COUNT) {
+            final int decode = HAND_DECODE[(int) peekBits(key, pos, HAND_PEEK)];
+            final int komaOnly = decode >>> 8;
+            pos += decode & 0xFF;
+            final int side = (int) getBit(ENEMY_BIT[komaOnly] + count[komaOnly]);
+            all = countUp(count, komaOnly, all);
+            tegoma[side][komaOnly]++;
+        }
+        for (int side = 0; side < 2; side++) {
+            for (int k = TableDefine.pP; k <= TableDefine.pR; k++) {
+                if (tegoma[side][k] != 0) {
+                    table.setTegoma((byte) k, side, tegoma[side][k]);
                 }
             }
-            // enemyはTableDefine.ENEMYが入っているので、先手0,後手1にする
-            int num = table.getTegoma(koma, side);
-            table.setTegoma(koma, side, num + 1);
         }
-        //
         return table;
     }
 
@@ -474,65 +396,87 @@ public class TableKey implements Comparable<TableKey> {
      */
     public int getSide() {
         // 先頭ビットに手番情報が入っているので取れる
-        return (key[0] & 0x8000000000000000L) == 0 ? 0 : 1;
+        return (int) (key[0] >>> 63);
     }
 
-    /** ビット情報を設定する
+    /** 長さ len のビットだけが 1 のマスク
+     * @param len 長さ (1～64)
+     * @return マスク
+     */
+    private static long lowMask(int len) {
+        return (-1L) >>> (64 - len);
+    }
+
+    /** ビット位置の範囲を確かめる
      * @param pos ビット位置
      * @param len 長さ
-     * @param data データ
+     * @throws UnsupportedOperationException 256 ビットを超える場合
      */
-    protected void setBitLen(int pos, int len, long data) {
-        int end = pos + len;
-        for (int p = end - 1; p >= pos; p--) {
-            boolean bit = (data & 1L) != 0;
-            setBit(p, bit);
-            data >>>= 1;
+    private static void checkRange(int pos, int len) {
+        if ((pos < 0) || (KEY_BITS < pos + len)) {
+            throw new UnsupportedOperationException("bit position over pos=" + pos + " len=" + len);
         }
     }
-    /** ビット情報を取得する
+
+    /** key に len ビットを OR で書く (書く場所が 0 のときだけ使える。先頭のビットが上位)
+     * @param key 主キー値
      * @param pos ビット位置
-     * @param len 長さ
+     * @param len 長さ (1～64)
+     * @param data データ (下位 len ビットを使う)
+     */
+    private static void orBits(long[] key, int pos, int len, long data) {
+        checkRange(pos, len);
+        final long v = data & lowMask(len);
+        final int idx = pos >>> 6;
+        final int end = (pos & 63) + len; // key[idx] の先頭から数えた終わりの位置
+        if (end <= 64) {
+            key[idx] |= v << (64 - end);
+        } else {
+            final int rest = end - 64; // 次の long に入るビット数
+            key[idx] |= v >>> rest;
+            key[idx + 1] |= v << (64 - rest);
+        }
+    }
+
+    /** key から len ビットを読む (先頭のビットが上位)
+     * @param key 主キー値
+     * @param pos ビット位置
+     * @param len 長さ (1～64)
      * @return ビット情報
      */
-    protected long getBitLen(int pos, int len) {
-        long result = 0;
-        for (int i = 0; i < len; i++) {
-            result = (result << 1) | getBit(pos + i);
+    private static long getBits(long[] key, int pos, int len) {
+        checkRange(pos, len);
+        final int idx = pos >>> 6;
+        final int end = (pos & 63) + len;
+        if (end <= 64) {
+            return (key[idx] >>> (64 - end)) & lowMask(len);
         }
-        return result;
+        final int rest = end - 64;
+        return ((key[idx] << rest) | (key[idx + 1] >>> (64 - rest))) & lowMask(len);
     }
-    /** ビットを設定する
-     * @param len ビット位置
-     * @param isBit true:1 を立てる、 false:0 にする
-     * @throws UnsupportedOperationException ビット位置が 256 以上の場合
+
+    /** key から len ビットを先読みする (256 ビットを超えたところは 0 として読む)
+     * @param key 主キー値
+     * @param pos ビット位置
+     * @param len 長さ (1～64)
+     * @return ビット情報
      */
-    protected void setBit(int len, boolean isBit) {
-        if (len >= 256) {
-            throw new UnsupportedOperationException();
+    private static long peekBits(long[] key, int pos, int len) {
+        final int over = pos + len - KEY_BITS;
+        if (0 < over) {
+            return (over < len) ? (getBits(key, pos, len - over) << over) : 0;
         }
-        //
-        int idx = len >>> 6; // /64
-        int shift = 63 - (len & 63);
-        //
-        long mask = 1L << shift;
-        if (isBit) {
-            key[idx] |= mask;
-        } else {
-            key[idx] &= ~mask;
-        }
+        return getBits(key, pos, len);
     }
     /** ビット設定に1を立てる
      * @param len ビット位置
      * @throws UnsupportedOperationException ビット位置が 256 以上の場合
      */
     protected void setBit(int len) {
-        if (256 <= len) {
-            throw new UnsupportedOperationException("setData Exception(1)!");            
+        if (KEY_BITS <= len) {
+            throw new UnsupportedOperationException("setData Exception(1)!");
         }
-        int idx = len >>> 6;
-        int shift = 63 - (len & 63);
-        key[idx] |= (1L << shift);
+        key[len >>> 6] |= (1L << (63 - (len & 63)));
     }
     /**
      * ビット情報を得る
@@ -541,45 +485,10 @@ public class TableKey implements Comparable<TableKey> {
      * @throws UnsupportedOperationException ビット位置が 256 以上の場合
      */
     protected long getBit(int len) {
-        if (256 <= len) {
-            throw new UnsupportedOperationException("setData Exception(1)!");            
+        if (KEY_BITS <= len) {
+            throw new UnsupportedOperationException("setData Exception(1)!");
         }
-        int idx = len >>> 6;
-        int shift = 63 - (len & 63);
-        return (key[idx] >>> shift) & 1L;
-    }
-
-    /**
-     * データを一つ書き込む (書き込んだ分だけポインタを進める)
-     * @param p ポインタ
-     * @param len 長さ
-     * @param data データ
-     */
-    protected void setData(Pointer p,int len, long data) {
-        setBitLen(p.pos,len,data);
-        p.pos = p.pos + len;
-    }
-    
-    /**
-     * データを一つ取得する (取得した分だけポインタを進める)
-     * @param p ポインタ
-     * @param len 長さ
-     * @return データ
-     */
-    protected long getData(Pointer p,int len) {
-        long result = getBitLen(p.pos,len);
-        p.pos = p.pos + len;
-        return result;
-    }
-    
-    /**
-     * データを一つ取得する(ポインタをずらさない)
-     * @param p ポインタ
-     * @param len 長さ
-     * @return データ
-     */
-    protected long peakData(Pointer p,int len) {
-        return getBitLen(p.pos,len);
+        return (key[len >>> 6] >>> (63 - (len & 63))) & 1L;
     }
 
 }

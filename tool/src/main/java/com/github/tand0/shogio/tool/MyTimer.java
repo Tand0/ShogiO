@@ -1,6 +1,11 @@
 package com.github.tand0.shogio.tool;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -70,7 +75,7 @@ public class MyTimer {
             DO UPDATE SET
                 turn = excluded.turn,
                 max  = excluded.max
-                WHERE turn <> excluded.turn OR max <> excluded.max;""";
+                WHERE excluded.turn < turn;""";
 
     /** データベースをアタッチする (加算の仕方は INSERT_SQL と同じ) */
     public static final String ATTACH_DATABASE = """
@@ -99,7 +104,7 @@ public class MyTimer {
                 DO UPDATE SET
                     turn = excluded.turn,
                     max  = excluded.max
-                    WHERE turn <> excluded.turn OR max <> excluded.max""";
+                    WHERE excluded.turn < turn""";
 
     /** データをselectする。
      * ※ 最後の ";" はわざと削除しています。続きで whereを付け加える場合があります
@@ -262,5 +267,68 @@ public class MyTimer {
      */
     public boolean fileExists(String path) {
         return (new File(path)).exists();
+    }
+
+    /** 作りかけの DB に付ける名前の末尾 */
+    public static final String TEMP_SUFFIX = ".tmp";
+
+    /** SQLite が DB の横に作るファイルの末尾 (WAL、共有メモリ、ロールバックジャーナル) */
+    private static final String[] SQLITE_SIDE_FILES = {"-wal", "-shm", "-journal"};
+
+    /**
+     * 作りかけの DB のファイルを返す。
+     * DB は、まずこの名前で作り、最後まで書けてから {@link #commitTempDb(File, File)} で本来の名前に変える。
+     * こうすると、途中で止まっても本来の名前のファイルは残らないので、
+     * 次の実行で「出来上がっている」と誤って飛ばされることがない。
+     * @param db 本来の DB のファイル
+     * @return 作りかけの DB のファイル (本来の名前の後ろに {@value #TEMP_SUFFIX} を付けたもの)
+     */
+    public static File tempDbOf(File db) {
+        return new File(db.getPath() + TEMP_SUFFIX);
+    }
+
+    /**
+     * 前回の実行が途中で止まって残った、作りかけの DB を消す (SQLite が横に作るファイルも消す)。
+     * @param tempDb 作りかけの DB のファイル
+     * @throws IOException 消せなかったとき
+     */
+    public static void deleteTempDb(File tempDb) throws IOException {
+        Files.deleteIfExists(tempDb.toPath());
+        deleteSideFiles(tempDb);
+    }
+
+    /**
+     * 最後まで書けた作りかけの DB を、本来の名前に変える。
+     * 本来の名前のファイルがすでにあるときは置き換える。
+     * 接続を閉じた後に呼ぶこと。
+     * WAL のファイルが残っているときは、まだ DB 本体に書き込まれていないデータがあるので、名前を変えずに例外にする。
+     * @param tempDb 作りかけの DB のファイル
+     * @param db 本来の DB のファイル
+     * @throws IOException WAL が残っているとき、または名前を変えられなかったとき
+     */
+    public static void commitTempDb(File tempDb, File db) throws IOException {
+        File wal = new File(tempDb.getPath() + "-wal");
+        if (wal.exists() && wal.length() > 0) {
+            throw new IOException("WAL が残っているので名前を変えられません: " + wal);
+        }
+        deleteSideFiles(tempDb);
+        try {
+            Files.move(tempDb.toPath(), db.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(tempDb.toPath(), db.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+        System.out.println("complete f=" + db);
+    }
+
+    /**
+     * SQLite が DB の横に作るファイル (中身が空のもの) を消す。
+     * @param db DB のファイル
+     * @throws IOException 消せなかったとき
+     */
+    private static void deleteSideFiles(File db) throws IOException {
+        for (String side : SQLITE_SIDE_FILES) {
+            Files.deleteIfExists(Paths.get(db.getPath() + side));
+        }
     }
 }

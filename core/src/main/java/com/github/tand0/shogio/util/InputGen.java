@@ -90,8 +90,35 @@ public class InputGen {
     /** コマの効きの bitboard の作業領域 */
     private final long[] effect = new long[2];
 
-    /** 効いているコマの数 [手番][盤面の位置] */
-    private final int[][] effectCount = new int[2][B_MAX * B_MAX];
+    /** 効いているコマの数の桁数 (1 つのマスに効くコマは多くても 18 なので 5 桁で足りる) */
+    private static final int COUNT_BITS = 5;
+
+    /** 効いているコマの数の桁 0～63 のマス (先手は 0～4、後手は 5～9。添字 k は 2^(k % 5) の桁) */
+    private final long[] countLo = new long[COUNT_BITS * 2];
+
+    /** 効いているコマの数の桁 64～80 のマス (添字は countLo と同じ) */
+    private final long[] countHi = new long[COUNT_BITS * 2];
+
+    /** 盤面の位置 (x + y * B_MAX) から、result のそのマスの先頭の位置への変換表 */
+    private static final int[] SQUARE_BASE = new int[B_MAX * B_MAX];
+
+    static {
+        for (int pos = 0; pos < B_MAX * B_MAX; pos++) {
+            SQUARE_BASE[pos] = (((pos % B_MAX) * B_MAX) + (pos / B_MAX)) * MAX_CHANNEL;
+        }
+    }
+
+    /** 1 局面で、マスごとに値を入れる数の上限 (コマ 40 + 効き 81 × 2) */
+    private static final int MAX_WRITTEN = 40 + (B_MAX * B_MAX * 2);
+
+    /** 0 以外を入れた result の位置 (次の updateTable() で 0 に戻す) */
+    private final int[] written = new int[MAX_WRITTEN];
+
+    /** written に入っている数 */
+    private int writtenNum = 0;
+
+    /** 全てのマスに値を入れたチャネル (持ちコマ。ビット位置がチャネル) */
+    private long writtenPlanes = 0;
 
     /** コンストラクタ */
     public InputGen() {
@@ -133,16 +160,6 @@ public class InputGen {
         return new TableKey(table);
     }
 
-    /** resultに値を設定する
-     * @param x 盤面の x 位置
-     * @param y 盤面の y 位置
-     * @param channel チャネルの位置
-     * @param value 値
-     */
-    public void set(int x, int y, int channel, float value) {
-        result[((x * TableDefine.B_MAX) + y) * MAX_CHANNEL + channel] = value;
-    }
-
     /** resultから値を取得する
      * @param x 盤面の x 位置
      * @param y 盤面の y 位置
@@ -166,8 +183,8 @@ public class InputGen {
      * @param paramTable 局面テーブル
      */
     public synchronized void updateTable(Table paramTable) {
-        // 全てをゼロクリアする
-        Arrays.fill(result, 0f);
+        // 前回 0 以外を入れた所だけを 0 に戻す (全体の 3,564 個を毎回 0 で埋めない)
+        clearWritten();
         //
         // 元のテーブルが後手番の場合、上下反転して先手番に替える
         // (作業テーブルを使い回すので、局面テーブルは新しく作らない)
@@ -186,6 +203,10 @@ public class InputGen {
         AllBitboard.setBit(space, table.getMyOu(0));  // 玉は効きを通過させる
         AllBitboard.setBit(space, table.getMyOu(1));  // 玉は効きを通過させる
         //
+        // 効いているコマの数 (手番ごと、ビットごとの桁) を 0 にする
+        Arrays.fill(countLo, 0L);
+        Arrays.fill(countHi, 0L);
+        //
         // コマ数分のループ
         long lo = occLo;
         long hi = occHi;
@@ -198,48 +219,34 @@ public class InputGen {
                 pos = 64 + Long.numberOfTrailingZeros(hi);
                 hi &= hi - 1;
             }
-            int y = pos / B_MAX;
-            int x = pos % B_MAX;
             //
             // 局面上のコマの取得
-            byte koma = table.getKoma(pos);
+            final byte koma = table.getKoma(pos);
             //
             // コマの種類と手番ごとのチャネルに 1 を入れる (空白は無視する)
             final int channel = getKomaChannel(koma);
             if (channel < 0) {
                 continue;
             }
-            set(x, y, channel, 1.0f);
+            put(SQUARE_BASE[pos] + channel, 1.0f);
             //
             // ここから利きの指定 (効いているコマの数を数える)
             final int side = Table.isSideKoma(koma);
             AllBitboard.createKomaBitboardEffect(effect, space, side, koma, pos);
-            final int[] count = effectCount[side];
-            long effectLo = effect[0];
-            long effectHi = effect[1] & 0x1FFFFL;
-            while ((effectLo | effectHi) != 0) {
-                if (effectLo != 0) {
-                    count[Long.numberOfTrailingZeros(effectLo)]++;
-                    effectLo &= effectLo - 1;
-                } else {
-                    count[64 + Long.numberOfTrailingZeros(effectHi)]++;
-                    effectHi &= effectHi - 1;
-                }
-            }
+            // 効きのあるマスの数を、マスごとではなく 81 マスまとめて 1 を足す (ビットごとの足し算)
+            final int base = side * COUNT_BITS;
+            addCount(countLo, base, effect[0]);
+            addCount(countHi, base, effect[1] & 0x1FFFFL);
         }
-        // 利きの場所に 効いているコマの数 × DANGER_VALUE を設定する
-        for (int side = 0 ; side <= 1 ; side++) {
-            final int[] count = effectCount[side];
-            for (int pos = 0; pos < B_MAX * B_MAX; pos++) {
-                if (count[pos] != 0) {
-                    set(pos % B_MAX, pos / B_MAX, DANGER_CHANNEL + side, count[pos] * DANGER_VALUE);
-                    count[pos] = 0;  // 次回のためにクリアする
-                }
-            }
-        }
+        // 利きの場所に 効いているコマの数 × DANGER_VALUE を設定する (効きのあるマスだけを処理する)
+        putDanger(0, DANGER_CHANNEL);
+        putDanger(COUNT_BITS, DANGER_CHANNEL + 1);
         //
         // 持ちコマ (全てのマスに 持っている枚数 / 最大枚数 を入れる)
         for (int side = 0 ; side <= 1 ; side++) {
+            if (table.getTegomaNum(side) == 0) {
+                continue;  // 持ちコマが無い
+            }
             for (byte koma = TableDefine.pP; koma <= TableDefine.pR; koma++) {
                 final int sum = table.getTegoma(koma, side);
                 if (sum == 0) {
@@ -250,8 +257,83 @@ public class InputGen {
                 for (int i = channel; i < INPUT_SIZE; i += MAX_CHANNEL) {
                     result[i] = value;
                 }
+                writtenPlanes |= 1L << channel;
             }
         }
+    }
+
+    /** 効いているコマの数に 1 を足す (81 マス分をまとめて足す。桁ごとに繰り上がりを計算する)
+     * @param count 効いているコマの数の桁 (count[base + k] が 2^k の桁)
+     * @param base この手番の先頭の位置
+     * @param effect 1 を足すマス
+     */
+    private static void addCount(long[] count, int base, long effect) {
+        long carry = effect;
+        for (int k = base; (carry != 0) && (k < base + COUNT_BITS); k++) {
+            final long now = count[k];
+            count[k] = now ^ carry;
+            carry = now & carry;
+        }
+    }
+
+    /** 効きの数を入れる (効きのあるマスだけを処理する)
+     * @param base 効いているコマの数の、この手番の先頭の位置
+     * @param channel チャネルの位置
+     */
+    private void putDanger(int base, int channel) {
+        long lo = 0;
+        long hi = 0;
+        for (int k = base; k < base + COUNT_BITS; k++) {
+            lo |= countLo[k];
+            hi |= countHi[k];
+        }
+        while ((lo | hi) != 0) {
+            final int pos;
+            final long[] count;
+            final int shift;
+            if (lo != 0) {
+                pos = Long.numberOfTrailingZeros(lo);
+                lo &= lo - 1;
+                count = countLo;
+                shift = pos;
+            } else {
+                pos = 64 + Long.numberOfTrailingZeros(hi);
+                hi &= hi - 1;
+                count = countHi;
+                shift = pos - 64;
+            }
+            int num = 0;
+            for (int k = 0; k < COUNT_BITS; k++) {
+                num |= (int) ((count[base + k] >>> shift) & 1L) << k;
+            }
+            put(SQUARE_BASE[pos] + channel, num * DANGER_VALUE);
+        }
+    }
+
+    /** 値を入れて、入れた位置を覚えておく (次の updateTable() で 0 に戻すため)
+     * @param index result の位置
+     * @param value 値
+     */
+    private void put(int index, float value) {
+        result[index] = value;
+        written[writtenNum++] = index;
+    }
+
+    /** 前回 0 以外を入れた所を 0 に戻す */
+    private void clearWritten() {
+        for (int i = 0; i < writtenNum; i++) {
+            result[written[i]] = 0f;
+        }
+        long planes = writtenPlanes;
+        while (planes != 0) {
+            final int channel = Long.numberOfTrailingZeros(planes);
+            planes &= planes - 1;
+            for (int i = channel; i < INPUT_SIZE; i += MAX_CHANNEL) {
+                result[i] = 0f;
+            }
+        }
+        writtenNum = 0;
+        writtenPlanes = 0;
     }
     /** レイヤ―をテーブルにもどす
      * @return 局面テーブル (必ず先手番)

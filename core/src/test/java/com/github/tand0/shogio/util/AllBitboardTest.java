@@ -166,62 +166,6 @@ public class AllBitboardTest {
         AllBitboard.setBit(target,pos);
         Assert.assertEquals(1, AllBitboard.getBit(target,pos));
         //
-        target[0] = 0L;
-        target[1] = 0L;
-        //
-        pos = 0;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,1);
-        Assert.assertEquals(1, AllBitboard.getBit(target,pos));
-        //
-        pos = 1;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,1);
-        Assert.assertEquals(1, AllBitboard.getBit(target,pos));
-        //
-        pos = 63;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,1);
-        Assert.assertEquals(1, AllBitboard.getBit(target,pos));
-        //
-        pos = 64;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,1);
-        Assert.assertEquals(1, AllBitboard.getBit(target,pos));
-        //
-        pos = 80;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,1);
-        Assert.assertEquals(1, AllBitboard.getBit(target,pos));
-        //
-        target[0] = 0L;
-        target[1] = 0L;
-        //
-        pos = 0;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,0);
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        //
-        pos = 1;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,0);
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        //
-        pos = 63;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,0);
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        //
-        pos = 64;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,0);
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        //
-        pos = 80;
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        AllBitboard.setOrBit(target, pos,0);
-        Assert.assertEquals(0, AllBitboard.getBit(target,pos));
-        //
     }
 
     /**
@@ -632,7 +576,9 @@ public class AllBitboardTest {
         int y = 0;
         for (long xx : x) {
             for (int i = 0 ; i < TableDefine.B_MAX ; i++) {
-                AllBitboard.setOrBit(result, y*TableDefine.B_MAX+ i,(xx>>>i) &0b1L);
+                if (((xx >>> i) & 1L) != 0) {
+                    AllBitboard.setBit(result, y * TableDefine.B_MAX + i);
+                }
             }
             y++;
         }
@@ -728,7 +674,7 @@ public class AllBitboardTest {
         for (int seed = 0; seed < 500; seed++) {
             Table t = TableTest.randomPosition(seed, 10 + (seed % 120));
             for (int side = 0; side < 2; side++) {
-                boolean expected = t.checkSelfMate(side, new AllBitboard(t));
+                boolean expected = TableTestHelper.checkSelfMate(t, side, new AllBitboard(t));
                 checked += expected ? 1 : 0;
                 String msg = "seed=" + seed + " side=" + side;
                 Assert.assertEquals(msg, expected,
@@ -752,7 +698,7 @@ public class AllBitboardTest {
         Table t1 = null;
         for (int seed = 0; t1 == null; seed++) {
             Table t = TableTest.randomPosition(seed, 10 + (seed % 120));
-            if (t.checkSelfMate(t.getSide(), new AllBitboard(t))) {
+            if (TableTestHelper.checkSelfMate(t, t.getSide(), new AllBitboard(t))) {
                 t1 = t;
             }
         }
@@ -919,5 +865,43 @@ public class AllBitboardTest {
         static int pos(int suji, int dan) {
             return (suji - 1) + (dan - 1) * TableDefine.B_MAX;
         }
+    }
+
+    /** 高速化の前に記録した testRegression() の値 */
+    private static final String GOLDEN_BITBOARD =
+            "eb9c7823a8c437f6a404499dc12b820f06b29d37115494ffc2f1d31e4c716bf4";
+
+    /** 高速化の前後で、効き・王手・打ち込みの準備の結果が変わらないことを確かめる */
+    @Test
+    public void testRegression() {
+        final java.util.List<Table> tables = RegressionHelper.randomTables(40, 120);
+        final String actual = RegressionHelper.digest(out -> {
+            out.writeInt(tables.size());
+            for (Table t : tables) {
+                for (int side = 0; side < 2; side++) {
+                    AllBitboard all = new AllBitboard(t);
+                    out.writeBoolean(all.isKingAttacked(side));
+                    RegressionHelper.writeLongs(out, all.getEffect(side));
+                    RegressionHelper.writeLongs(out, all.getEffectOute(side));
+                    out.writeLong(all.getEffectNum(side));
+                    RegressionHelper.writeLongs(out, all.getSpaceBitboard());
+                    for (int sq = 0; sq < 81; sq++) {
+                        out.writeBoolean(AllBitboard.isAttacked(t, sq, side));
+                    }
+                    all = new AllBitboard(t);
+                    all.prepareDrop(t, side);
+                    out.writeInt(all.getDropKindNum());
+                    for (int i = 0; i < all.getDropKindNum(); i++) {
+                        out.writeByte(all.getDropKind(i));
+                    }
+                    for (int x = 0; x < 9; x++) {
+                        out.writeBoolean(all.hasFuFile(x));
+                    }
+                    all.prepareMove(t, side);
+                    RegressionHelper.writeLongs(out, all.getNotEnemyBoard());
+                }
+            }
+        });
+        Assert.assertEquals(GOLDEN_BITBOARD, actual);
     }
 }

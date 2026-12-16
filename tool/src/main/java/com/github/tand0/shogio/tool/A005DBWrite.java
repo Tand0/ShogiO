@@ -419,21 +419,6 @@ public class A005DBWrite extends DBBase {
                 MyPropertiesAccess.getString(A004DBSearch.READ_DB));
         final File searchDb = new File(A004DBSearch.toSearchDbPath(sourceDb));
         db.setOverrideFlag(false);
-        if (searchDb.exists()) {
-            // 存在する
-            final File me = new File(MyPropertiesAccess.toLocalPath(
-                    PropertyDefine.APP_DB_ESTIMATE));
-            if (me.exists()) {
-                if (me.lastModified()
-                        < searchDb.lastModified()) {
-                    // もしもestimateより searchDb の方が新しいならスキップしない
-                    db.setOverrideFlag(true);
-                }
-            } else {
-                // 相手が存在しない
-                db.setOverrideFlag(true);
-            }
-        }
         //
         db.setUseSearchFlag(false);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_ESTIMATE});
@@ -446,8 +431,12 @@ public class A005DBWrite extends DBBase {
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_TOTAL});
         db.setSelectSql(SELECT_ALL_TABLE + ";");
         db.setCountSql(COUNT_TABLE + ";");
-        db.setSaveDB(db.setTargetDb());
+        final String totalDir = db.setTargetDb();
+        // 探索値を使うのは total だけ。探索値の DB が total の学習データより新しければ作り直す
+        db.setOverrideFlag(isSearchNewer(searchDb, Paths.get(totalDir)));
+        db.setSaveDB(totalDir);
         db.run();
+        db.setOverrideFlag(false);
         //
         db.setUseSearchFlag(false);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_REMAIN});
@@ -455,6 +444,17 @@ public class A005DBWrite extends DBBase {
         db.setCountSql(COUNT_TABLE + ";");
         db.setSaveDB(db.setTargetDb());
         db.run();
+    }
+
+    /** 探索値の DB が、学習データ (A005 が最後に書く count.json) より新しいか
+     * @param searchDb 探索値の DB (A004DBSearch が作る)
+     * @param binDir 学習データのフォルダ
+     * @return 探索値の DB の方が新しい場合は true。どちらかが無い場合は false
+     *     (学習データが無い場合は、どのみち作るので false でよい)
+     */
+    static boolean isSearchNewer(File searchDb, Path binDir) {
+        final File count = binDir.resolve(COUNT_FILE).toFile();
+        return searchDb.exists() && count.exists() && (count.lastModified() < searchDb.lastModified());
     }
 
     /** ターゲットDBを設定する
@@ -487,6 +487,15 @@ public class A005DBWrite extends DBBase {
         }
         //
         return folderName + "/bin_" + baseName;
+    }
+
+    /**
+     * 保存先は DB ではなくフォルダで、出来上がりは count.json で見分けるので、作りかけの名前は使わない。
+     * @return false
+     */
+    @Override
+    protected boolean useTempDb() {
+        return false;
     }
 
     /**
@@ -604,7 +613,9 @@ public class A005DBWrite extends DBBase {
                             }
                         }
                         out.writeDouble(eval);
-                        printTimer(countNow, null, null, null, "1/2 振り分け");
+                        printTimer(
+                                countNow, null, null, null,
+                                "1/2 sort");
                     }
                 } finally {
                     endQueryProgress(stmtTarget);
@@ -652,7 +663,7 @@ public class A005DBWrite extends DBBase {
                     searchEval = Double.isNaN(eval) ? null : (float) eval;
                     createSaveData(null, null, null,
                             new TableKey(key), row[4], row[5], row[6], row[7]);
-                    printTimer(countNow, null, null, null, "2/2 書き出し mixed=" + mixedCount);
+                    printTimer(countNow, null, null, null, "2/2 write mixed=" + mixedCount);
                 }
             }
             completed = true;

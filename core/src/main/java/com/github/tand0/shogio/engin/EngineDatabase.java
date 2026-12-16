@@ -3,6 +3,7 @@ package com.github.tand0.shogio.engin;
 import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.Table;
+import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
 import com.github.tand0.shogio.util.AbstractTable;
 
@@ -39,7 +40,8 @@ public class EngineDatabase extends Engine {
         this.topOpBadTeableSet = topOpBadTeableSet;
     }
 
-    /** 定跡の中で、手番側の勝数が最も多い手を指す
+    /** 定跡の中で、手番側の勝ち数が最も多い手を指す
+     * (DB の値は勝ちと負けの重み付きの合計なので、winCount() で勝ち数に戻してから比べる)
      * ダメな手は除く。定跡が無い場合は投了する (移動後の局面テーブルを null にする)
      * @param r 将棋エンジンへの要求
      */
@@ -56,8 +58,10 @@ public class EngineDatabase extends Engine {
             nextTable = null;
         } else {
             nextTable = null;
-            // 単純に指してる手が多い方を選ぶ
-            long best = Integer.MIN_VALUE;
+            // 手番側の勝ち数が最も多い手を選ぶ
+            // 勝ち数が 0 の手 (負けた対局でしか指されていない手) は選ばない。
+            // 選べる手が無ければ指し手を返さず、ほかのエンジン (探索など) に任せる
+            double best = 0;
             for (AbstractTable addTable : nextAddTableList) {
                 TableKey tableKey = new TableKey(addTable.table);
                 long[] key = tableKey.getKey();
@@ -65,7 +69,7 @@ public class EngineDatabase extends Engine {
                 if (winLos != null) {
                     long win = winLos[0];
                     long los = winLos[1];
-                    long now = (side == 0) ? win : los;
+                    double now = (side == 0) ? winCount(win, los) : winCount(los, win);
                     if (best < now) {
                         best = now;
                         nextTable = addTable.table;
@@ -93,5 +97,21 @@ public class EngineDatabase extends Engine {
         this.setNow(new EngineResponse(
                 r.turn(), nowTable, nextTable, EngineDatabase.class,
                 displayAddTableList, eval));
+    }
+
+    /** 手番側の勝ち数を、DB の値から計算する
+     * DB には、1 局ごとに「勝った側に ONE_WIN、負けた側に ONE_LOS」が足されている
+     * (引き分けは両方に ONE_LOS)。そのため手番側の値 = ONE_WIN × 勝ち数 + ONE_LOS × 負け数 となり、
+     * そのまま比べると負けた対局も数に入ってしまう。2 つの値から勝ち数だけを取り出す。
+     * (同じ局面が繰り返された対局などで値を少し下げているので、おおよその値になる)
+     * @param mine 手番側の値 (先手なら win、後手なら los)
+     * @param theirs 相手側の値
+     * @return 手番側の勝ち数 (0 以上)
+     */
+    static double winCount(long mine, long theirs) {
+        final double w = TableDefine.ONE_WIN;
+        final double l = TableDefine.ONE_LOS;
+        // mine = w*勝ち + l*負け、theirs = l*勝ち + w*負け を、勝ちについて解く
+        return Math.max(0, (w * mine - l * theirs) / (w * w - l * l));
     }
 }

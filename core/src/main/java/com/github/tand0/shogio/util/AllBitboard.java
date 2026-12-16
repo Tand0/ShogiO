@@ -15,6 +15,9 @@ public class AllBitboard {
     /** 盤面のマス数 */
     private static final int SQ = B_MAX * B_MAX;
 
+    /** 盤面の位置から筋 (pos % B_MAX) への変換表 */
+    private static final int[] FILE_OF = new int[B_MAX * B_MAX];
+
     /** 81bit 目より上 (盤外) を消すマスク */
     private static final long HI_MASK = 0x1FFFFL;
 
@@ -71,6 +74,9 @@ public class AllBitboard {
 
     /** 打ち込み用: 持っている手ゴマの種類の数 */
     private int dropKindNum = 0;
+
+    /** 打ち込み用: 自分のコマのビットボードの作業領域 */
+    private final long[] dropWork = new long[2];
 
     /** 打ち込み用: 成っていない自分の歩がある筋 (bit x が x 筋。二歩のチェック用) */
     private int fuFiles = 0;
@@ -184,9 +190,22 @@ public class AllBitboard {
         }
         fuFiles = 0;
         final byte fu = Table.addSideKoma(TableDefine.pP, side);
-        for (int pos = 0; pos < SQ; pos++) {
+        // 自分のコマがあるマスだけを調べる (81 マス全部を見ない)
+        final long[] own = this.dropWork;
+        t.getBitboard(own, side);
+        long lo = own[0];
+        long hi = own[1] & HI_MASK;
+        while ((lo | hi) != 0) {
+            final int pos;
+            if (lo != 0) {
+                pos = Long.numberOfTrailingZeros(lo);
+                lo &= lo - 1;
+            } else {
+                pos = 64 + Long.numberOfTrailingZeros(hi);
+                hi &= hi - 1;
+            }
             if (t.getKoma(pos) == fu) {
-                fuFiles |= 1 << (pos % B_MAX);
+                fuFiles |= 1 << FILE_OF[pos];
             }
         }
     }
@@ -215,7 +234,7 @@ public class AllBitboard {
     }
 
     /** side の玉に王手が掛かっているか。
-     * table.checkSelfMate(side, this) と同じ結果だが、相手の全ての効きは作らない。
+     * TableTestHelper.checkSelfMate(table, side, this) (テスト用の、全ての効きを作る判定) と同じ結果だが、相手の全ての効きは作らない。
      * @param side 玉の手番 (0:先手, 1:後手)
      * @return 王手が掛かっていれば true
      */
@@ -287,12 +306,8 @@ public class AllBitboard {
                 setBit(attackKoma, pos);
                 //
                 // 王手をしたコマの効きを設定する
-                int type = Table.getKomaNari(koma);
-                if ((type != TableDefine.pL)
-                    && (type != TableDefine.pR)
-                        && (type != TableDefine.pB)
-                        && (type != Table.addNariKoma(TableDefine.pR))
-                        && (type != Table.addNariKoma(TableDefine.pB))) {
+                // 走れるコマ (香・飛・角・竜・馬) かどうかは走りの方向の表で分かる
+                if (SLIDE_DIRS[((koma & 0x1F) << 1) | side] == 0) {
                     // 飛ばないコマの時の王手をしたコマの効きを設定する
                     setBit(attackBitboard, pos);
                 } else {
@@ -359,17 +374,6 @@ public class AllBitboard {
     protected static void setBit(long[] bb, int pos) {
         int mask = 1 & ~((pos & ~80) >> 31); // ((pos < 0) || (81 <= pos))
         bb[1 & (pos >>> 6)] |= ((long)mask) << (pos & 63);
-    }
-
-    /** 81bit bitboard のビットをorで立てる。
-     * JITコンパイラでインライン化されるのを期待してstaticを付けた。
-     * @param bb bitboard
-     * @param pos ビットを立てる位置
-     * @param or 1:加算、0:なにもしない、その他:バグります
-     */
-    protected static void setOrBit(long[] bb, int pos, long or) {
-        int mask = 1 & ~((pos & ~80) >> 31); // ((pos < 0) || (81 <= pos))
-        bb[1 & (pos >>> 6)] |= (mask & or) << (pos & 63);
     }
 
     /** 81bit bitboard のビットを落とす。
@@ -565,12 +569,40 @@ public class AllBitboard {
         komaEffect(out, space[0], space[1], side, koma, pos);
     }
 
+    /** 向き (dx, dy) から方向の番号への変換表。添字は (dy + 1) * 3 + (dx + 1)、方向でない (0, 0) は -1 */
+    private static final int[] DIR_OF = {6, 0, 4, 3, -1, 2, 7, 1, 5};
+
+    /** from から (dx, dy) の向きに進んで、最初にコマがあるマスを求める (from 自身は含まない)。
+     * 1 マスずつ進むループの代わりに、走りの線の表とビット演算で求める
+     * @param table 局面テーブル
+     * @param from 進み始めるマスの盤面の位置 (0～80)
+     * @param dx x の向き (-1, 0, +1)
+     * @param dy y の向き (-1, 0, +1)
+     * @return 最初にコマがあるマスの盤面の位置 (無い場合は -1)
+     */
+    static int firstOccupied(Table table, int from, int dx, int dy) {
+        final int dir = DIR_OF[((dy + 1) * 3) + (dx + 1)];
+        final long blockLo = RAY_LO[dir * SQ + from] & table.occupiedLo();
+        final long blockHi = RAY_HI[dir * SQ + from] & table.occupiedHi();
+        if ((blockLo | blockHi) == 0) {
+            return -1;
+        }
+        if (DIR_POSITIVE[dir]) {
+            return (blockLo != 0)
+                    ? Long.numberOfTrailingZeros(blockLo)
+                    : 64 + Long.numberOfTrailingZeros(blockHi);
+        }
+        return (blockHi != 0)
+                ? 127 - Long.numberOfLeadingZeros(blockHi)
+                : 63 - Long.numberOfLeadingZeros(blockLo);
+    }
+
     /** 方向の逆向き (上⇔下、右⇔左、右上⇔左下、右下⇔左上)。添字と値は DIR_X / DIR_Y の方向 */
     private static final int[] OPPOSITE_DIR = {1, 0, 3, 2, 7, 6, 5, 4};
 
     /** sq に bySide のコマの効きがあるか。
      * getEffect(bySide) を全部作らずに、sq から 8 方向の最初のコマと桂馬の位置だけを調べる。
-     * checkSelfMate(1 - bySide, new AllBitboard(table)) で sq が玉の位置の場合と同じ結果になる。
+     * 全ての効きを作って調べた場合 (テストの TableTestHelper.checkSelfMate) で sq が玉の位置の場合と同じ結果になる。
      * [高速化] コマの効きを全部作らずに、表引きだけで判定する。
      * 8 方向の最初のコマは、sq に向かう方向に走れる (SLIDE_DIRS) か、
      * 1 マスの効き (STEP 表) に sq が入っていれば効いている。
@@ -688,6 +720,9 @@ public class AllBitboard {
 
     /* ビットボードを生成する */
     static {
+        for (int pos = 0; pos < SQ; pos++) {
+            FILE_OF[pos] = pos % B_MAX;
+        }
         komaBitboard[TableDefine.pP] = createKomaBitboard(TableDefine.pP);
         komaBitboard[TableDefine.pL] = null; // 香車はジャンプで確認する
         komaBitboard[TableDefine.pN] = createKomaBitboard(TableDefine.pN);

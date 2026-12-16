@@ -1,0 +1,79 @@
+package com.github.tand0.shogio.engin;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+
+/** StatusManager.computeSleepTime() (1 手に使う時間の配分) のテスト */
+public class StatusManagerSleepTimeTest {
+
+    /** Time_Unit が 1 秒のときの computeSleepTime()
+     * @param total 持ち時間 (秒)
+     * @param increment 加算時間 (秒)
+     * @param byoyomi 秒読み (秒)
+     * @param sum 使った時間 (秒)
+     * @param moves 自分が指した手の数
+     * @return 1 手に使う時間 (秒)
+     */
+    private static long sleep(long total, long increment, long byoyomi, long sum, int moves) {
+        return StatusManager.computeSleepTime(total, increment, byoyomi, 0, sum, moves, 1000L);
+    }
+
+    /** 時間制限が無い対局は SLEEP_NO_LIMIT_TIME 秒 */
+    @Test
+    public void noLimitTest() {
+        assertEquals(StatusManager.SLEEP_NO_LIMIT_TIME, sleep(0, 0, 0, 0, 0));
+    }
+
+    /** 残りの持ち時間を (EXPECTED_MY_MOVES - 指した手の数) 手で割って配分する */
+    @Test
+    public void totalTimeTest() {
+        assertEquals(33, sleep(1500, 0, 0, 0, 0));      // 1500 / 45 (切り捨て)
+        assertEquals(37, sleep(1500, 0, 0, 200, 10));   // 1300 / 35 (切り捨て)
+        assertEquals(35, sleep(1500, 0, 0, 800, 25));   // 700 / 20
+    }
+
+    /** 長い対局では MIN_MOVES_LEFT 手で配分し、残りを急に使い切らない */
+    @Test
+    public void minMovesLeftTest() {
+        assertEquals(26, sleep(1500, 0, 0, 1100, 40));  // 400 / 15 (45 - 40 = 5 は下限より少ないので 15 手)
+        assertEquals(13, sleep(1500, 0, 0, 1300, 80));  // 200 / 15 (45 - 80 は負なので 15 手)
+    }
+
+    /** SLEEP_MAX_TIME 秒を超えない */
+    @Test
+    public void maxTest() {
+        assertEquals(StatusManager.SLEEP_MAX_TIME, sleep(36000, 0, 0, 0, 0));
+    }
+
+    /** 残りが少なくても SLEEP_MIN_TIME 秒は考える */
+    @Test
+    public void minTest() {
+        assertEquals(StatusManager.SLEEP_MIN_TIME, sleep(1500, 0, 0, 1490, 60));
+        assertEquals(StatusManager.SLEEP_MIN_TIME, sleep(1500, 0, 0, 1600, 60)); // 使い過ぎでも負にしない
+    }
+
+    /** 秒読みに入ったら、秒読みから SLEEP_SAFETY_TIME 秒を残して使う */
+    @Test
+    public void byoyomiTest() {
+        assertEquals(9, sleep(0, 0, 10, 0, 0));
+        assertEquals(9, sleep(600, 0, 10, 600, 40));
+        // 持ち時間が残っている間は、配分に秒読みを足す (300 / 25 + 10)
+        assertEquals(22, sleep(600, 0, 10, 300, 20));
+    }
+
+    /** 加算時間 (フィッシャー) は、その手の分も使う */
+    @Test
+    public void incrementTest() {
+        // 残り 300 + 10 * 5 - 50 = 300 秒 → 300 / 40 + 10 = 17 秒
+        assertEquals(17, sleep(300, 10, 0, 50, 5));
+        // 残りが 0 なら加算時間も使えない → 下限
+        assertEquals(StatusManager.SLEEP_MIN_TIME, sleep(0, 10, 0, 0, 0));
+    }
+
+    /** Time_Unit がミリ秒のときも秒で返す */
+    @Test
+    public void timeUnitTest() {
+        assertEquals(33, StatusManager.computeSleepTime(1_500_000, 0, 0, 0, 0, 0, 1L));
+    }
+}

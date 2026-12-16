@@ -32,12 +32,11 @@ public class KomaMoveTest {
     @Test
     public void testConstructor() {
         int[] koma = { pG, pS };
-        KomaMove km = new KomaMove(1, -1, koma, true);
+        KomaMove km = new KomaMove(1, -1, koma);
 
         assertEquals(1, km.xYFlag.x());
         assertEquals(-1, km.xYFlag.y(0));
         assertEquals(1, km.xYFlag.y(1));
-        assertTrue(km.xYFlag.isLongRange());
         assertArrayEquals(koma, km.koma);
     }
 
@@ -54,13 +53,11 @@ public class KomaMoveTest {
         KomaMove m0 = KomaMove.movers.getFirst();
         assertEquals(1, m0.xYFlag.x());
         assertEquals(1, m0.xYFlag.y(0));
-        assertFalse(m0.xYFlag.isLongRange());
         assertArrayEquals(KomaMove.CHECKLIST_downYoko, m0.koma);
 
         KomaMove m4 = KomaMove.movers.get(4);
         assertEquals(0, m4.xYFlag.x());
         assertEquals(-1, m4.xYFlag.y(0));
-        assertFalse(m4.xYFlag.isLongRange());
         assertArrayEquals(KomaMove.CHECKLIST_upUp, m4.koma);
     }
 
@@ -68,10 +65,10 @@ public class KomaMoveTest {
     @Test
     public void testKnightMovers() {
         KomaMove m8 = KomaMove.movers.get(8);
+        assertTrue(KomaMove.moversFlagFalse.contains(m8));  // 1 マスだけ動く
         assertEquals(1, m8.xYFlag.x());
         assertEquals(-2, m8.xYFlag.y(0));
         assertArrayEquals(KomaMove.CHECKLIST_kei, m8.koma);
-        assertFalse(m8.xYFlag.isLongRange());
 
         KomaMove m9 = KomaMove.movers.get(9);
         assertEquals(-1, m9.xYFlag.x());
@@ -79,28 +76,28 @@ public class KomaMoveTest {
         assertArrayEquals(KomaMove.CHECKLIST_kei, m9.koma);
     }
 
-    /** 複数移動チェック（香・飛・角）が isLongRange=true で定義されている */
+    /** 複数移動チェック（香・飛・角）の mover が正しい */
     @Test
     public void testLongRangeMovers() {
         // 香車
         KomaMove kyo = KomaMove.movers.get(10);
+        assertTrue(KomaMove.moversFlagTrue.contains(kyo));  // 複数マス動く
         assertEquals(0, kyo.xYFlag.x());
         assertEquals(-1, kyo.xYFlag.y(0));
-        assertTrue(kyo.xYFlag.isLongRange());
         assertArrayEquals(KomaMove.CHECKLIST_kyo, kyo.koma);
 
         // 飛車
         KomaMove rook = KomaMove.movers.get(11);
+        assertTrue(KomaMove.moversFlagTrue.contains(rook));
         assertEquals(0, rook.xYFlag.x());
         assertEquals(1, rook.xYFlag.y(0));
-        assertTrue(rook.xYFlag.isLongRange());
         assertArrayEquals(KomaMove.CHECKLIST_rook, rook.koma);
 
         // 角
         KomaMove kaku = KomaMove.movers.get(14);
+        assertTrue(KomaMove.moversFlagTrue.contains(kaku));
         assertEquals(1, kaku.xYFlag.x());
         assertEquals(-1, kaku.xYFlag.y(0));
-        assertTrue(kaku.xYFlag.isLongRange());
         assertArrayEquals(KomaMove.CHECKLIST_kaku, kaku.koma);
     }
 

@@ -34,11 +34,14 @@ public class EngineRegressionTest {
             {"mate_engine", "test_01_tume.csa", "+0012KI", 1.0f, 1},
             {"mate_engine", "test_02_tume.csa", "+2312KI", 1.0f, 1},
             {"mate_engine", "test_03_tume.csa", "+2312KI", 1.0f, 1},
-            {"mate_engine", "test_04_tume.csa", "-7788UM", 0.0f, 1},
+            // -7788UM は詰まない (同玉で取れる)。EnginePnDnImpl が調べ途中の受けを集計から落として
+            // 詰みと誤判定していた不具合の修正で、正しい 3 手詰め (-0098GI) を返すようになった
+            {"mate_engine", "test_04_tume.csa", "-0098GI", 0.0f, 1},
             {"mate_engine", "test_05_tume.csa", "+0012GI", 1.0f, 1},
-            {"mate_engine", "test_06_tume.csa", "-7788UM", 0.0f, 1},
-            // +3113KA も詰むが、AllBitboard.clear() が空白盤を消し忘れていた不具合の修正で初手が変わった
-            {"mate_engine", "test_07_tume.csa", "+3122UM", 1.0f, 1},
+            {"mate_engine", "test_06_tume.csa", "-0098GI", 0.0f, 1},
+            // +3122UM は 21 手以内に詰まない (総当たりで確認)。EnginePnDnImpl が調べ途中の受けを集計から
+            // 落として詰みと誤判定していた不具合の修正で、11 手詰めの +3113UM を返すようになった
+            {"mate_engine", "test_07_tume.csa", "+3113UM", 1.0f, 1},
             {"mate_engine", "test_08_tume_両王手.csa", "%TORYO", 0.5f, 0},
             {"mate_engine", "test_09_tume_移動NG.csa", "%TORYO", 0.5f, 0},
             {"mate_not", "101不詰み_ひもなし.csa", "%TORYO", 0.5f, 0},

@@ -32,12 +32,10 @@ public class MoveKomaTest {
 		for (XYFlag xYFlag : xYFlagList) {
 			System.out.println(
 					"ou0 x=" + xYFlag.x()
-							+ " y=" + xYFlag.y(0)
-							+ " f=" + xYFlag.isLongRange());
+							+ " y=" + xYFlag.y(0));
 			System.out.println(
 					"ou1 x=" + xYFlag.x()
-							+ " y=" + xYFlag.y(1)
-							+ " f=" + xYFlag.isLongRange());
+							+ " y=" + xYFlag.y(1));
 		}
 	}
 }

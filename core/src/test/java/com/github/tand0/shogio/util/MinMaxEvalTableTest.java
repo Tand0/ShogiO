@@ -67,4 +67,32 @@ public class MinMaxEvalTableTest {
         Assert.assertEquals(1, new MinMaxEvalTable(gote, 0.25f, 1)
                 .compareTo(new MinMaxEvalTable(sente2, 0.75f, 2)));
     }
+
+    /** 高速化の前に記録した testRegression() の値 */
+    private static final String GOLDEN_MINMAX =
+            "48660a9ba334b8de853dae8f318fae9e9c3497586f39e5e5cd02a9b8a8f7f4b8";
+
+    /** 高速化の前後で、比較と並べ替えの結果が変わらないことを確かめる (同じ評価値・同じ局面も入れる) */
+    @Test
+    public void testRegression() {
+        final java.util.List<Table> tables = RegressionHelper.randomTables(10, 80);
+        final java.util.Random r = new java.util.Random(7);
+        final java.util.List<MinMaxEvalTable> list = new java.util.ArrayList<>();
+        for (int i = 0; i < 600; i++) {
+            final Table t = tables.get(r.nextInt(tables.size()));
+            list.add(new MinMaxEvalTable(t, r.nextInt(6) / 5f, i));
+        }
+        final String actual = RegressionHelper.digest(out -> {
+            for (int i = 0; i < list.size(); i++) {
+                for (int j = 0; j < 40; j++) {
+                    final MinMaxEvalTable a = list.get(i);
+                    final MinMaxEvalTable b = list.get((i * 7 + j * 13) % list.size());
+                    out.writeInt(a.compareTo(b));
+                    out.writeBoolean(a.equals(b));
+                    out.writeBoolean(a.equals(b.table));
+                }
+            }
+        });
+        Assert.assertEquals(GOLDEN_MINMAX, actual);
+    }
 }

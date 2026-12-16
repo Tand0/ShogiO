@@ -5,8 +5,11 @@ import java.util.Locale;
 
 /** PnDn 値を保持する */
 public class PnDnTable extends AbstractTable {
-	/** Pn dn 値 */
-	private final int[] pnDn = new int[2];
+	/** 証明数・反証数の 1 つ目 (or = 0 のときの証明数。配列をやめて、添字の計算と範囲の確認を省く) */
+	private int pnDn0;
+
+	/** 証明数・反証数の 2 つ目 (or = 1 のときの証明数) */
+	private int pnDn1;
 
 	/** 拡張フラグ */
 	public boolean expandFlag = false;
@@ -43,8 +46,8 @@ public class PnDnTable extends AbstractTable {
 	 */
 	public PnDnTable(Table addTable, int wait) {
 		super(addTable);
-		this.pnDn[0] = wait; // 重みづけ
-		this.pnDn[1] = wait; // 重みづけ
+		this.pnDn0 = wait; // 重みづけ
+		this.pnDn1 = wait; // 重みづけ
 	}
 
 	/** Pn の取得。
@@ -54,7 +57,7 @@ public class PnDnTable extends AbstractTable {
 	 * @return Pn
 	 */
 	public int getPn(int or) {
-		return this.pnDn[or];
+		return (or == 0) ? pnDn0 : pnDn1;
 	}
 
 	/**
@@ -65,7 +68,7 @@ public class PnDnTable extends AbstractTable {
 	 * @return Dn
 	 */
 	public int getDn(int or) {
-		return this.pnDn[1 - or];
+		return (or == 0) ? pnDn1 : pnDn0;
 	}
 
 	/**
@@ -76,7 +79,11 @@ public class PnDnTable extends AbstractTable {
 	 * @param pn Pn
 	 */
 	public void setPn(int or, int pn) {
-		this.pnDn[or] = pn;
+		if (or == 0) {
+			pnDn0 = pn;
+		} else {
+			pnDn1 = pn;
+		}
 	}
 
 	/**
@@ -87,7 +94,11 @@ public class PnDnTable extends AbstractTable {
 	 * @param dn Dn
 	 */
 	public void setDn(int or, int dn) {
-		this.pnDn[1 - or] = dn;
+		if (or == 0) {
+			pnDn1 = dn;
+		} else {
+			pnDn0 = dn;
+		}
 	}
 
 	/**
@@ -165,6 +176,6 @@ public class PnDnTable extends AbstractTable {
 	public String display(Table oldTable) {
 		return super.display(oldTable) +
 				String.format(Locale.getDefault(),
-						" pn[0]:%d dn[1]:%d", pnDn[0], pnDn[1]);
+						" pn[0]:%d dn[1]:%d", pnDn0, pnDn1);
 	}
 }

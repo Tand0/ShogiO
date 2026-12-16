@@ -5,6 +5,9 @@ import java.util.Locale;
 
 /** 勝ち負け 手テーブル */
 public class DatabaseTable extends AbstractTable implements Comparable<DatabaseTable> {
+    /** getWinLosToRate(win, los) の値 (比べるたびに計算しないように、作るときに 1 回だけ求める) */
+    private final float rate;
+
     /** 先手勝数 */
     public final long win;
     /** 先手負数 */
@@ -120,6 +123,7 @@ public class DatabaseTable extends AbstractTable implements Comparable<DatabaseT
         super(table);
         this.win = win;
         this.los = los;
+        this.rate = getWinLosToRate(win, los);
     }
 
     /**
@@ -137,43 +141,28 @@ public class DatabaseTable extends AbstractTable implements Comparable<DatabaseT
     }
 
     /** 同じか？
-     * 局面が同じ、または先手勝率が同じなら同じとみなす
+     * 局面が同じなら同じとみなす。
+     * (前の実装には「局面が同じで先手勝率も同じ」という判定もあったが、局面が同じ時点で同じになるので省いた)
      * @param o 比較対象
      * @return true:同じ、 false:同じでない
      */
     @Override
     public boolean equals(Object o) {
-        if (super.equals(o)) {
-            return true; // 局面が同じなら同じになる
-        }
-        if (o instanceof DatabaseTable ett) {
-            if (! this.table.equals(ett.table)) {
-                return false;  // 手が違うのだから違う
-            }
-            float eval = getWinLosToRate(win,los);
-            float ettEval = getWinLosToRate(ett.win,ett.los);
-            return ettEval == eval;
-        }
-        return false;
+        return super.equals(o); // 局面が同じなら同じになる
     }
+
     /** 手番側にとって良い手が先になるように比較する
-     * 先手勝率が同じ場合は局面テーブルで比較する
+     * 先手勝率が同じ場合は局面テーブルで比較する。
+     * 勝率は作るときに求めておいたものを使う (前は比べるたびに 4 回計算していた)
      * @param o 比較対象
      * @return 小さい場合は負、同じ場合は 0、大きい場合は正
      */
     @Override
     public int compareTo(DatabaseTable o) {
-        if (this.equals(o)) {
+        if (super.equals(o)) {
             return 0; // 局面が同じなら同じになる
         }
-        float diff;
-        if (o instanceof DatabaseTable ett) {
-            float eval = getWinLosToRate(win,los);
-            float ettEval = getWinLosToRate(ett.win,ett.los);
-            diff = ettEval - eval;
-        } else {
-            diff = 0.5f;
-        }
+        final float diff = (o != null) ? (o.rate - this.rate) : 0.5f;
         //
         if (diff == 0f) {
             return this.table.compareTo(o.table);
@@ -182,20 +171,5 @@ public class DatabaseTable extends AbstractTable implements Comparable<DatabaseT
         return (this.table.getSide() == 0)
                 ? (diff > 0 ? -1 : 1)
                 : (diff > 0 ? 1 : -1);
-    }
-    /** 局面を左右反転させる
-     *
-     * @return 左右反転した手テーブル
-     */
-    public DatabaseTable flippingHorizontal() {
-        return new DatabaseTable(this.table.flippingHorizontal(), this.win, this.los);
-    }
-    /** 局面を上下反転させる
-     * 先手と後手が入れ替わるので、勝ち数と負け数も入れ替える
-     *
-     * @return 上下反転した手テーブル
-     */
-    public DatabaseTable flippingVertical() {
-        return new DatabaseTable(this.table.flippingVertical(), this.los, this.win);
     }
 }

@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -80,8 +81,22 @@ public class A000All {
     }
 
     /**
+     * 各処理に渡す引数を求める (1 番目の開始位置を除いたもの)。
+     * 例えば {@code A004 limit=2000000} なら、各処理には {@code limit=2000000} を渡す
+     * (開始位置の名前まで渡すと、A004DBSearch が知らない引数として止まる)
+     * @param arg arg
+     * @return 各処理に渡す引数
+     */
+    static String[] stepArgs(String[] arg) {
+        if ((arg == null) || (arg.length == 0)) {
+            return new String[0];
+        }
+        return Arrays.copyOfRange(arg, 1, arg.length);
+    }
+
+    /**
      * メイン処理
-     * @param arg arg (1 番目に開始する処理の名前を渡せる。例: A003)
+     * @param arg arg (1 番目に開始する処理の名前を渡せる。例: A003。2 番目からは各処理に渡す。例: A004 limit=2000000)
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      * @throws InterruptedException 割り込まれた場合
@@ -92,10 +107,11 @@ public class A000All {
                         new FileOutputStream(FileDescriptor.out),
                         true, StandardCharsets.UTF_8));
         int start = startIndex(arg);
+        String[] stepArgs = stepArgs(arg);
         for (int i = start; i < STEPS.size(); i++) {
             Named named = STEPS.get(i);
             System.out.println(named.clazz().getName());
-            named.step().run(arg);
+            named.step().run(stepArgs);
         }
     }
 }

@@ -41,6 +41,7 @@ sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
 monitor = { group = "androidx.test", name = "monitor", version.ref = "monitor" }
 plantuml-mit = { module = "net.sourceforge.plantuml:plantuml-mit", version.ref = "plantuml" }
 tensorflow-core-platform = { module = "org.tensorflow:tensorflow-core-platform", version.ref = "tensorflowCorePlatform" }
+tensorflow-core-native = { module = "org.tensorflow:tensorflow-core-native", version.ref = "tensorflowCorePlatform" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
 
 [plugins]

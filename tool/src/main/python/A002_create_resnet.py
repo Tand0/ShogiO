@@ -2,7 +2,7 @@
 
 A001_create_mobilenetv5.py と同じデータ (A005DBWrite の bin フォルダ) を使い、
 学習、保存、tflite への変換、動作確認の流れも A001_create.py の main() をそのまま使う。
-違うのは model の構造と、結果を置くフォルダ (app.db.eval のフォルダの下の resnet) だけ。
+違うのは model の構造と、結果を置くフォルダ (config.properties の app.model.dir) だけ。
 (A001_create.py を実行した場合も、このファイルの main() が呼ばれる)
 
 model の構造:
@@ -32,8 +32,9 @@ RESNET_BLOCKS = 10
 # 畳み込みのチャネル数 (Tensor Core が効くように 8 の倍数にする)
 RESNET_FILTERS = 64
 
-# 結果を置くフォルダの名前 (app.db.eval のフォルダの下)
-RESULT_SUB_DIR = "resnet"
+# 結果を置くフォルダの設定名 (config.properties)。
+# A004DBSearch (Java) も同じ設定から model_saved_model の場所を決めるので、ここだけで変えられる
+RESULT_DIR_PROP = "app.model.dir"
 
 
 def residual_block(inputs, filters: int):
@@ -104,11 +105,11 @@ def build_resnet_regression(
 def main():
     """A001_create.py の main() で、ResNet 系の model を学習して変換する。
 
-    結果は app.db.eval のフォルダの下の resnet フォルダに置く
+    結果は config.properties の app.model.dir のフォルダに置く
     (model.keras、model.tflite、model_batch.tflite、history など)。
     MobileNet の model (A001_create_mobilenetv5.py) の結果は上書きしない。
     """
-    result_dir = f"{base.to_base_pass('app.db.eval')}/{RESULT_SUB_DIR}"
+    result_dir = base.to_wsl_path(RESULT_DIR_PROP)
     print(f"ResNet: blocks={RESNET_BLOCKS}, filters={RESNET_FILTERS}, 結果のフォルダ={result_dir}")
     base.main(build_fn=build_resnet_regression, result_dir=result_dir)
 

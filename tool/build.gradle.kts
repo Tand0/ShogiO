@@ -37,6 +37,10 @@ dependencies {
     // Android に依存しない共通部分 (engin, util)。annotations と kotlin-stdlib も一緒に入る
     implementation(project(":core"))
     implementation(libs.tensorflow.core.platform)
+    // GPU 版のネイティブライブラリ (Linux x86_64 用、約 430MB)。
+    // run_search.sh が GPU を見つけた場合に使う (-Dorg.bytedeco.javacpp.platform.extension=-gpu)。
+    // GPU が無い場合は、上の tensorflow-core-platform に入っている CPU 版を使う
+    runtimeOnly(variantOf(libs.tensorflow.core.native) { classifier("linux-x86_64-gpu") })
     // Source: https://mvnrepository.com/artifact/org.xerial/sqlite-jdbc
     implementation(libs.sqlite.jdbc)
     testImplementation(libs.junit)

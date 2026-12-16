@@ -38,7 +38,7 @@ public class A004DBSearchWslTest {
     /** モデルが無い場合は、jar も作らず WSL も呼ばずに終わる (例外にしない) */
     @Test
     public void testSkipWithoutModel() throws Exception {
-        File noModel = new File(tmp.getRoot(), "model_savedmodel");
+        File noModel = new File(tmp.getRoot(), "model_saved_model");
         A004DBSearch search = new A004DBSearch();
         search.parseArgs(new String[] {"model=" + noModel.getAbsolutePath()});
         search.runOnWsl(new String[0]);  // 何も起動せずに戻る

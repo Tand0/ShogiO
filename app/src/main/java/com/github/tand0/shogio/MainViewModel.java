@@ -18,8 +18,14 @@ import java.util.List;
  * メインのビューモデル
  */
 public class MainViewModel extends ViewModel {
+    /** ログの最大文字数。これを超えたら LOG_TRIM_LENGTH 文字まで、行の単位で古い方を捨てる */
+    static final int LOG_MAX_LENGTH = 20000;
+
+    /** ログを捨てた後の文字数の目安 */
+    static final int LOG_TRIM_LENGTH = 15000;
+
     /**
-     * ログ (最大 20000 文字)
+     * ログ (最大 LOG_MAX_LENGTH 文字)
      */
     private final MutableLiveData<String> log = new MutableLiveData<>();
 
@@ -54,17 +60,33 @@ public class MainViewModel extends ViewModel {
      * @param message メッセージ
      */
     private void appendLogForInner(String message) {
-        final int len = 20000;
+        this.log.setValue(appendAndTrim(this.log.getValue(), message));
+    }
 
-        String work = this.log.getValue();
-        if (work == null) {
-            work = "";
+    /**
+     * ログの末尾にメッセージを足し、長すぎたら古い方を捨てる
+     * <ul>
+     * <li>行の途中では切らない (先頭の行が欠けると、折り返しが変わって表示が揺れる)</li>
+     * <li>LOG_MAX_LENGTH 文字を超えたときだけ、LOG_TRIM_LENGTH 文字まで一度に捨てる。
+     *     (以前は 1 行足すたびに先頭を少しずつ削っていたので、上限に達した後は
+     *     毎回先頭が変わって、ログ画面が上下に振動していた)</li>
+     * </ul>
+     * @param log 今のログ (null なら空)
+     * @param message 足すメッセージ
+     * @return 新しいログ
+     */
+    static String appendAndTrim(String log, String message) {
+        String work = ((log == null) ? "" : log) + "\n" + message;
+        if (work.length() <= LOG_MAX_LENGTH) {
+            return work;
         }
-        work = work + "\n" + message;
-        if (len < work.length()) {
-            work = work.substring(work.length() - len);
+        int start = work.length() - LOG_TRIM_LENGTH;
+        final int newLine = work.indexOf('\n', start);
+        // 次の改行の後ろから残す。1 行が長すぎて改行が無い場合は、文字数で切る
+        if (0 <= newLine) {
+            start = newLine + 1;
         }
-        this.log.setValue(work);
+        return work.substring(start);
     }
 
     /**
