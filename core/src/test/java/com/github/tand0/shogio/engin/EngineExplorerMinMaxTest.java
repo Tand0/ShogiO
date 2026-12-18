@@ -256,4 +256,98 @@ public class EngineExplorerMinMaxTest {
         assertFalse(opponentHasMate(res.newTable()));
         assertTrue("時間を過ぎた: " + elapsed + " ms", elapsed < 2500);
     }
+
+    /**
+     * 往復の確認用の局面: 先手は ▲3九銀→4八銀 と指し、後手は △5一玉→4一玉 と指した。
+     * 次の ▲4八銀→3九銀 は前の手を元に戻す手
+     * @return [4 手前は無し] 2 手前 (▲3九銀の局面)、1 手前、今の局面
+     */
+    private static List<AbstractTable> undoHistory() {
+        Table h0 = new Table("sfen 4k4/9/9/9/9/9/9/9/4K1S2 b - 1");
+        Table h1 = new Table(h0, Table.changeTeStringToInt("+3948GI"));
+        Table h2 = new Table(h1, Table.changeTeStringToInt("-5141OU"));
+        return List.of(new AbstractTable(h0), new AbstractTable(h1), new AbstractTable(h2));
+    }
+
+    /** 駒を少し前にいたマスへ戻す手の判定と、履歴から自分の手番だった局面を取り出す処理 */
+    @Test
+    public void isReturnMoveTest() {
+        List<AbstractTable> history = undoHistory();
+        Table h0 = history.get(0).table;
+        Table root = history.get(2).table;
+        List<Table> past = EngineExplorerMinMax.pastMyTables(history);
+        assertEquals(List.of(h0), past);
+        assertTrue(EngineExplorerMinMax.pastMyTables(history.subList(2, 3)).isEmpty());
+        //
+        Table undo = new Table(root, Table.changeTeStringToInt("+4839GI"));
+        Table other = new Table(root, Table.changeTeStringToInt("+4837GI"));
+        assertTrue(EngineExplorerMinMax.isReturnMove(root, undo, past, 0));
+        assertFalse(EngineExplorerMinMax.isReturnMove(root, other, past, 0));
+        assertFalse(EngineExplorerMinMax.isReturnMove(root, undo, List.of(), 0));  // 履歴が無い
+        //
+        // 間に別の駒の手を挟んでから戻る: ▲5九玉→4八玉、△4一玉→5一玉、▲3九銀→4八銀 の後の ▲4八玉→5九玉
+        // (玉は 2 手前ではなく、4 手前にいたマスへ戻る)
+        Table a0 = new Table("sfen 4k4/9/9/9/9/9/9/9/4K1S2 b - 1");
+        Table a1 = new Table(a0, Table.changeTeStringToInt("+5948OU"));
+        Table a2 = new Table(a1, Table.changeTeStringToInt("-5141OU"));
+        Table a3 = new Table(a2, Table.changeTeStringToInt("+3938GI"));
+        Table a4 = new Table(a3, Table.changeTeStringToInt("-4151OU"));
+        List<AbstractTable> h2 = List.of(new AbstractTable(a0), new AbstractTable(a1),
+                new AbstractTable(a2), new AbstractTable(a3), new AbstractTable(a4));
+        Table kingBack = new Table(a4, Table.changeTeStringToInt("+4859OU"));
+        assertTrue(EngineExplorerMinMax.isReturnMove(a4, kingBack, EngineExplorerMinMax.pastMyTables(h2), 0));
+        // 範囲 (UNDO_WINDOW) より古い局面は見ない
+        assertFalse(EngineExplorerMinMax.isReturnMove(a4, kingBack, List.of(a2), 0));
+    }
+
+    /** 駒を取る手と、後ろに下がれない駒の手は、前に同じ駒がいたマスへ動いても往復とみなさない */
+    @Test
+    public void isReturnMoveCaptureTest() {
+        // ▲3九銀→4八銀、△3一飛→3九飛成 の後の ▲4八銀→3九銀 (竜を取る)。銀は 2 手前にいたマスへ戻るが、取る手なので往復ではない
+        Table b0 = new Table("sfen 4k1r2/9/9/9/9/9/9/9/4K1S2 b - 1");
+        Table b1 = new Table(b0, Table.changeTeStringToInt("+3948GI"));
+        Table b2 = new Table(b1, Table.changeTeStringToInt("-3139RY"));
+        Table capture = new Table(b2, Table.changeTeStringToInt("+4839GI"));
+        assertEquals(b2.getTegomaNum(0) + 1, capture.getTegomaNum(0));  // 前提: 竜を取った
+        assertFalse(EngineExplorerMinMax.isReturnMove(b2, capture, List.of(b0), 0));
+        //
+        // 歩は後ろに下がれないので、前に歩がいたマスへ進んでも (交換の後の別の歩) 往復ではない
+        Table before = new Table("sfen 4k4/9/9/9/2P6/9/9/9/4K4 b - 1");  // 少し前: 7五に歩
+        Table now = new Table("sfen 4k4/9/9/9/9/2P6/9/9/4K4 b - 1");     // 今: 7六に歩 (交換の後に打った)
+        Table pawn = new Table(now, Table.changeTeStringToInt("+7675FU"));
+        assertFalse(EngineExplorerMinMax.isReturnMove(now, pawn, List.of(before), 0));
+        // 同じ形でも、後ろに下がれる銀なら往復
+        Table sBefore = new Table("sfen 4k4/9/9/9/2S6/9/9/9/4K4 b - 1");
+        Table sNow = new Table("sfen 4k4/9/9/9/9/2S6/9/9/4K4 b - 1");
+        Table silver = new Table(sNow, Table.changeTeStringToInt("+7675GI"));
+        assertTrue(EngineExplorerMinMax.isReturnMove(sNow, silver, List.of(sBefore), 0));
+    }
+
+    /** 駒を前にいたマスへ戻す手は、評価が少し良くても選ばない (履歴が無ければ選ぶ) */
+    @Test
+    public void penalizeUndoTest() {
+        List<AbstractTable> history = undoHistory();
+        Table root = history.get(2).table;
+        Table undo = new Table(root, Table.changeTeStringToInt("+4839GI"));
+        // 元に戻す手だけを、ほかの手より 1% 良く見る評価関数
+        TensoInterface tenso = t -> t.equalsTableOnly(undo) ? 0.51f : 0.5f;
+        //
+        EngineExplorerMinMax e = new EngineExplorerMinMax(tenso, new HashSet<>());
+        e.maxTableFactory(1000000);
+        e.maxLevel(1);
+        e.maxSon(100);
+        e.maxNoChange(1000);
+        // 履歴が無ければ、元に戻す手を選ぶ
+        EngineResponse noHistory = EngineTestUtil.think(e, EngineTestUtil.request(root, 2, false));
+        assertTrue(noHistory.newTable().equalsTableOnly(undo));
+        // 履歴があれば、元に戻す手は罰点で 0.48 になるので、ほかの手 (0.5) を選ぶ
+        EngineResponse withHistory = EngineTestUtil.think(e,
+                new EngineRequest(EngineTestUtil.NOP_LISTENER, 2, history, false, 0));
+        assertFalse(withHistory.newTable().equalsTableOnly(undo));
+        assertEquals(0.5f, withHistory.eval(), 0f);
+        //
+        // 詰みの値には罰点を付けない
+        assertEquals(EngineExplorerMinMax.MAX_VALUE, e.penalizeUndo(root, undo, EngineExplorerMinMax.MAX_VALUE, true), 0f);
+        assertEquals(0.5f - EngineExplorerMinMax.UNDO_PENALTY, e.penalizeUndo(root, undo, 0.5f, true), 1e-6f);
+    }
 }

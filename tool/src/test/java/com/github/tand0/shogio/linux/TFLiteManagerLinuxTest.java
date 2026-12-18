@@ -93,4 +93,32 @@ public class TFLiteManagerLinuxTest {
         Assert.assertNotNull(rate);
         Assert.assertTrue(0f <= rate && rate <= 1f);
     }
+
+    /** GPU 版と同じく入力の Tensor を使い回しても、毎回作る場合と同じ値になる
+     * (同じ大きさで局面が減ったとき、前回の局面が残っていても結果が変わらないこと) */
+    @Test
+    public void testReusedInputMatchesFresh() {
+        final String dir = System.getenv("SHOGIO_TEST_SAVEDMODEL");
+        final String old = System.getProperty(TFLiteManagerLinux.MERGE_PROPERTY);
+        System.setProperty(TFLiteManagerLinux.MERGE_PROPERTY, "true");
+        try (TFLiteManagerLinux merged = new TFLiteManagerLinux(dir)) {
+            List<Table> all = positions();
+            // 256 にまとめる大きさで 250 → 130 と減らし、16 にまとめる大きさで 16 → 3 と減らす
+            for (int[] range : new int[][] {{0, 250}, {300, 430}, {0, 16}, {500, 503}, {0, 250}}) {
+                List<Table> tables = all.subList(range[0], range[1]);
+                Float[] expected = manager.runCompiledModelBatch(tables);
+                Float[] actual = merged.runCompiledModelBatch(tables);
+                for (int i = 0; i < tables.size(); i++) {
+                    Assert.assertNotNull(actual[i]);
+                    Assert.assertEquals("range=" + range[0] + " i=" + i, expected[i], actual[i], 1e-5f);
+                }
+            }
+        } finally {
+            if (old == null) {
+                System.clearProperty(TFLiteManagerLinux.MERGE_PROPERTY);
+            } else {
+                System.setProperty(TFLiteManagerLinux.MERGE_PROPERTY, old);
+            }
+        }
+    }
 }

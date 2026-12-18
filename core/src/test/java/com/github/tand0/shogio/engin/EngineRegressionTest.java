@@ -12,6 +12,8 @@ import java.util.HashSet;
  * 高速化の回帰テスト。
  * 期待値は高速化前のコードで採取したもの。探索結果 (指し手・評価値・表示件数) が
  * 変わっていないことを確認する。
+ * ただし EngineExplorerMinMax の期待値 (MINMAX_EXPECTED, MINMAX_RANDOM_EXPECTED) は、置換表を入れた後のコードで
+ * 採取し直したもの (前の最善手を先に読むので、maxSon で絞る手が変わり、結果も変わる)。
  */
 public class EngineRegressionTest {
 
@@ -84,10 +86,10 @@ public class EngineRegressionTest {
 
     /** {指し手列, 期待する指し手, 期待する評価値, 表示件数} */
     private static final Object[][] MINMAX_EXPECTED = {
-            {new String[]{}, "+2726FU", 0.08126955f, 10},
+            {new String[]{}, "+2726FU", 0.063309684f, 10},
             {new String[]{"+7776FU"}, "-3334FU", 0.7676051f, 9},
-            {new String[]{"+7776FU", "-3334FU"}, "+2838HI", 0.14540322f, 13},
-            {new String[]{"+7776FU", "-3334FU", "+2726FU", "-8384FU"}, "+8822UM", 0.33839932f, 10},
+            {new String[]{"+7776FU", "-3334FU"}, "+2848HI", 0.31377128f, 11},
+            {new String[]{"+7776FU", "-3334FU", "+2726FU", "-8384FU"}, "+8822UM", 0.33839932f, 9},
     };
 
     @Test
@@ -109,10 +111,10 @@ public class EngineRegressionTest {
 
     /** {シード, 期待する指し手, 期待する評価値, 表示件数} */
     private static final Object[][] MINMAX_RANDOM_EXPECTED = {
-            {1, "+3433TO", 0.73330283f, 12},
-            {2, "+9796FU", 0.63042647f, 13},
-            {3, "+6564FU", 0.8564431f, 14},
-            {4, "+5766KI", 0.77328146f, 12},
+            {1, "+3433TO", 0.73330283f, 10},
+            {2, "+9796FU", 0.63042647f, 14},
+            {3, "+6564FU", 0.8564431f, 13},
+            {4, "+8786FU", 0.7593347f, 16},
     };
 
     @Test

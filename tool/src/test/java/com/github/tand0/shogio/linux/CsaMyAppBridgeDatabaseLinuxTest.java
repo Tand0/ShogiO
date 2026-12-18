@@ -11,7 +11,7 @@ import java.sql.DriverManager;
 import java.sql.Statement;
 
 /** MainDatabaseLinux のテスト */
-public class MainDatabaseLinuxTest {
+public class CsaMyAppBridgeDatabaseLinuxTest {
 
     /** テスト用の一時フォルダ */
     @Rule

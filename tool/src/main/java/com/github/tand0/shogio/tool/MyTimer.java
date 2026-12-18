@@ -77,11 +77,16 @@ public class MyTimer {
                 max  = excluded.max
                 WHERE excluded.turn < turn;""";
 
-    /** データベースをアタッチする (加算の仕方は INSERT_SQL と同じ) */
+    /** データベースをアタッチする (加算の仕方は INSERT_SQL と同じ)。
+     * 主キーの順に並べてから書き込む。ばらばらの順に書き込むと、B-tree のあちこちのページを読み書きして、とても遅い。
+     * NOT INDEXED は、並べ替えの代わりに読み込む側の索引をたどる (表をランダムに読む) のを防ぐため。
+     * rowid も並べ替えに入れて、同じ局面が何回も出てくる表 (DBBase の作業用の表) でも、入れた順番に処理する
+     */
     public static final String ATTACH_DATABASE = """
         INSERT INTO mytable (key1, key2, key3, key4, win, los)
-            SELECT key1, key2, key3, key4, win, los FROM a.mytable
+            SELECT key1, key2, key3, key4, win, los FROM a.mytable NOT INDEXED
                 WHERE true
+                ORDER BY key1, key2, key3, key4, rowid
                 ON CONFLICT(key1, key2, key3, key4)
                 DO UPDATE SET
                     win = CASE
@@ -95,11 +100,12 @@ public class MyTimer {
                         ELSE mytable.los + excluded.los
                     END;""";
 
-    /** データベースをアタッチする */
+    /** データベースをアタッチする (並べ替えの理由は ATTACH_DATABASE と同じ) */
     public static final String ATTACH_TURN_DATABASE = """
         INSERT INTO turntable (key1, key2, key3, key4, turn, max)
-            SELECT key1, key2, key3, key4, turn, max FROM a.turntable
+            SELECT key1, key2, key3, key4, turn, max FROM a.turntable NOT INDEXED
                 WHERE true
+                ORDER BY key1, key2, key3, key4, rowid
                 ON CONFLICT(key1, key2, key3, key4)
                 DO UPDATE SET
                     turn = excluded.turn,

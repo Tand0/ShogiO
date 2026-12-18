@@ -425,7 +425,7 @@ public final class CsaUsiBridge {
      * @throws IOException エンジンかサーバとやり取りできない場合
      * @throws InterruptedException 割り込まれた場合
      */
-    public static void main(String[] arg) throws IOException, InterruptedException {
+    static void main(String[] arg) throws IOException, InterruptedException {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
         CsaUsiBridge bridge = new CsaUsiBridge();
         bridge.parseArgs(arg);

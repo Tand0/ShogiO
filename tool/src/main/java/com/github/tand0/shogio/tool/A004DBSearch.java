@@ -55,7 +55,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *     CPU 16 スレッドで 深さ 1 は約 6 局面/秒、深さ 2 は約 0.9 局面/秒)</li>
  * <li>son=静かな手 (駒を取らない・王手でない手) を読む数 (標準: 10)</li>
  * <li>factory=1 局面の探索で作る局面数の上限 (標準: 20000)</li>
- * <li>threads=スレッド数 (標準: GPU 版は 64、CPU 版は CPU 数の半分。GPU 版はスレッドが多いほど
+ * <li>threads=スレッド数 (標準: GPU 版は 256、CPU 版は CPU 数の半分。GPU 版はスレッドが多いほど
  *     1 回の推論にまとまる局面が増えて速い)</li>
  * <li>model=SavedModel のフォルダ (標準: config.properties の app.model.dir の下の model_saved_model)</li>
  * </ul>
@@ -90,8 +90,8 @@ public class A004DBSearch extends MyTimer {
             + " WHERE (0 < m.win) AND (0 < m.los) ORDER BY RANDOM();";
 
     /** GPU 版のスレッド数の標準 (スレッドが多いほど 1 回の推論にまとまる局面が増える。
-     * 計測用の 966 局面で 11 スレッド 12 秒、44 スレッド 8 秒、128 スレッド 7 秒) */
-    static final int GPU_THREADS = 64;
+     * 計測用の 15,000 局面で 64 スレッド 62 秒、128 スレッド 50 秒、256 スレッド 45 秒) */
+    static final int GPU_THREADS = 256;
 
     /** 何局面ごとに commit するか */
     private static final int COMMIT_INTERVAL = 1000;
@@ -110,7 +110,7 @@ public class A004DBSearch extends MyTimer {
 
     /** 探索値の DB に入れる局面数の上限 (0 は全部)。
      * 作りかけの DB の続きから探索する場合は、保存済みの局面も含めた数 */
-    private long limit = 1000000;
+    private long limit = 3000000;
 
     /** 読みの深さ */
     private int depth = 1;
@@ -369,6 +369,10 @@ public class A004DBSearch extends MyTimer {
         engine.maxLevel(depth);
         engine.maxSon(son);
         engine.maxTableFactory(factory);
+        // 推論の結果を局面をまたいで残すキャッシュは、1 エンジンで数十 MB になる。
+        // スレッドごとにエンジンを作る (GPU 版は 256) と Java heap space で止まるので使わない
+        // (局面はランダムな順番に読むので、残しても役に立たない。探索値は変わらない)
+        engine.maxEvalCache(0);
         return engine;
     }
 
@@ -486,7 +490,7 @@ public class A004DBSearch extends MyTimer {
                         total = rs.next() ? rs.getLong("total_count") : 0;
                     }
                     final long target = Math.max(0, total - done.size());
-                    setCountMax((limit <= 0) ? target : Math.min(Math.max(0, limit - done.size()), target));
+                    setCountMax((limit <= 0) ? target : Math.clamp(limit - done.size(), 0, target));
                     searchAll(stRead, tenso, done);
                     synchronized (this) {
                         ps.executeBatch();
@@ -536,7 +540,8 @@ public class A004DBSearch extends MyTimer {
         long submitted = 0;
         // try-with-resources にして、割り込まれた場合も close() でワーカーを止めて終了を待つ
         try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
-            System.out.println(getTime(System.currentTimeMillis()) + "局面の読み出し (ORDER BY RANDOM) 開始");
+            System.out.println(
+                    getTime(System.currentTimeMillis()) + "局面の読み出し (ORDER BY RANDOM) start");
             try (ResultSet rs = stRead.executeQuery(SELECT_TARGET_SQL)) {
                 boolean first = true;
                 while (rs.next() && (workerError == null)) {

@@ -1,8 +1,8 @@
 #!/bin/bash
-# com.github.tand0.shogio.linux.Main (エミュレータの代わりに将棋を指すプログラム) を WSL で動かす。
+# com.github.tand0.shogio.linux.CsaMyAppBridge (エミュレータの代わりに将棋を指すプログラム) を WSL で動かす。
 # TensorFlow Java の Windows 用ネイティブが無いので、WSL で動かす。
 # 事前に gradlew :tool:jar :tool:copyRuntimeLibs で jar を作っておくこと。
-# 接続先は Main.java に書いてある localhost:4081 (WSL の networkingMode=mirrored が前提)。
+# 接続先は CsaMyAppBridge.java に書いてある localhost:4081 (WSL の networkingMode=mirrored が前提)。
 set -e
 cd "$(dirname "$0")/../.."
 JAVA_OPTS=${JAVA_OPTS:-"-Xmx4g"}
@@ -17,4 +17,4 @@ else
     echo "CPU 版の TensorFlow で推論します"
 fi
 exec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow ${JAVA_OPTS} -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" \
-    com.github.tand0.shogio.linux.Main "$@"
+    com.github.tand0.shogio.linux.CsaMyAppBridge "$@"

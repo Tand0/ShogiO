@@ -13,13 +13,14 @@ import org.tensorflow.SessionFunction;
 import org.tensorflow.Signature;
 import org.tensorflow.Tensor;
 import org.tensorflow.ndarray.Shape;
-import org.tensorflow.ndarray.buffer.DataBuffers;
+import org.tensorflow.ndarray.buffer.FloatDataBuffer;
 import org.tensorflow.proto.ConfigProto;
 import org.tensorflow.types.TFloat32;
 
 import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -279,17 +280,89 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
      * @return モデルの出力 (手番側の勝率)
      */
     private float[] runModel(SessionFunction f, List<Table> tables, int start, int count) {
-        final InputGen gen = inputGen.get();
         // 局面数を決まった大きさに切り上げ、余りは 0 (空の入力) で埋める。余りの出力は使わない
         final int padded = paddedBatch(count);
-        final float[] input = new float[padded * InputGen.INPUT_SIZE];
+        if (merger == null) {
+            // CPU 版は複数のスレッドが同時に呼ぶので、入力の Tensor は毎回作る
+            try (TFloat32 inputTensor = newInputTensor(padded)) {
+                fillInput(inputTensor, tables, start, count, 0, padded);
+                return callModel(f, inputTensor, count);
+            }
+        }
+        // GPU 版は BatchMerger が 1 度に 1 つしか呼ばないので、大きさごとの Tensor を使い回す
+        final CachedInput cached = inputCache.computeIfAbsent(padded, p -> new CachedInput(newInputTensor(p)));
+        // 前回より局面が少ない場合は、前回の局面が残っている所だけを 0 に戻す
+        fillInput(cached.tensor, tables, start, count, Math.min(cached.filled, padded), padded);
+        cached.filled = count;
+        return callModel(f, cached.tensor, count);
+    }
+
+    /** 使い回す入力の Tensor (GPU 版。BatchMerger の計算する役だけが使う) */
+    private static final class CachedInput {
+        /** 入力の Tensor */
+        final TFloat32 tensor;
+        /** 局面を書き込んだ数 (これより後ろは 0) */
+        int filled;
+
+        /** コンストラクタ
+         * @param tensor 入力の Tensor (全部 0 にしてあること)
+         */
+        CachedInput(TFloat32 tensor) {
+            this.tensor = tensor;
+            this.filled = 0;
+        }
+    }
+
+    /** 局面数ごとの、使い回す入力の Tensor (GPU 版だけ使う。close() で解放する) */
+    private final Map<Integer, CachedInput> inputCache = new HashMap<>();
+
+    /** 1 局面分の 0 (入力の余りを 0 に戻すのに使う) */
+    private static final float[] ZERO_INPUT = new float[InputGen.INPUT_SIZE];
+
+    /** 入力の Tensor を作り、全部 0 にする
+     * (以前は Java の配列に入力を作ってから Tensor にコピーしていたが、配列の確保とコピーに時間がかかるので、
+     * Tensor に直接書き込む。Tensor を作った直後の中身は決まっていないので、0 で埋める)
+     * @param padded 局面数
+     * @return 入力の Tensor
+     */
+    private static TFloat32 newInputTensor(int padded) {
+        final TFloat32 tensor = TFloat32.tensorOf(
+                Shape.of(padded, TableDefine.B_MAX, TableDefine.B_MAX, InputGen.MAX_CHANNEL));
+        final FloatDataBuffer data = tensor.asRawTensor().data().asFloats();
+        for (int j = 0; j < padded; j++) {
+            data.offset((long) j * InputGen.INPUT_SIZE).write(ZERO_INPUT);
+        }
+        return tensor;
+    }
+
+    /** 局面を入力の Tensor に書き込む (InputGen の結果を直接書き込む)
+     * @param tensor 入力の Tensor
+     * @param tables 局面テーブルのリスト
+     * @param start 書き込む最初の局面の位置
+     * @param count 書き込む局面の数
+     * @param dirty 0 以外が残っている局面の数 (count からここまでを 0 に戻す)
+     * @param padded Tensor の局面数
+     */
+    private void fillInput(TFloat32 tensor, List<Table> tables, int start, int count, int dirty, int padded) {
+        final InputGen gen = inputGen.get();
+        final FloatDataBuffer data = tensor.asRawTensor().data().asFloats();
         for (int j = 0; j < count; j++) {
             gen.updateTable(tables.get(start + j));
-            System.arraycopy(gen.getInput(), 0, input, j * InputGen.INPUT_SIZE, InputGen.INPUT_SIZE);
+            data.offset((long) j * InputGen.INPUT_SIZE).write(gen.getInput());
         }
-        final Shape shape = Shape.of(padded, TableDefine.B_MAX, TableDefine.B_MAX, InputGen.MAX_CHANNEL);
-        try (TFloat32 inputTensor = TFloat32.tensorOf(shape, DataBuffers.of(input, true, false));
-             Result result = f.call(Map.of(inputName, inputTensor))) {
+        for (int j = count; j < Math.min(dirty, padded); j++) {
+            data.offset((long) j * InputGen.INPUT_SIZE).write(ZERO_INPUT);
+        }
+    }
+
+    /** 入力の Tensor でモデルを呼ぶ
+     * @param f 推論に使うシグネチャの関数
+     * @param inputTensor 入力の Tensor (閉じない)
+     * @param count 出力を取り出す局面の数
+     * @return モデルの出力 (手番側の勝率)
+     */
+    private float[] callModel(SessionFunction f, TFloat32 inputTensor, int count) {
+        try (Result result = f.call(Map.of(inputName, inputTensor))) {
             // 出力の Tensor は Result が持っていて、Result の close() で一緒に解放される。
             // ここで try-with-resources にすると二重に解放するので、閉じない
             //noinspection resource
@@ -304,10 +377,14 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         }
     }
 
-    /** モデルを解放する */
+    /** モデルと、使い回している入力の Tensor を解放する (推論が全部終わってから呼ぶこと) */
     @Override
     public synchronized void close() {
         this.function = null;
+        for (CachedInput cached : inputCache.values()) {
+            cached.tensor.close();
+        }
+        inputCache.clear();
         if (model == null) {
             return;
         }

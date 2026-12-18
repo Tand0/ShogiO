@@ -16,6 +16,70 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
     /** 子局面のキャッシュ (探索エンジンの高速化用。生成順のまま保持する) */
     public MinMaxEvalTable[] childCache = null;
 
+    /** 置換表: 値が無い */
+    public static final byte TT_NONE = 0;
+
+    /** 置換表: ttValue は正確な値 */
+    public static final byte TT_EXACT = 1;
+
+    /** 置換表: 本当の値は ttValue 以上 (β 以上で打ち切った) */
+    public static final byte TT_LOWER = 2;
+
+    /** 置換表: 本当の値は ttValue 以下 (α 以下だった) */
+    public static final byte TT_UPPER = 3;
+
+    /** 置換表: 読んだ値の種類 (TT_NONE, TT_EXACT, TT_LOWER, TT_UPPER) */
+    private byte ttBound = TT_NONE;
+
+    /** 置換表: 値を求めたときの残りの読み深さ (0 は静止探索だけ) */
+    private byte ttDepth = 0;
+
+    /** 置換表: 読んだ値 (先手勝率) */
+    private float ttValue = 0f;
+
+    /** 置換表: この局面で前に一番良かった手 (無ければ null)。次に読むとき最初に読む */
+    public MinMaxEvalTable ttBest = null;
+
+    /**
+     * 置換表に読んだ値を入れる。読みを途中で打ち切った値は入れないこと
+     * @param depth 残りの読み深さ
+     * @param value 読んだ値
+     * @param alpha 読み始めたときの α 値
+     * @param beta 読み始めたときの β 値
+     */
+    public void storeTt(int depth, float value, float alpha, float beta) {
+        this.ttDepth = (byte) depth;
+        this.ttValue = value;
+        this.ttBound = (value <= alpha) ? TT_UPPER : (beta <= value) ? TT_LOWER : TT_EXACT;
+    }
+
+    /**
+     * 置換表の値を、読み直す代わりに使えるか
+     * @param depth 残りの読み深さ
+     * @param alpha α 値
+     * @param beta β 値
+     * @return true: ttValue() をそのまま探索の結果にして良い
+     */
+    public boolean canUseTt(int depth, float alpha, float beta) {
+        if (this.ttDepth != depth) {
+            return false;
+        }
+        return switch (this.ttBound) {
+            case TT_EXACT -> true;
+            case TT_LOWER -> beta <= this.ttValue;
+            case TT_UPPER -> this.ttValue <= alpha;
+            default -> false;
+        };
+    }
+
+    /**
+     * 置換表の値の取得
+     * @return 読んだ値 (先手勝率)
+     */
+    public float ttValue() {
+        return this.ttValue;
+    }
+
     /**
      * コンストラクタ
      * @param table 局面テーブル

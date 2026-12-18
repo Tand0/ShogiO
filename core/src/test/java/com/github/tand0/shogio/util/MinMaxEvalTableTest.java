@@ -95,4 +95,25 @@ public class MinMaxEvalTableTest {
         });
         Assert.assertEquals(GOLDEN_MINMAX, actual);
     }
+
+    /** 置換表: 同じ深さで、窓に対して意味のある値だけ使える */
+    @Test
+    public void testTt() {
+        MinMaxEvalTable t = new MinMaxEvalTable(new Table(null, 0), 0.5f, 0);
+        Assert.assertFalse("何も入れていない", t.canUseTt(0, 0f, 1f));
+        //
+        t.storeTt(3, 0.5f, 0.2f, 0.8f); // 窓の中: 正確な値
+        Assert.assertTrue(t.canUseTt(3, 0.6f, 0.7f));
+        Assert.assertEquals(0.5f, t.ttValue(), 0f);
+        Assert.assertFalse("深さが違う", t.canUseTt(2, 0.2f, 0.8f));
+        Assert.assertFalse("深さが違う", t.canUseTt(4, 0.2f, 0.8f));
+        //
+        t.storeTt(3, 0.8f, 0.2f, 0.8f); // β 以上: 下限
+        Assert.assertTrue(t.canUseTt(3, 0.2f, 0.7f));
+        Assert.assertFalse(t.canUseTt(3, 0.2f, 0.9f));
+        //
+        t.storeTt(3, 0.2f, 0.2f, 0.8f); // α 以下: 上限
+        Assert.assertTrue(t.canUseTt(3, 0.3f, 0.8f));
+        Assert.assertFalse(t.canUseTt(3, 0.1f, 0.8f));
+    }
 }

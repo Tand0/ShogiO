@@ -186,7 +186,7 @@ public class B000All {
      * @throws IOException IO Exception
      * @throws InterruptedException 割り込まれた場合
      */
-    public static void main(String[] arg) throws SQLException, IOException, InterruptedException {
+    static void main(String[] arg) throws SQLException, IOException, InterruptedException {
         System.setOut(
                 new PrintStream(
                         new FileOutputStream(FileDescriptor.out),

@@ -312,6 +312,51 @@ public abstract class DBBase extends MyTimer {
         }
     }
 
+    /** 並べ替え用の作業用の表 (mytable と同じ列。索引は無い) */
+    private static final String STAGE_TABLE = "temp.mytable_stage";
+
+    /** 並べ替え用の作業用の表 (turntable と同じ列。索引は無い) */
+    private static final String STAGE_TURN_TABLE = "temp.turntable_stage";
+
+    /**
+     * 主キーの順に並べ替えてから保存先に書き込むなら true を返す。
+     * 保存する件数が多く、キーの順番がばらばらになるクラス (A003DBDivide) は true を返すように上書きする。
+     * @return true: 作業用の表に入れてから、並べ替えて書き込む、false: 保存先に直接書き込む
+     */
+    protected boolean useSortedWrite() {
+        return false;
+    }
+
+    /**
+     * 並べ替え用の作業用の表を作る (一時 DB に作るので、接続を閉じると消える)
+     * @param stmt 保存先のステートメント
+     * @throws SQLException SQL Exception
+     */
+    static void createStageTables(Statement stmt) throws SQLException {
+        stmt.execute("CREATE TEMP TABLE mytable_stage (key1 INTEGER, key2 INTEGER, key3 INTEGER, key4 INTEGER,"
+                + " win INTEGER, los INTEGER);");
+        stmt.execute("CREATE TEMP TABLE turntable_stage (key1 INTEGER, key2 INTEGER, key3 INTEGER, key4 INTEGER,"
+                + " turn INTEGER, max INTEGER);");
+    }
+
+    /**
+     * 作業用の表の中身を、主キーの順に並べて保存先に書き込む。
+     * 同じ局面の加算の仕方は INSERT_SQL、INSERT_TURN_SQL と同じ (結果は直接書き込んだ場合と変わらない)
+     * @param conn 保存先のコネクション (自動コミットなし)
+     * @throws SQLException SQL Exception
+     */
+    void writeSorted(Connection conn) throws SQLException {
+        try (Statement stmt = conn.createStatement()) {
+            System.out.println(getTime(System.currentTimeMillis()) + "並べ替えて書き込み開始 mytable");
+            stmt.executeUpdate(ATTACH_DATABASE.replace("a.mytable", STAGE_TABLE));
+            conn.commit();  // WAL が大きくなりすぎないように、表ごとにコミットする
+            System.out.println(getTime(System.currentTimeMillis()) + "並べ替えて書き込み開始 turntable");
+            stmt.executeUpdate(ATTACH_TURN_DATABASE.replace("a.turntable", STAGE_TURN_TABLE));
+            conn.commit();
+            System.out.println(getTime(System.currentTimeMillis()) + "並べ替えて書き込み終了");
+        }
+    }
+
     /**
      * 表に存在する子供を抽出する
      * @param stmtTarget ターゲットとなる DB
@@ -331,6 +376,7 @@ public abstract class DBBase extends MyTimer {
             //
             // 処理数
             long countNow = 0;
+            final boolean sorted = useSortedWrite();
             try (Statement stmtSave = connSave.createStatement()) {
                 //
                 //
@@ -339,11 +385,17 @@ public abstract class DBBase extends MyTimer {
                 // テーブルがなければ生成する
                 System.out.println("create start f=" + saveDb);
                 this.createSQL(stmtSave);
+                if (sorted) {
+                    createStageTables(stmtSave);
+                }
                 System.out.println("create end f=" + saveDb);
             }
 
-            try (PreparedStatement ps1 = connSave.prepareStatement(INSERT_SQL);
-                 PreparedStatement ps2 = connSave.prepareStatement(INSERT_TURN_SQL)) {
+            final String insertStage = " VALUES (?, ?, ?, ?, ?, ?);";
+            try (PreparedStatement ps1 = connSave.prepareStatement(
+                         sorted ? "INSERT INTO " + STAGE_TABLE + insertStage : INSERT_SQL);
+                 PreparedStatement ps2 = connSave.prepareStatement(
+                         sorted ? "INSERT INTO " + STAGE_TURN_TABLE + insertStage : INSERT_TURN_SQL)) {
                 //
                 // 初めから削ったDBで処理しているので where はいらない
                 final String selectSql = getSelectSql();
@@ -382,6 +434,9 @@ public abstract class DBBase extends MyTimer {
                 }
             } finally {
                 connSave.commit();
+            }
+            if (sorted) {
+                writeSorted(connSave);
             }
         }
         //

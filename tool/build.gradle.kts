@@ -2,8 +2,10 @@ plugins {
     java
 }
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    // Gradle は JDK 21 で動くので、コンパイルと実行に使う JDK をここで指定する
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
 }
 // WSL で tool.jar を動かすために、実行に必要なライブラリを build/libs/lib にコピーする
 // (core.jar も runtimeClasspath に入るので一緒にコピーされる。
@@ -24,9 +26,21 @@ val toolJavaHome: Provider<String> = javaToolchains
     .launcherFor(java.toolchain)
     .map { it.metadata.installationPath.asFile.absolutePath }
     .orElse(providers.systemProperty("java.home"))
+// Android Studio の「main() の実行」は、IDE の JDK (21) の java.exe を executable に直接指定する。
+// クラスは JDK 25 でコンパイルするので、そのままだと UnsupportedClassVersionError で止まる。
+// そこで実行の直前に、toolchain の JDK 25 の java に差し替える
+val toolLauncher: Provider<JavaLauncher> = javaToolchains.launcherFor(java.toolchain)
 tasks.withType<JavaExec>().configureEach {
     val javaHome = toolJavaHome
-    doFirst { (this as JavaExec).environment("JAVA_HOME", javaHome.get()) }
+    val launcher = toolLauncher
+    // javaLauncher は明示しておかないと、IDE が指定した executable (JDK 21) から決まってしまう
+    javaLauncher.set(launcher)
+    doFirst {
+        val task = this as JavaExec
+        task.environment("JAVA_HOME", javaHome.get())
+        // executable と javaLauncher が違うと Gradle が止まるので、executable も合わせる
+        task.executable(launcher.get().executablePath.asFile.absolutePath)
+    }
 }
 tasks.withType<Test>().configureEach {
     val javaHome = toolJavaHome

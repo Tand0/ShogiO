@@ -7,7 +7,6 @@ import com.github.tand0.shogio.util.TableKey;
 
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry;
 import org.apache.commons.compress.archivers.sevenz.SevenZFile;
-import org.sqlite.SQLiteConfig;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -348,15 +347,9 @@ public class A001DBCreate extends MyTimer {
         deleteTempDb(tempDb);
         System.out.println(dbFile.getAbsoluteFile());
         String url = "jdbc:sqlite:" + tempDb.getAbsolutePath();
-        SQLiteConfig config = new SQLiteConfig();
-        // WAL モードにする // ディスクへの書き込みを高速化
-        config.setJournalMode(SQLiteConfig.JournalMode.WAL);
-        // OSのディスク書き込み完了を待たずに、次の処理へ進む
-        config.setSynchronous(SQLiteConfig.SynchronousMode.OFF);
-        // 一時的な作業データを、ディスクではなくメモリ（RAM）上で処理する
-        config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+        // 並べ替えの作業データは数 GB になるので、メモリではなく一時ファイルに置く (bulkWriteConfig の既定)
         try (Connection conn = DriverManager.getConnection(url,
-                config.toProperties())) {
+                DBBase.bulkWriteConfig().toProperties())) {
             conn.setAutoCommit(false);
             try (Statement stmt = conn.createStatement()) {
                 this.createSQL(stmt);

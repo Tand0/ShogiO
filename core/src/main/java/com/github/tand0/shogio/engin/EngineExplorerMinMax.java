@@ -40,8 +40,29 @@ public class EngineExplorerMinMax extends Engine {
     /** 工場 (評価済みの局面テーブルのキャッシュ) */
     private final HashMap<Table, MinMaxEvalTable> factory = new HashMap<>();
 
-    /** 推論の結果 (静的評価値) を、手をまたいで残しておく数の上限 */
-    private static final int MAX_EVAL_CACHE = 200_000;
+    /** 推論の結果 (静的評価値) を、手をまたいで残しておく数の上限 (標準) */
+    public static final int MAX_EVAL_CACHE = 200_000;
+
+    /** 推論の結果を、手をまたいで残しておく数の上限 (0 は残さない) */
+    private int maxEvalCache = MAX_EVAL_CACHE;
+
+    /** 推論の結果を手をまたいで残しておく数の上限 の設定。
+     * 1 エンジンで数十 MB になるので、エンジンをたくさん作る場合 (A004DBSearch など) は小さくすること
+     * @param maxEvalCache 上限 (0 以下は残さない)
+     */
+    public void maxEvalCache(int maxEvalCache) {
+        this.maxEvalCache = Math.max(0, maxEvalCache);
+        if (this.maxEvalCache == 0) {
+            evalCache.clear();
+        }
+    }
+
+    /** 推論の結果を手をまたいで残しておく数の上限 の取得
+     * @return 上限 (0 は残さない)
+     */
+    public int maxEvalCache() {
+        return this.maxEvalCache;
+    }
 
     /** 先読みで、相手の応手ごとに自分の手番の探索をしておく手の数 */
     private static final int PONDER_MOVES = 3;
@@ -63,7 +84,7 @@ public class EngineExplorerMinMax extends Engine {
     private final LinkedHashMap<Table, Float> evalCache = new LinkedHashMap<>(1024, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Table, Float> eldest) {
-            return MAX_EVAL_CACHE < size();
+            return maxEvalCache < size();
         }
     };
 
@@ -226,6 +247,7 @@ public class EngineExplorerMinMax extends Engine {
         pendingList.clear();
         refreshBadTables();
         //
+        pastMyTables = pastMyTables(r.addTableList());  // 往復の判定に使う、自分の手番だった局面
         MinMaxEvalTable root =
                 new MinMaxEvalTable(table.table, 0.5f, r.turn());
         factory.put(root.table, root);
@@ -357,6 +379,84 @@ public class EngineExplorerMinMax extends Engine {
         return null;
     }
 
+    /** 駒を、少し前にいたマスへ戻す手 (同じ駒の往復) の罰点 (勝率で 3%) */
+    static final float UNDO_PENALTY = 0.03f;
+
+    /** 往復とみなす範囲 (自分の手の数)。この手数の間にいたマスへ戻る手に罰点を付ける */
+    static final int UNDO_WINDOW = 8;
+
+    /** 往復の判定に使う、自分の手番だった局面 (2 手前、4 手前、…、UNDO_WINDOW 手分) */
+    private List<Table> pastMyTables = List.of();
+
+    /**
+     * 対局の履歴から、自分の手番だった局面を新しい順に取り出す (2 手前から UNDO_WINDOW 手分)
+     * @param history 対局の履歴 (最後が今の局面)
+     * @return 自分の手番だった局面 (履歴が足りなければ、ある分だけ)
+     */
+    static List<Table> pastMyTables(List<? extends AbstractTable> history) {
+        final List<Table> list = new ArrayList<>(UNDO_WINDOW);
+        for (int i = 1; i <= UNDO_WINDOW; i++) {
+            final int index = history.size() - 1 - 2 * i;  // 最後 (size - 1) から 2i 手前
+            if (index < 0) {
+                break;
+            }
+            list.add(history.get(index).table);
+        }
+        return list;
+    }
+
+    /**
+     * 駒を少し前にいたマスへ戻す手 (同じ駒の往復) なら、評価値に罰点を付ける
+     * @param root 指す前の局面 (ルート局面)
+     * @param child 指した後の局面
+     * @param score 読んだ評価値 (先手の勝率。詰みは ±10)
+     * @param orNode true: 先手が指した
+     * @return 罰点を付けた評価値
+     */
+    float penalizeUndo(Table root, Table child, float score, boolean orNode) {
+        if ((score <= MIN_VALUE) || (MAX_VALUE <= score)) {
+            return score;  // 詰みの値はそのまま
+        }
+        if (!isReturnMove(root, child, pastMyTables, orNode ? 0 : 1)) {
+            return score;
+        }
+        return orNode ? (score - UNDO_PENALTY) : (score + UNDO_PENALTY);
+    }
+
+    /**
+     * 駒を少し前にいたマスへ戻す手か。
+     * 動かした先のマスに、自分の手番だった少し前の局面で同じ駒 (種類と成り) がいて、
+     * 今の局面ではそこを離れているなら、往復 (その間の手が無駄になった手損) とみなす。
+     * 駒を取る手と打つ手、後ろに下がれない駒 (成っていない歩、香、桂) の手は、往復ではないので対象にしない
+     * @param root 指す前の局面
+     * @param child 指した後の局面
+     * @param past 自分の手番だった少し前の局面
+     * @param side 指した側 (0: 先手、1: 後手)
+     * @return 往復なら true
+     */
+    static boolean isReturnMove(Table root, Table child, List<Table> past, int side) {
+        if (past.isEmpty() || (root.getTegomaNum(side) != child.getTegomaNum(side))) {
+            return false;  // 駒を取った (持ち駒が増えた) か、打った (減った)
+        }
+        // 動かした先のマス: 指した後に自分の駒があり、指す前とは違うマス
+        for (int pos = 0; pos < TableDefine.B_MAX * TableDefine.B_MAX; pos++) {
+            final byte koma = child.getKoma(pos);
+            if ((koma == TableDefine.pNull) || (Table.isSideKoma(koma) != side) || (koma == root.getKoma(pos))) {
+                continue;
+            }
+            if (Table.getKomaNari(koma) <= TableDefine.pN) {
+                return false;  // 歩、香、桂は後ろに下がれないので戻れない (同じマスに来たのは別の駒)
+            }
+            for (Table p : past) {
+                if (p.getKoma(pos) == koma) {
+                    return true;  // 少し前にこのマスにいた駒が戻ってきた
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
     /**
      * αβ狩りをする
      * @param table 探索する局面の評価テーブル
@@ -381,8 +481,17 @@ public class EngineExplorerMinMax extends Engine {
             // ダメなテーブルは展開せず、指した側にとって最悪の値を返す (ルートは対象外)
             return table.staticEval;
         }
+        // 置換表: 同じ局面を同じ深さで読んであれば、その値を使う。
+        // ルートは最善手を選び直す (往復の罰点も付く) ので、必ず読む
+        if ((isFirst == null) && table.canUseTt(depth, alpha, beta)) {
+            return table.ttValue();
+        }
         if (depth <= 0) {  // 深さ制限: 駒の取り合いだけ読み切る
-            return quiesce(table, baseLevel, alpha, beta, MAX_QUIESCE_DEPTH);
+            final float q = quiesce(table, baseLevel, alpha, beta, MAX_QUIESCE_DEPTH);
+            if (!this.isAborted()) {  // 途中で止まった値は残さない
+                table.storeTt(0, q, alpha, beta);
+            }
+            return q;
         }
         if (maxTableFactory() <= factory.size()) {  // サイズ制限
             return table.staticEval;
@@ -417,9 +526,13 @@ public class EngineExplorerMinMax extends Engine {
             return orNode ? EngineExplorerMinMax.MAX_VALUE : EngineExplorerMinMax.MIN_VALUE;
         }
         Arrays.sort(children); // 評価値でソート (安定ソート)
+        moveToFront(children, table.ttBest); // 前に一番良かった手から読む
         MinMaxEvalTable[] minMaxList = children;
         //
+        final float startAlpha = alpha;  // 置換表に入れる値の種類を決めるのに使う
+        final float startBeta = beta;
         float value = lowValue;
+        MinMaxEvalTable best = null;
         int quietNum = 0;
         for (MinMaxEvalTable forTable : minMaxList) {
             // 幅チェック: 駒を取る手と王手は幅に関係なく必ず読む
@@ -432,6 +545,9 @@ public class EngineExplorerMinMax extends Engine {
             float score = alphaBeta(
                     forTable, baseLevel + 1, depth - 1,
                     alpha, beta, null, displayList);
+            if (isFirst != null) {
+                score = penalizeUndo(table.table, forTable.table, score, orNode);  // 駒の往復は少し悪く見る
+            }
             if (this.isAborted()) {
                 // 途中で止まった読みの値は信用できないので使わない
                 // (ただし、まだ１手も無いなら何もないよりは良いので採用する)
@@ -442,6 +558,9 @@ public class EngineExplorerMinMax extends Engine {
             }
             forTable.eval = score;  // 次の深さで良い手から読むための並び替え用
             checkNoChange(forTable, score, baseLevel, isFirst, orNode, displayList);
+            if (orNode ? (value < score) : (score < value)) {
+                best = forTable;
+            }
             if (orNode) { // orノード
                 value = Math.max(value, score);
                 alpha = Math.max(alpha, value);
@@ -453,7 +572,32 @@ public class EngineExplorerMinMax extends Engine {
                 break;
             }
         }
+        // 手番側から見て窓に届かなかったときは、どの手が良いか分からないので、前の最善手を残す
+        if ((best != null) && (orNode ? (startAlpha < value) : (value < startBeta))) {
+            table.ttBest = best;
+        }
+        if (isFirst == null) {  // ルートの値は往復の罰点が入っているので残さない
+            table.storeTt(depth, value, startAlpha, startBeta);
+        }
         return value;
+    }
+
+    /**
+     * 指定した手を先頭に動かす (ほかの手の順番は変えない)
+     * @param children 子局面の配列
+     * @param first 先頭にする手 (null や、配列に無い場合は何もしない)
+     */
+    private static void moveToFront(MinMaxEvalTable[] children, MinMaxEvalTable first) {
+        if (first == null) {
+            return;
+        }
+        for (int i = 0; i < children.length; i++) {
+            if (children[i] == first) {
+                System.arraycopy(children, 0, children, 1, i);
+                children[0] = first;
+                return;
+            }
+        }
     }
 
     /**
@@ -631,7 +775,9 @@ public class EngineExplorerMinMax extends Engine {
             if (result != null && (!Float.isNaN(result))) {
                 pendingList.get(i).eval = result;
                 pendingList.get(i).staticEval = result;
-                evalCache.put(pendingList.get(i).table, result);
+                if (0 < maxEvalCache) {
+                    evalCache.put(pendingList.get(i).table, result);
+                }
             }
         }
         pendingList.clear();

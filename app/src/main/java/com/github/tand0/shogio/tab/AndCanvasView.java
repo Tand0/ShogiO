@@ -363,17 +363,15 @@ public class AndCanvasView extends View {
         float xCenter = ((xMax - x0)/2) + x0;
         canvas.drawLine(xCenter, 0f, xCenter, yMax, paint);
         //
-        // 現在の pos の横線を引く
-        paint.setColor(Color.GREEN);
+        // 現在の pos の位置 (横線は棒の後に引く)
         int iMax = this.displayResponse.size();
         float yPos = (getEvalTeTablePos() * (yMax - y0) / iMax) + y0;
-        canvas.drawLine(x0, yPos, xMax, yPos, paint);
         //
-        // 評価値を表示する
+        // 評価値を棒グラフで表示する (1 手ごとに、中央の線から評価値まで横向きの棒を描く)
+        paint.setStyle(Paint.Style.FILL);
+        final float barHeight = (yMax - y0) / iMax;
+        final float gap = (barHeight >= 3f) ? 1f : 0f;  // 棒が太いときだけ隙間を空けて見分けやすくする
         float eval = 0.5f;
-        float xOld = eval * (xMax - x0) + x0;
-        float yOld = y0;
-        paint.setColor(Color.RED);
         for (int i = 0 ; i < iMax; i++) {
             AbstractTable addTable = this.displayResponse.get(i);
             if (addTable instanceof DatabaseTable x) {
@@ -381,14 +379,19 @@ public class AndCanvasView extends View {
             } else if (addTable instanceof MinMaxEvalTable x) {
                 eval = x.eval;
             }
-            float x1 = eval * (xMax - x0) + x0;
-            float y1 = (i * (xMax - y0) / iMax) + y0;
-            //
-            canvas.drawLine(xOld, yOld, x1, y1, paint);
-            //
-            xOld = x1;
-            yOld = y1;
+            // 詰みの値 (±10) などが来ても、グラフの外にはみ出さないようにする
+            final float x1 = Math.clamp(eval, 0f, 1f) * (xMax - x0) + x0;
+            final float top = (i * barHeight) + y0;
+            // 先手が良い (中央より右) は赤、後手が良い (中央より左) は青
+            paint.setColor((xCenter <= x1) ? Color.RED : Color.BLUE);
+            canvas.drawRect(Math.min(xCenter, x1), top + gap,
+                    Math.max(xCenter, x1), top + barHeight - gap, paint);
         }
+        //
+        // 現在の pos の横線を、棒に隠れないように最後にもう一度引く
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(Color.GREEN);
+        canvas.drawLine(x0, yPos, xMax, yPos, paint);
     }
 
     /**

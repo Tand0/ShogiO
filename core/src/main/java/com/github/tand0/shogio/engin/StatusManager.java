@@ -51,7 +51,11 @@ public class StatusManager implements SendListener, Runnable {
     static final long MIN_MOVES_LEFT = 15;
 
     /** 時間切れにならないように残しておく時間 (秒) */
-    static final long SLEEP_SAFETY_TIME = 1;
+    static final long SLEEP_SAFETY_TIME = 2;
+
+    /** 切れ負け (加算時間も秒読みも無い) の対局で、配分に使わずに最後まで取っておく持ち時間 (秒)。
+     * 終盤が長引いても、この時間で SLEEP_MIN_TIME 秒ずつ指し続けられるようにする */
+    static final long SUDDEN_DEATH_RESERVE = 60;
 
     /** データベース */
     private MainDatabase database;
@@ -140,10 +144,11 @@ public class StatusManager implements SendListener, Runnable {
     /** 接続用データ */
     private MessageConnectRequest connectData;
 
-    /** エンジンをまとめて合議するための時間。
+    /** エンジンをまとめて合議するための時間と、指し手がサーバに届くまでの時間。
+     * 実機は推論を止めるのと Wi-Fi に時間がかかり、サーバは使った時間を秒単位で数えるので、1 秒見ておく。
      * 単位は milliseconds
      */
-    private final static long AFTER_TRANSACTION_TIME = 100L;
+    private final static long AFTER_TRANSACTION_TIME = 1000L;
 
     /** 探索用のエンジンの取得
      * @return 探索用のエンジン
@@ -176,13 +181,15 @@ public class StatusManager implements SendListener, Runnable {
      * <ul>
      * <li>持ち時間・加算時間・秒読みが全部無い (時間制限が無い) 場合は SLEEP_NO_LIMIT_TIME 秒</li>
      * <li>残りの持ち時間を、この先に指す手の数の見込み (EXPECTED_MY_MOVES - 指した手の数。
-     *     ただし MIN_MOVES_LEFT 以上) で割り、この手で使える加算時間と秒読みを足す</li>
-     * <li>使える時間 (残りの持ち時間 + 秒読み + 遅延時間) から SLEEP_SAFETY_TIME 秒を残す</li>
+     *     ただし MIN_MOVES_LEFT 以上) で割り、この手で使える加算時間と秒読みを足す。
+     *     切れ負け (加算時間も秒読みも無い) の場合は、SUDDEN_DEATH_RESERVE 秒を配分に使わずに残す</li>
      * <li>SLEEP_MIN_TIME 秒以上、SLEEP_MAX_TIME 秒以下にする</li>
+     * <li>使える時間 (残りの持ち時間 + 秒読み + 遅延時間) から SLEEP_SAFETY_TIME 秒を残す
+     *     (下限より優先する。ただし 1 秒より短くはしない)</li>
      * </ul>
      * 例: 持ち時間 1500 秒・加算 0 の対局で、序盤の 15 手を定跡 (0 秒) で指すと、16 手目は
-     * 1500 ÷ 30 = 50 秒。毎回使い切ると 30 手目ごろまで 50 秒ほどで続き、30 手を過ぎると
-     * 残りの 1/15 ずつになって短くなっていく (43 手目で約 22 秒、残り約 300 秒)。
+     * (1500 - 60) ÷ 30 = 48 秒。30 手を過ぎると、残りから 60 秒を除いた分の 1/15 ずつになって短くなっていく。
+     * 最後の 60 秒は、終盤が長引いたときに 2 秒ずつ指すために取っておく。
      * (以前は 60 手で配分していたので、実戦では 1,500 秒のうち 473 秒しか使わずに負けていた)
      *
      * @param totalTime 持ち時間 (Time_Unit 単位)
@@ -208,15 +215,17 @@ public class StatusManager implements SendListener, Runnable {
         //
         // 残りの持ち時間を配分し、この手で使える加算時間と秒読みは使い切る
         // (加算時間は指した後に足されるので、この手でも同じだけ使って良い)
+        // 切れ負けの対局では、SUDDEN_DEATH_RESERVE 秒を配分に使わずに残しておく
+        final long reserve = ((increment == 0) && (byoyomi == 0)) ? SUDDEN_DEATH_RESERVE : 0;
         final long movesLeft = Math.max(MIN_MOVES_LEFT, EXPECTED_MY_MOVES - myMoveCount);
-        long time = (mainRemain / movesLeft) + Math.min(increment, mainRemain) + byoyomi;
+        long time = (Math.max(0, mainRemain - reserve) / movesLeft) + Math.min(increment, mainRemain) + byoyomi;
+        time = Math.clamp(time, SLEEP_MIN_TIME, SLEEP_MAX_TIME);
         //
-        // 時間切れにならないように、使える時間から少し残す
+        // 時間切れにならないように、使える時間から少し残す。
+        // 下限 (SLEEP_MIN_TIME) より優先する (残りがほとんど無いときに下限の時間を使うと時間切れになる)
         final long available = mainRemain + byoyomi + delay - SLEEP_SAFETY_TIME;
         time = Math.min(time, available);
-        //
-        time = Math.min(time, SLEEP_MAX_TIME);
-        return Math.max(time, SLEEP_MIN_TIME);
+        return Math.max(time, 1);
     }
 
     /** コンストラクタ

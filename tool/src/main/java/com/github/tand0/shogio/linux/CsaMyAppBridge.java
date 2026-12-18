@@ -16,7 +16,7 @@ import java.util.LinkedList;
 /**
  * 全てをいっきにやる
  */
-public class Main {
+public class CsaMyAppBridge {
     /** ステータスマネージャ */
     private final StatusManager statusManager = new StatusManager();
 
@@ -27,16 +27,18 @@ public class Main {
     private final TensoInterface tFLiteManager = new TFLiteManagerLinux();
 
     /** メイン部分
-     * @param argc コマンド引数
+     * @param argc コマンド引数 (loop を渡すと、1 局終わるたびに接続し直して続けて指す)
      */
-    public static void main(String[] argc) {
+    static void main(String[] argc) {
         System.out.println("hello world");
-        Main main = new Main();
-        main.run();
+        CsaMyAppBridge csaMyAppBridge = new CsaMyAppBridge();
+        csaMyAppBridge.run(java.util.Arrays.asList(argc).contains("loop"));
     }
 
-    /** 実働部分 */
-    public void run() {
+    /** 実働部分
+     * @param loopingMode true: 1 局終わるたびに接続し直して続けて指す
+     */
+    public void run(boolean loopingMode) {
         //
         statusManager.forGUI(forGUI);
         statusManager.setDatabase(helper);
@@ -54,9 +56,7 @@ public class Main {
         boolean extensionMode = false;
         String gameName = "default-1500-0";
         String senGo = "*";
-        boolean loopingMode = false;
-        // PC (GPU) では 1 手 50〜90 秒で 10 万局面を超えるので、時間いっぱい読めるように上げる
-        int maxTableFactory = 400000;
+        int maxTableFactory = 100000; // fragment_setting.xml の値に合わせる
         int maxNoChange = 25;
         int maxLevel = 4;
         int minSon = 7;

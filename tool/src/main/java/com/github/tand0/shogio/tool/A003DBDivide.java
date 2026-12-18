@@ -100,6 +100,15 @@ public class A003DBDivide extends DBBase {
         db.run();
     }
 
+    /**
+     * 盤面を先手番にそろえるとキーが変わり、書き込む順番がばらばらになるので、並べ替えてから書き込む。
+     * @return true
+     */
+    @Override
+    protected boolean useSortedWrite() {
+        return true;
+    }
+
     @Override
     public void createSaveData(
             MainDatabase base,
