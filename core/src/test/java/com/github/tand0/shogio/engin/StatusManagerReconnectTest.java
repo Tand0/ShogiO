@@ -1,5 +1,7 @@
 package com.github.tand0.shogio.engin;
 
+import com.github.tand0.shogio.util.TableTest;
+
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -48,6 +50,7 @@ public class StatusManagerReconnectTest {
         server.setSoTimeout(WAIT_MS);
         manager = new StatusManager();
         manager.forGUI(gui::add);
+        manager.setTFLiteManager(EngineTestUtil.HASH_TENSO);  // 終局後の悪手探しで使う (スレッドを起動する前に設定する)
         thread = new Thread(manager, "status-manager-test");
         thread.setDaemon(true);
         thread.start();
@@ -189,6 +192,45 @@ public class StatusManagerReconnectTest {
         manager.send(request());
         try (Socket second = server.accept()) {
             assertTrue(readLogin(second).startsWith("LOGIN test test"));
+        }
+    }
+
+    /** 入玉宣言できる局面で自分の手番になったら、考えずに宣言すること (24 点法)。
+     * 先手も後手も 24 ～ 30 点は %HIKIWAKE、31 点以上は %KACHI
+     * @throws Exception 例外
+     */
+    @Test
+    public void declarationTest() throws Exception {
+        for (int side = 0; side <= 1; side++) {
+            for (int point : new int[]{24, 30, 31}) {
+                final boolean win = 31 <= point;
+                gui.clear();
+                manager.send(request());
+                try (Socket socket = server.accept()) {
+                    socket.setSoTimeout(WAIT_MS);
+                    BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                    OutputStream out = socket.getOutputStream();
+                    assertTrue(reader.readLine().startsWith("LOGIN test test"));
+                    write(out, "LOGIN:test OK");
+                    assertTrue(reader.readLine().startsWith("%%GAME"));
+                    write(out, "BEGIN Game_Summary", "Declaration:Jishogi 24",
+                            "Your_Turn:" + ((side == 0) ? "+" : "-"),
+                            "BEGIN Time", "Time_Unit:1sec", "Total_Time:600", "END Time",
+                            "BEGIN Position");
+                    write(out, TableTest.declarationPosition(side, point).toArray(new String[0]));
+                    write(out, "END Position", "END Game_Summary");
+                    assertEquals("AGREE", reader.readLine().trim());
+                    write(out, "START:test");
+                    final String expected = win ? "%KACHI" : "%HIKIWAKE";
+                    assertEquals("side=" + side + " point=" + point, expected, reader.readLine().trim());
+                    //
+                    // 終局の通知で対局が終わること
+                    write(out, expected + ",T1", "#JISHOGI", win ? "#WIN" : "#DRAW");
+                    assertEquals("LOGOUT", reader.readLine().trim());
+                }
+                waitGui("close invokeMessageConnect()");
+            }
         }
     }
 

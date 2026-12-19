@@ -27,6 +27,7 @@ import time
 
 import numpy as np
 import tensorflow as tf
+from ai_edge_litert.interpreter import Interpreter
 
 import A001_create as base
 import A001_create_mobilenetv5 as mobilenet
@@ -35,7 +36,7 @@ import A002_create_resnet as resnet
 BATCH_SIZE = 1024
 SHUFFLE_BUFFER = 10000                  # A001_create.py の main() の buffer_size と同じ
 TRAIN_CHUNK = base.TRAIN_CHUNK     # かたまりの局面数 (1 にすると 1 局面ずつ混ぜる)
-REMAIN_RATE = 0.2   # A001_create.py の main() の remain_rate と同じ
+REMAIN_RATE = base.REMAIN_RATE     # remain を使う割合 (A001_create.py と同じ)
 VAL_TOTAL = 50_000  # 推定用に使う total の局面数 (remain は学習用と同じ割合になるように足す)
 
 
@@ -119,7 +120,7 @@ def convert_float32(model, build_fn, input_shape, out_dir, name):
 
 def tflite_latency_us(path: str, threads: int, runs: int = 1500) -> float:
     """tflite の 1 回の推論時間の中央値 (マイクロ秒)。"""
-    interpreter = tf.lite.Interpreter(model_path=path, num_threads=threads)
+    interpreter = Interpreter(model_path=path, num_threads=threads)
     interpreter.allocate_tensors()
     inp = interpreter.get_input_details()[0]
     rng = np.random.default_rng(0)

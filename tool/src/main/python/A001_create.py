@@ -25,6 +25,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import tensorflow as tf
+from ai_edge_litert.interpreter import Interpreter
 from jproperties import Properties
 from tensorflow.keras import layers
 from tensorflow.keras import models
@@ -437,6 +438,12 @@ def create_png(history_name_base):
 # PC の CPU (4 スレッド) で測ると、8 局面で 1 局面あたりの時間が約 0.6 倍になり、それより大きくしても速くならなかった
 INFERENCE_BATCH_SIZE = 8
 
+# remain (1 局にしか出てこない局面) のうち、1 epoch で使う割合。compare_models.py もこの値を使う。
+# 1 局だけの局面の教師信号は、その 1 局の勝敗に強く引っ張られてばらつくので、多すぎると評価値が不安定になる。
+# 以前の 0.2 では学習する局面の約 78% が remain だった。0.05 にすると total と remain が約半分ずつになる
+# (2026-12-20 に変更。精度への効果は、学習し直して確かめること)
+REMAIN_RATE = 0.05
+
 # 学習を混合精度 (mixed_float16) で行うか。
 # Tensor Core のある GPU (RTX 20 シリーズ以降など) で学習が速くなる。CPU で学習する場合は False にする。
 # どちらの場合も、Android 用の tflite は float32 の model に作り直してから変換する
@@ -745,7 +752,7 @@ def main(build_fn, result_dir=None):
     buffer_size = 10000
     #
     # 残す側のレートをどの程度取るか？
-    remain_rate = 0.2
+    remain_rate = REMAIN_RATE
     #
     # 件数とレコードの大きさ (A005DBWrite の count.json)
     count_total = load_count(dataset_app_name, channel_max)
@@ -992,7 +999,7 @@ def main(build_fn, result_dir=None):
     #
     #
     # シグネチャが付いているかを確認する
-    interpreter = tf.lite.Interpreter(model_path=android_model_name)
+    interpreter = Interpreter(model_path=android_model_name)
     print("signatures を確認する / interpreter.get_signature_list()")
     print(interpreter.get_signature_list())
     print("入力 shape を確認する / interpreter.get_input_details()")

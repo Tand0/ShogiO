@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -213,6 +214,28 @@ public class EngineExplorerMinMax extends Engine {
     /** 静止探索 (駒の取り合い) の最大の深さ */
     public static final int MAX_QUIESCE_DEPTH = 8;
 
+    /** 前の自分の手番から評価値 (勝率) がこれ以上動いたら、考える時間を延長する */
+    static final float EXTEND_SWING = 0.15f;
+
+    /** 前の自分の手番の局面 (対局の探索だけ。まだ無ければ null) */
+    private Table lastRoot = null;
+
+    /** 前の自分の手番で読んだ評価値 (先手の勝率) */
+    private float lastEval = 0.5f;
+
+    /**
+     * 前の自分の手番から評価が大きく動いたか。
+     * 同じ対局で、1 つ前の自分の手番も探索していたときだけ比べる
+     * (定跡や詰み探索で指した手の後や、新しい対局では比べない)
+     * @param prevRoot 今の対局での、1 つ前の自分の手番の局面 (無ければ null)
+     * @return 大きく動いたなら true
+     */
+    private boolean isEvalSwing(Table prevRoot) {
+        final EngineResponse now = this.getNow();
+        return (bestMove != null) && (now != null) && (prevRoot != null) && prevRoot.equals(lastRoot)
+                && (EXTEND_SWING <= Math.abs(Math.clamp(now.eval(), 0f, 1f) - Math.clamp(lastEval, 0f, 1f)));
+    }
+
     /** 現在の深さでの最善手 (反復深化の深さごとに作り直す) */
     private MinMaxEvalTable iterationBest = null;
 
@@ -222,6 +245,7 @@ public class EngineExplorerMinMax extends Engine {
     /** 反復深化で αβ 探索を行い、最善手を指す
      * <ul>
      * <li>時間制限がある場合 (targetTime &gt; 0) は、時間いっぱいまで深くする (上限 MAX_DEPTH)。</li>
+     * <li>前の自分の手番から評価が大きく動いていたら、extendedTargetTime まで 1 回だけ延長する。</li>
      * <li>時間制限がない場合は maxLevel() の深さまで読む。</li>
      * <li>最善手が maxNoChange() 回の深さ続けて変わらなかったら終了する。</li>
      * </ul>
@@ -256,11 +280,13 @@ public class EngineExplorerMinMax extends Engine {
         bestMove = null;  // 初めは消す
         this.targetTime(r.targetTime());  // run() を通らずに呼ばれた場合も時間制限を効かせる
         // 時間制限があるときは、最後に「相手の詰みを見逃さない確認」をする時間を残しておく
-        final long realTarget = this.targetTime();
+        long realTarget = this.targetTime();
         if (0 < realTarget) {
-            final long rest = realTarget - System.currentTimeMillis();
-            this.targetTime(realTarget - Math.clamp((long) (rest * MATE_CHECK_RATIO), 0, MATE_CHECK_MAX_MS));
+            this.targetTime(searchTarget(realTarget));
         }
+        final boolean isMatch = (0 < realTarget) && !r.display();
+        final int prevIndex = r.addTableList().size() - 3;  // 1 つ前の自分の手番
+        final Table prevRoot = (isMatch && (0 <= prevIndex)) ? r.addTableList().get(prevIndex).table : null;
         final int lastDepth = (0 < this.targetTime()) ? MAX_DEPTH : this.maxLevel();
         MinMaxEvalTable prevBest = null;
         for (int depth  = 1; depth <= lastDepth; depth++) {
@@ -270,6 +296,19 @@ public class EngineExplorerMinMax extends Engine {
             float eval = alphaBeta(root, r.turn(), depth,
                     EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE,
                     table.table, displayList);
+            //
+            // 時間切れでも、評価が大きく動いていたら 1 回だけ延長して、同じ深さを読み直す
+            // (読み終えた局面は置換表に残っているので、続きから読むのに近い)
+            if (isMatch && (realTarget < r.extendedTargetTime())
+                    && this.queueIsEmpty() && this.isInterruptOrTimeout()
+                    && (factory.size() < maxTableFactory()) && isEvalSwing(prevRoot)) {
+                realTarget = r.extendedTargetTime();
+                this.targetTime(searchTarget(realTarget));
+                root.ttBest = bestMove;  // 今の最善手から読み直す
+                notifyExtend(r);
+                depth--;
+                continue;
+            }
             //
             // 最後に走らせることで必ず１回は回す
             if (this.isInterruptOrTimeout()  // 時間切れ・割り込み (途中の深さの結果は setNow 済み)
@@ -291,10 +330,37 @@ public class EngineExplorerMinMax extends Engine {
             avoidMatedMove(root, r.turn(), table.table, displayList);
         }
         //
+        // 次の自分の手番で、評価が大きく動いたかを比べるために残す
+        if (isMatch && (bestMove != null)) {
+            lastRoot = table.table;
+            lastEval = this.getNow().eval();
+        }
+        //
         // 全消しする。
         // 過去の手を残しても良いが、
         // そうするとteが正しくなくなる問題が出たのでやめました
         factory.clear();
+    }
+
+    /** 相手の詰みの確認に使う時間を除いた、読みを終える時刻
+     * @param realTarget 思考を終える時刻
+     * @return 読みを終える時刻
+     */
+    private static long searchTarget(long realTarget) {
+        final long rest = realTarget - System.currentTimeMillis();
+        return realTarget - Math.clamp((long) (rest * MATE_CHECK_RATIO), 0, MATE_CHECK_MAX_MS);
+    }
+
+    /** 考える時間を延長したことを GUI に知らせる
+     * @param r 将棋エンジンへの要求
+     */
+    private void notifyExtend(EngineRequest r) {
+        try {
+            r.forResult().send(new GUIMessage(String.format(Locale.ROOT,
+                    "extend time: %.3f -> %.3f", lastEval, this.getNow().eval())));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** 相手の詰みの確認に残しておく時間の割合 (残り時間に対して) */

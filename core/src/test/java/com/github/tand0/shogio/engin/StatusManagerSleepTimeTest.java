@@ -3,6 +3,7 @@ package com.github.tand0.shogio.engin;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /** StatusManager.computeSleepTime() (1 手に使う時間の配分) のテスト */
 public class StatusManagerSleepTimeTest {
@@ -80,6 +81,43 @@ public class StatusManagerSleepTimeTest {
         assertEquals(17, sleep(300, 10, 0, 50, 5));
         // 残りが 0 なら加算時間も使えない → すぐ指す
         assertEquals(1, sleep(0, 10, 0, 0, 0));
+    }
+
+    /** 評価が大きく動いたときに追加できる時間 */
+    @Test
+    public void extraTimeTest() {
+        assertEquals(58, extra(1500, 0, 0, 0, 0));      // 配分 32 秒の 2 倍は 64 秒。合計は上限の 90 秒まで
+        assertEquals(20, extra(1500, 0, 0, 1288, 57));  // 配分 (212 - 60) / 15 = 10 秒の 2 倍
+        assertEquals(0, extra(1500, 0, 0, 1340, 50));  // 残り 78 手を 2 秒ずつ指す時間を割るので延長しない
+        assertEquals(0, extra(1500, 0, 0, 1440, 60));   // 取っておく 60 秒には手を付けない
+        assertEquals(0, extra(1500, 0, 0, 1600, 60));
+        assertEquals(0, extra(0, 0, 0, 0, 0));          // 時間制限なし
+        assertEquals(0, extra(600, 0, 10, 600, 40));    // 秒読みに入ったら延長できない
+        assertEquals(24, extra(600, 0, 10, 300, 20));   // 配分 300 / 25 の 2 倍 (秒読みは含めない)
+    }
+
+    /** 毎手延長し続けても、90 手 (両者で 180 手) までは時間切れにならない */
+    @Test
+    public void extraTimeNeverRunsOutTest() {
+        long sum = 0;
+        for (int moves = 0; moves < 90; moves++) {
+            final long time = sleep(1500, 0, 0, sum, moves);
+            sum += time + StatusManager.computeExtraTime(1500, 0, 0, sum, moves, 1000L, time);
+            assertTrue("moves=" + moves + " sum=" + sum, sum < 1500);
+        }
+    }
+
+    /** Time_Unit が 1 秒のときの computeExtraTime()
+     * @param total 持ち時間 (秒)
+     * @param increment 加算時間 (秒)
+     * @param byoyomi 秒読み (秒)
+     * @param sum 使った時間 (秒)
+     * @param moves 自分が指した手の数
+     * @return 追加して使ってよい時間 (秒)
+     */
+    private static long extra(long total, long increment, long byoyomi, long sum, int moves) {
+        return StatusManager.computeExtraTime(total, increment, byoyomi, sum, moves, 1000L,
+                sleep(total, increment, byoyomi, sum, moves));
     }
 
     /** Time_Unit がミリ秒のときも秒で返す */

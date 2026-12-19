@@ -318,6 +318,9 @@ public class A005DBWrite extends DBBase {
     /** 今の局面の探索値 (手番側の勝率。無い場合は null)。createSaveData() に渡すために使う */
     private Float searchEval = null;
 
+    /** 探索値の偏りの補正 (1 回目の読み込みで集計し、2 回目の書き出しで使う) */
+    private final SearchBias searchBias = new SearchBias();
+
     /** 探索値を混ぜた局面数 */
     private long mixedCount = 0;
 
@@ -571,6 +574,7 @@ public class A005DBWrite extends DBBase {
         final Path folderPath = Paths.get(folderPathString);
         mixedCount = 0;
         searchEval = null;
+        searchBias.clear();
         trainWriter = new RecordWriter(folderPath, TRAIN_PREFIX, RECORDS_PER_FILE);
         valWriter = new RecordWriter(folderPath, VAL_PREFIX, RECORDS_PER_FILE);
         //
@@ -610,6 +614,7 @@ public class A005DBWrite extends DBBase {
                             final double v = rs.getDouble("seval");
                             if (!rs.wasNull()) {
                                 eval = v;
+                                addSearchBias(rs, (float) v);
                             }
                         }
                         out.writeDouble(eval);
@@ -626,6 +631,9 @@ public class A005DBWrite extends DBBase {
                         out.close();
                     }
                 }
+            }
+            if (withSearch) {
+                System.out.println(searchBias);
             }
             //
             // 2 回目: 作業ファイルを 1 つずつ読み、並べ替えて書き出す
@@ -693,6 +701,39 @@ public class A005DBWrite extends DBBase {
                 + " train=" + String.format(Locale.JAPANESE, "%,d", trainWriter.getCount())
                 + " val=" + String.format(Locale.JAPANESE, "%,d", valWriter.getCount())
                 + " 探索値を混ぜた局面=" + String.format(Locale.JAPANESE, "%,d", mixedCount));
+    }
+
+    /** 探索値の偏りの集計に、今の行を足す (探索値を混ぜない局面は足さない)
+     * @param rs 今の行
+     * @param search 探索値 (手番側の勝率)
+     * @throws SQLException 読めなかった場合
+     */
+    private void addSearchBias(ResultSet rs, float search) throws SQLException {
+        final long win = rs.getLong("win");
+        final long los = rs.getLong("los");
+        if ((win <= 0) || (los <= 0) || Float.isNaN(search)) {
+            return;
+        }
+        final long turn = rs.getLong("turn");
+        final long max = toProgressMax(rs.getLong("max"));
+        final TableKey key = new TableKey(new long[] {
+                rs.getLong("key1"), rs.getLong("key2"), rs.getLong("key3"), rs.getLong("key4")});
+        searchBias.add(moverResultRate(key.createTable(), win, los, turn, max), search,
+                getSampleWeight(win, los), turn, max);
+    }
+
+    /** 勝敗から教師信号 (手番側の勝率) を作る
+     * @param table 局面テーブル
+     * @param win 先手勝数
+     * @param los 先手負数
+     * @param turn 手数
+     * @param max 総手数 (toProgressMax() の後の値)
+     * @return 手番側の勝率
+     */
+    private static float moverResultRate(Table table, long win, long los, long turn, long max) {
+        // 対局数が少ない局面は、駒の損得から見た勝率に寄せる
+        final float rate = resultRate(table, win, los, turn, max);
+        return (table.getSide() == 0) ? rate : 1.0f - rate;  // 後手番のときは反転する
     }
 
     /** 並べ替えの作業ファイルを置くフォルダ (出力先のフォルダ名の後ろに付ける) */
@@ -787,17 +828,15 @@ public class A005DBWrite extends DBBase {
             //
             //inputGen.print(input); // 表示
             //
-            // 教師信号 (対局数が少ない局面は、駒の損得から見た勝率に寄せる)
-            float output = resultRate(table, win, los, turn, max);
-            if (tableKey.getSide() != 0) {
-                output = 1.0f - output; // 後手番のときは反転する
-            }
+            // 教師信号
+            float output = moverResultRate(table, win, los, turn, max);
             //
-            // 探索値 (手番側の勝率) があれば混ぜる
-            if ((searchEval != null) && (0 < win) && (0 < los)) {
+            // 探索値 (手番側の勝率) があれば、偏りを補正してから混ぜる
+            final Float search = (searchEval == null) ? null : (Float) searchBias.correct(searchEval, turn, max);
+            if ((search != null) && (0 < win) && (0 < los)) {
                 mixedCount++;
             }
-            output = mixTarget(output, searchEval, win, los, turn, max);
+            output = mixTarget(output, search, win, los, turn, max);
             bufferRec.putFloat(output);
             //
             // 学習の重み (多くの対局に出てきた局面ほど重い)

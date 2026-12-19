@@ -355,6 +355,20 @@ public class TableDefineTest {
         Assert.assertEquals(GOLDEN_EVAL_MOVE, actual);
     }
 
+    /** %HIKIWAKE で終わった棋譜は、どちらが宣言しても後手の勝ちとして読む */
+    @Test
+    public void testHikiwake() throws IOException {
+        for (int side = 0; side <= 1; side++) {
+            final List<DatabaseTable> eval = readCsa(csa(TableTest.declarationPosition(side, 24), "%HIKIWAKE"));
+            Assert.assertFalse(eval.isEmpty());
+            Assert.assertTrue("side=" + side, eval.getLast().win < eval.getLast().los);
+        }
+        // 盤面からは宣言できるか分からない場合も同じ
+        final List<DatabaseTable> eval = readCsa(csa(List.of("V2.2", "PI", "+"), "+7776FU", "%HIKIWAKE"));
+        Assert.assertFalse(eval.isEmpty());
+        Assert.assertTrue(eval.getLast().win < eval.getLast().los);
+    }
+
     /** 高速化の前後で、棋譜の読み込み (勝敗・詰み・同じ局面の処理) の結果が変わらないことを確かめる */
     @Test
     public void testRegressionCsa() {

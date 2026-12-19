@@ -134,6 +134,30 @@ public class StatusManagerProtocolTest {
         assertEquals(60_000L, timeUnitMs());
     }
 
+    /** 指し手に付ける評価値: 先手が良ければ正。定跡やランダムの手には付けない */
+    @Test
+    public void evalCommentTest() {
+        assertEquals(",'* 0", comment(EngineExplorerMinMax.class, 0.5f));
+        assertEquals(",'* 659", comment(EngineExplorerMinMax.class, 0.75f));
+        assertEquals(",'* -659", comment(EngineExplorerMinMax.class, 0.25f));
+        assertEquals(",'* 100000", comment(EngineExplorerMinMax.class, EngineExplorerMinMax.MAX_VALUE));
+        assertEquals(",'* -100000", comment(EngineExplorerMinMax.class, EngineExplorerMinMax.MIN_VALUE));
+        assertEquals(",'* 5526", comment(EngineExplorerMinMax.class, 1.0f));  // 勝率 1 でも無限大にしない
+        assertEquals(",'* 100000", comment(EnginePnDn.class, 1.0f));
+        assertEquals(",'* -100000", comment(EnginePnDn.class, 0.0f));
+        assertEquals("", comment(EnginePnDn.class, 0.5f));
+        assertEquals("", comment(EngineDatabase.class, 0.7f));
+        assertEquals("", comment(EngineRandom.class, 0.5f));
+    }
+
+    /** @return 評価値のコメント
+     * @param cls 応答したエンジン
+     * @param eval 先手の勝率
+     */
+    private static String comment(Class<?> cls, float eval) {
+        return StatusManager.evalComment(new EngineResponse(1, null, null, cls, null, eval));
+    }
+
     /** Time_Unit の読み取り */
     @Test
     public void timeUnitTest() {

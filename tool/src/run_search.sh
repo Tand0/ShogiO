@@ -24,7 +24,8 @@ cd "$(dirname "$0")/../.."
 JAVA_OPTS=${JAVA_OPTS:-"-Xmx4g"}
 #
 # GPU を使うか決める (nvidia-smi で GPU が見えて、.venv に CUDA のライブラリがある場合)
-NV_DIR="$PWD/.venv/lib/python3.12/site-packages/nvidia"
+# Python の版が変わっても見つかるように、python3.* で探す
+NV_DIR=$(ls -d "$PWD"/.venv/lib/python3.*/site-packages/nvidia 2>/dev/null | sort -V | tail -n 1 || true)
 if [ "${GPU:-1}" != "0" ] && nvidia-smi -L >/dev/null 2>&1 && [ -d "$NV_DIR/cuda_nvcc" ]; then
     # WSL の GPU ドライバ (libcuda) を先に見る (/lib/x86_64-linux-gnu の libcuda では GPU が見つからない)
     NV_LIBS=$(ls -d "$NV_DIR"/*/lib | paste -sd:)

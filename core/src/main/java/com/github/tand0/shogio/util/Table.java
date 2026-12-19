@@ -660,7 +660,7 @@ public class Table implements Comparable<Table> {
         if (te == TableDefine.LOS) { // 次に指す手がない
             return STRING_LOS;
         } else if (te == TableDefine.WIN) { // 入玉勝ち
-            return STRING_WIN; // 24点法を採用
+            return STRING_WIN; // 引き分けの宣言 (%HIKIWAKE) は getDeclaration() で決める
         }
         StringBuilder buff = new StringBuilder();
         byte koma = Table.changeTeToKoma(te);
@@ -1657,12 +1657,37 @@ public class Table implements Comparable<Table> {
     }
 
     /**
-     * 入玉勝ちチェック
+     * 入玉勝ちチェック (24 点法)。
+     * 31 点以上なら勝ち、24 ～ 30 点なら引き分けで、引き分けは後手の勝ちとして扱う
      * @param side 手番 (0:先手, 1:後手)
      * @param all 局面テーブルのビットボード
-     * @return -1:先手は 24 点以上あったら投了する、0:関係なし、1:後手は 24 点以上あったら勝ちにする
+     * @return -1:手番側の負け (先手の引き分け)、0:宣言できない、1:手番側の勝ち (31 点以上、または後手の引き分け)
      */
     public int isKingWin(int side, AllBitboard all) {
+        final int point = this.getDeclarationPoint(side, all);
+        if (point < TableDefine.DECLARE_DRAW_POINT) {
+            return 0;
+        }
+        return ((side != 0) || (TableDefine.DECLARE_WIN_POINT <= point)) ? 1 : -1;
+    }
+
+    /** 手番側が宣言できるなら、将棋サーバに送る宣言の文字列を返す (24 点法)
+     * @return 31 点以上は STRING_WIN (%KACHI)、24 ～ 30 点は STRING_DRAW (%HIKIWAKE)、宣言できない場合は null
+     */
+    public String getDeclaration() {
+        final int point = this.getDeclarationPoint(this.getSide(), new AllBitboard(this));
+        if (TableDefine.DECLARE_WIN_POINT <= point) {
+            return STRING_WIN;
+        }
+        return (TableDefine.DECLARE_DRAW_POINT <= point) ? STRING_DRAW : null;
+    }
+
+    /** 入玉宣言の点数を数える
+     * @param side 手番 (0:先手, 1:後手)
+     * @param all 局面テーブルのビットボード
+     * @return 点数。点数以外の条件 (玉が敵陣にいる、王手されていない、敵陣に玉以外のコマが 10 枚以上) を満たさない場合は 0
+     */
+    private int getDeclarationPoint(int side, AllBitboard all) {
         //
         // 入玉チェック
         int myOuY = this.getMyOu(side) / B_MAX;
@@ -1703,10 +1728,7 @@ public class Table implements Comparable<Table> {
         value += this.getTegoma(TableDefine.pB, side) * 5;
         value += this.getTegoma(TableDefine.pR, side) * 5;
         //
-        if (side == 0) {
-            return (24 <= value) ?  -1 : 0; // 先手は 24 点以上あったら投了する
-        }
-        return (24 <= value) ? 1 : 0; // 後手は 24 点以上あったら勝ちにする
+        return value;
     }
 
     /**

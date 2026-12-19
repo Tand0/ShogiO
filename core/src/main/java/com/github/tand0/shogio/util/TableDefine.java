@@ -24,6 +24,12 @@ public interface TableDefine {
     /** 引き分けの文字列 */
     String STRING_DRAW = "%HIKIWAKE";
 
+    /** 入玉宣言で勝ち (%KACHI) になる点数 (24 点法。先手も後手も同じ) */
+    int DECLARE_WIN_POINT = 31;
+
+    /** 入玉宣言で引き分け (%HIKIWAKE) になる点数 (24 点法。先手も後手も同じ) */
+    int DECLARE_DRAW_POINT = 24;
+
     /** 学習対象から外す終わり方 (時間切れと反則)。
      * 盤面からは勝敗が分からず、終わり方の行だけで勝敗を決めるのは当てにならないので、学習には使わない
      */
@@ -300,6 +306,7 @@ public interface TableDefine {
                         // %SENNICHITE
                         // %TORYO
                         // %KACHI
+                        // %HIKIWAKE
                         endCommand = str.trim();
                         bleakFlag = true;
                         break;
@@ -372,6 +379,8 @@ public interface TableDefine {
             winLos = 1 - side;  // 手番側が投了した (%TORYO) ので、相手の勝ち
         } else if ((endCommand != null) && endCommand.startsWith(STRING_WIN)) {
             winLos = side;      // 手番側が入玉宣言した (%KACHI) ので、手番側の勝ち
+        } else if ((endCommand != null) && endCommand.startsWith(STRING_DRAW)) {
+            winLos = 1;         // 引き分けを宣言した (%HIKIWAKE)。引き分けは後手の勝ちとして扱う
         } else {
             if ((!learn) && (rate != 0)) {
                 // 学習モードでない、かつ、rateも0でない

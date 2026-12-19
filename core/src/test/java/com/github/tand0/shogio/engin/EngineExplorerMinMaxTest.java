@@ -257,6 +257,63 @@ public class EngineExplorerMinMaxTest {
         assertTrue("時間を過ぎた: " + elapsed + " ms", elapsed < 2500);
     }
 
+    /** 前の自分の手番から評価が大きく動いたときだけ、延長した時刻まで考える */
+    @Test
+    public void extendTimeTest() {
+        final float[] base = {0.5f};
+        // 局面ごとに少しだけ違う評価値を、ゆっくり返す (時間切れの前に読み終わらないようにする)
+        EngineExplorerMinMax e = new EngineExplorerMinMax(table -> {
+            java.util.concurrent.locks.LockSupport.parkNanos(200_000);
+            return base[0] + (table.hashCode() & 0xFF) / 10000f;
+        }, new HashSet<>());
+        e.maxNoChange(1000);
+        e.maxEvalCache(0);
+        List<Object> sent = new ArrayList<>();
+        List<AbstractTable> history = new ArrayList<>();
+        history.add(new AbstractTable(EngineTestUtil.play()));
+        //
+        // 1 手目: 比べる相手が無いので延長しない
+        assertTrue(thinkMillis(e, sent, history) < 1000);
+        assertTrue(sent.isEmpty());
+        //
+        // 評価がほとんど動かなければ延長しない
+        history.add(new AbstractTable(EngineTestUtil.play("+7776FU")));
+        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU")));
+        assertTrue(thinkMillis(e, sent, history) < 1000);
+        assertTrue(sent.isEmpty());
+        //
+        // 評価が大きく動いたら 1 回だけ延長する
+        base[0] = 0.2f;
+        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU", "+2726FU")));
+        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU", "+2726FU", "-8384FU")));
+        long elapsed = thinkMillis(e, sent, history);
+        assertTrue("延長していない: " + elapsed + " ms", 1000 <= elapsed);
+        assertTrue("延長した時刻を過ぎた: " + elapsed + " ms", elapsed < 2500);
+        assertEquals(1, sent.size());
+        assertNotNull(e.getNow().newTable());
+        //
+        // 1 つ前の自分の手番を探索していなければ (別の対局など)、評価が違っても延長しない
+        base[0] = 0.8f;
+        List<AbstractTable> other = List.of(new AbstractTable(EngineTestUtil.play("+2726FU")),
+                new AbstractTable(EngineTestUtil.play("+2726FU", "-8384FU")),
+                new AbstractTable(EngineTestUtil.play("+2726FU", "-8384FU", "+2625FU")));
+        assertTrue(thinkMillis(e, sent, other) < 1000);
+        assertEquals(1, sent.size());
+    }
+
+    /** 0.5 秒 (延長したら 2 秒) の時間制限で考えて、かかった時間を返す
+     * @param e エンジン
+     * @param sent 通知の記録先
+     * @param history 対局の履歴
+     * @return かかった時間 (ミリ秒)
+     */
+    private static long thinkMillis(EngineExplorerMinMax e, List<Object> sent, List<AbstractTable> history) {
+        long start = System.currentTimeMillis();
+        EngineTestUtil.think(e, new EngineRequest(sent::add, history.size(), history, false,
+                start + 500, start + 2000));
+        return System.currentTimeMillis() - start;
+    }
+
     /**
      * 往復の確認用の局面: 先手は ▲3九銀→4八銀 と指し、後手は △5一玉→4一玉 と指した。
      * 次の ▲4八銀→3九銀 は前の手を元に戻す手

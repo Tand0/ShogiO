@@ -24,6 +24,16 @@ public class CsaBoardTest {
             "+0019FU", "-0069KI", "+6869OU", "-0049HI", "+6968OU", "-4959RY"
     };
 
+    /** bestmove を CSA の行にする (指し手、投了、勝ち宣言、引き分け宣言) */
+    @Test
+    public void bestMoveTest() {
+        CsaBoard b = CsaBoard.hirate();
+        Assert.assertEquals("+7776FU", CsaUsiBridge.bestMoveToCsa("bestmove 7g7f ponder 3c3d", b));
+        Assert.assertEquals("%TORYO", CsaUsiBridge.bestMoveToCsa("bestmove resign", b));
+        Assert.assertEquals("%KACHI", CsaUsiBridge.bestMoveToCsa("bestmove win", b));
+        Assert.assertEquals("%HIKIWAKE", CsaUsiBridge.bestMoveToCsa("bestmove draw", b));
+    }
+
     /** 平手の SFEN */
     @Test
     public void hirateSfenTest() {

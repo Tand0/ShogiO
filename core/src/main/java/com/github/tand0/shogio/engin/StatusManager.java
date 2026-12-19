@@ -1,6 +1,5 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AllBitboard;
 import com.github.tand0.shogio.util.MinMaxEvalTable;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.TensoInterface;
@@ -24,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
@@ -56,6 +56,13 @@ public class StatusManager implements SendListener, Runnable {
     /** 切れ負け (加算時間も秒読みも無い) の対局で、配分に使わずに最後まで取っておく持ち時間 (秒)。
      * 終盤が長引いても、この時間で SLEEP_MIN_TIME 秒ずつ指し続けられるようにする */
     static final long SUDDEN_DEATH_RESERVE = 60;
+
+    /** 評価が大きく動いた手で、配分した持ち時間の何倍まで追加して考えてよいか */
+    static final long EXTEND_RATE = 2;
+
+    /** 1 局で自分が指す手の数の上限 (将棋サーバの Max_Moves 256 手の半分)。
+     * 切れ負けの対局では、ここまで SLEEP_MIN_TIME 秒ずつ指せる時間を割ってまで延長しない */
+    static final long MAX_MY_MOVES = 128;
 
     /** データベース */
     private MainDatabase database;
@@ -226,6 +233,42 @@ public class StatusManager implements SendListener, Runnable {
         final long available = mainRemain + byoyomi + delay - SLEEP_SAFETY_TIME;
         time = Math.min(time, available);
         return Math.max(time, 1);
+    }
+
+    /** 評価が大きく動いた手で、computeSleepTime() に追加して使ってよい時間 (秒) を計算する。
+     * 残りの持ち時間の配分 (加算時間と秒読みは含めない) の EXTEND_RATE 倍まで。
+     * 合計が SLEEP_MAX_TIME 秒を超えないようにし、取っておく時間 (切れ負けの SUDDEN_DEATH_RESERVE 秒と
+     * SLEEP_SAFETY_TIME 秒) には手を付けない。切れ負けでは、対局が長引いても MAX_MY_MOVES 手まで
+     * SLEEP_MIN_TIME 秒ずつ指せる時間も残す。時間制限が無い対局では延長しない
+     *
+     * @param totalTime 持ち時間 (Time_Unit 単位)
+     * @param incrementTime 1 手ごとの加算時間 (Time_Unit 単位)
+     * @param byoyomiTime 秒読み (Time_Unit 単位)
+     * @param sumTime 自分が使った時間 (Time_Unit 単位)
+     * @param myMoveCount 自分が指した手の数
+     * @param timeUnitMs Time_Unit (ミリ秒)
+     * @param sleepTime computeSleepTime() で決めた時間 (秒)
+     * @return 追加して使ってよい時間 (秒)。延長できないときは 0
+     */
+    static long computeExtraTime(long totalTime, long incrementTime, long byoyomiTime,
+                                 long sumTime, int myMoveCount, long timeUnitMs, long sleepTime) {
+        if ((totalTime == 0) && (incrementTime == 0) && (byoyomiTime == 0)) {
+            return 0;
+        }
+        final long mainRemain = Math.max(0,
+                (totalTime + (myMoveCount * incrementTime) - sumTime) * timeUnitMs / 1000L);
+        final boolean suddenDeath = (incrementTime == 0) && (byoyomiTime == 0);
+        final long reserve = suddenDeath ? SUDDEN_DEATH_RESERVE : 0;
+        final long usable = Math.max(0, mainRemain - reserve);
+        final long movesLeft = Math.max(MIN_MOVES_LEFT, EXPECTED_MY_MOVES - myMoveCount);
+        long extra = usable / movesLeft * EXTEND_RATE;
+        extra = Math.min(extra, SLEEP_MAX_TIME - sleepTime);
+        extra = Math.min(extra, usable - sleepTime - SLEEP_SAFETY_TIME);
+        if (suddenDeath) {
+            final long keep = SLEEP_MIN_TIME * Math.max(0, MAX_MY_MOVES - myMoveCount);
+            extra = Math.min(extra, mainRemain - sleepTime - keep);
+        }
+        return Math.max(extra, 0);
     }
 
     /** コンストラクタ
@@ -1021,22 +1064,42 @@ public class StatusManager implements SendListener, Runnable {
         }
     }
 
-    /** 全エンジンに思考を要求する (待ち時間も決める)
+    /** 全エンジンに思考を要求する (待ち時間も決める)。
+     * 入玉宣言できる局面 (24 点法) では、考えずに必ず宣言する
      * @throws InterruptedException 割り込まれた場合
      */
     private void startThinking() throws InterruptedException {
+        final String declaration = allTableList.getLast().table.getDeclaration();
+        if (declaration != null) {
+            targetTime = 0;   // 待ちを無限にする
+            engineTurn = -1;  // 応答後にやってきたエンジンを無視させる
+            for (EngineStatus engineStatus: engineStatusList) {
+                engineStatus.engine.send(new EngineStop());  // 先読みをやめさせる
+            }
+            // 将棋サーバから #JISHOGI と #WIN / #DRAW が来たら、終了処理をする
+            sendSocket(declaration + "\r\n");
+            return;
+        }
         for (EngineStatus engineStatus: engineStatusList) {
             // エンジンフラグを落とす
             engineStatus.setEngineResponse(false);
         }
         // 待ち時間を決める (AFTER_TRANSACTION_TIME はエンジン以外の処理として見積もる)
         long sleepTime = this.getSleepTime();
-        targetTime = System.currentTimeMillis() + (1000L * sleepTime) - AFTER_TRANSACTION_TIME;
+        final long normalTime = System.currentTimeMillis() + (1000L * sleepTime) - AFTER_TRANSACTION_TIME;
+        //
+        // 評価が大きく動いたときは、探索エンジンが extendedTime まで考える。
+        // それ以外は normalTime で全エンジンが応答するので、ここでは延長した時刻まで待つ。
+        // マニュアルモードは人が指すのを待つので、延長しない
+        final boolean manual = (this.connectData != null) && this.connectData.manualMode();
+        final long extraTime = manual ? 0 : computeExtraTime(totalTime, incrementTime, byoyomiTime,
+                sumTime, myMoveCount, timeUnitMs, sleepTime);
+        targetTime = normalTime + (1000L * extraTime);
         //
         // リクエスト要求を作る
         engineTurn = allTableList.size();
         EngineRequest re = new EngineRequest(
-                this, engineTurn, allTableList, false, targetTime);
+                this, engineTurn, allTableList, false, normalTime, targetTime);
         //
         // エンジンを叩き起こす
         for (EngineStatus engineStatus: engineStatusList) {
@@ -1131,17 +1194,41 @@ public class StatusManager implements SendListener, Runnable {
         }
         // 詰んでなければ指し手を送信する
         this.forGUI.send("engine=" + target.cls().getName());
-        String teString = Table.changeTeIntToString(te);
-        if (te == TableDefine.WIN) {
-            Table table = allTableList.getLast().table;
-            AllBitboard all = new AllBitboard(table);
-            if (0 != table.isKingWin(table.getSide(), all)) {
-                // 24点法なので引き分け宣言する
-                teString = TableDefine.STRING_DRAW;
-            }
-        }
-        sendSocket(teString + "\r\n");
+        sendSocket(Table.changeTeIntToString(te) + evalComment(target) + "\r\n");
         //
+    }
+
+    /** 詰みのときに送る評価値 (先手の勝ちなら正、後手の勝ちなら負) */
+    static final int MATE_SCORE = 100_000;
+
+    /** 指し手の後ろに付ける評価値のコメントを作る。
+     * 将棋サーバ (shogi-server) の棋譜に残り、相手には届かない。
+     * 評価値は先手が良ければ正の点数で、勝率 p を 600 * ln(p / (1 - p)) で直す。
+     * 評価値の無い手 (定跡、手動、ランダム) には付けない
+     * @param response 指す手を決めたエンジンの応答
+     * @return {@code ,'* 123} の形のコメント (付けない場合は空文字列)
+     */
+    static String evalComment(EngineResponse response) {
+        final float eval = response.eval();
+        final int score;
+        if (response.cls() == EnginePnDn.class) {
+            if ((0f < eval) && (eval < 1f)) {
+                return "";  // 詰みではない
+            }
+            score = (eval <= 0f) ? -MATE_SCORE : MATE_SCORE;
+        } else if (response.cls() == EngineExplorerMinMax.class) {
+            if (eval <= EngineExplorerMinMax.MIN_VALUE) {
+                score = -MATE_SCORE;
+            } else if (EngineExplorerMinMax.MAX_VALUE <= eval) {
+                score = MATE_SCORE;
+            } else {
+                final double p = Math.clamp(eval, 0.0001, 0.9999);
+                score = (int) Math.round(600 * Math.log(p / (1 - p)));
+            }
+        } else {
+            return "";
+        }
+        return ",'* " + score;
     }
 
     /** マニュアルエンジンからの指示要求
@@ -1183,14 +1270,11 @@ public class StatusManager implements SendListener, Runnable {
         engine.createNowExclusive(req);
         try {
             // 結果を手動で返す
-            SendListener sendListener = req.forResult();
-            if (sendListener != null) {
-                EngineResponse result = engine.getNow();
-                if (result == null) {
-                    forGUI().send("engine.getNow()==null, e=" + engine.getEngineId());
-                } else {
-                    req.forResult().send(result);
-                }
+            EngineResponse result = engine.getNow();
+            if (result == null) {
+                forGUI().send("engine.getNow()==null, e=" + engine.getEngineId());
+            } else {
+                req.forResult().send(result);
             }
         } catch(InterruptedException e) {
             // EMPTY
@@ -1243,44 +1327,75 @@ public class StatusManager implements SendListener, Runnable {
         // ここから再悪手を探す
         // 先手の場合は、最も評価の落差が大きい手を探す
         // 後手の場合は、最も評価が大きくなった手を探す
-        AbstractTable oldAddTable = getBadTable(teTableList, losSide);
-        if (oldAddTable != null) {
-            // 待ったする手を決定する
-            topObBadAddTableSet.add(oldAddTable);
-        }
         try {
+            // 評価値が取れない局面は teTableList から抜けるので、全局面がそろっているときだけ、
+            // 待ったする手を決定する (抜けていると、続いていない局面どうしを比べてしまう)
+            if (teTableList.size() == allTableList.size()) {
+                registerBadTable(teTableList, losSide);
+            }
             invokeDisplay(res); // 結果を表示する
         } catch (InterruptedException|IOException e) {
             // EMPTY
         }
     }
 
-    /** 悪手と判定する最小の勝率低下量 */
-    static final float BAD_MOVE_THRESHOLD = 0.05f;
+    /** ダメな手を探して topObBadAddTableSet に追加し、新しく登録した場合だけ GUI に知らせる。
+     * 勝率は、その手を指す前と、相手が応じた後の値 (どちらも先手視点)。
+     * 例: bad move added: 30 turn 後手△７三香打/-0073KY 0.480 -&gt; 0.610 (total=1)
+     * @param teTableList 評価値付き棋譜リスト (eval は先手視点の勝率)
+     * @param losSide 負けた側の手番 (0:先手, 1:後手)
+     * @throws InterruptedException 割り込まれた場合
+     */
+    void registerBadTable(List<? extends AbstractTable> teTableList, int losSide) throws InterruptedException {
+        AbstractTable badTable = getBadTable(teTableList, losSide);
+        if ((badTable == null) || ! topObBadAddTableSet.add(badTable)) {
+            return; // ダメな手が無い、または登録済み
+        }
+        for (int i = 1; i + 1 < teTableList.size(); i++) {
+            // 同じ局面が何度も出てくる棋譜があるので、equals ではなく同じインスタンスかどうかで探す
+            if ((teTableList.get(i) == badTable)
+                    && (teTableList.get(i - 1) instanceof MinMaxEvalTable before)
+                    && (teTableList.get(i + 1) instanceof MinMaxEvalTable reply)) {
+                forGUI.send(String.format(Locale.ROOT,
+                        "bad move added: %d turn %s %.3f -> %.3f (total=%d)",
+                        i, badTable.table.display(before.table), before.eval, reply.eval, topObBadAddTableSet.size()));
+                return;
+            }
+        }
+    }
+
+    /** 悪手と判定する最小の勝率低下量。
+     * 評価値は 1 局面ごとに 0.1 くらいばらつくので、それより大きくする
+     */
+    static final float BAD_MOVE_THRESHOLD = 0.15f;
+
+    /** 悪手の対象にしない序盤の手数。序盤は普通の手でも評価値が大きく揺れるので、この手数までは登録しない */
+    static final int BAD_MOVE_SKIP_TURNS = 10;
 
     /** 最悪手を取得する。
-     * 負けた側が指した手ごとに「指す前 → 指した後」の勝率を比較し、
+     * 負けた側が指した手ごとに「指す前 → 相手が応じた後」の勝率を比較し、
      * 負けた側から見て最も勝率を落とした手を返す。
+     * 評価値は手番側を少し高く見るので、「指した後」(相手の手番) とは比べず、
+     * どちらも負けた側の手番の局面どうしで比べる。相手が応じていない最後の手は対象にしない。
+     * 序盤の BAD_MOVE_SKIP_TURNS 手までも対象にしない。
      *
-     * @param teTableList 評価値付き棋譜リスト (eval は先手視点の勝率)
+     * @param teTableList 評価値付き棋譜リスト (eval は先手視点の勝率。途中の局面が抜けていないこと)
      * @param losSide 負けた側の手番 (0:先手, 1:後手)
      * @return 最悪手を指した直後の局面。閾値以上の悪手がなければ null
      */
     static AbstractTable getBadTable(List<? extends AbstractTable> teTableList, int losSide) {
         AbstractTable worst = null;
         float worstDrop = BAD_MOVE_THRESHOLD;
-        for (int i = 1; i < teTableList.size(); i++) {
+        for (int i = BAD_MOVE_SKIP_TURNS + 1; i + 1 < teTableList.size(); i++) {
             if (!(teTableList.get(i - 1) instanceof MinMaxEvalTable before)
-                    || !(teTableList.get(i) instanceof MinMaxEvalTable after)) {
+                    || !(teTableList.get(i) instanceof MinMaxEvalTable after)
+                    || !(teTableList.get(i + 1) instanceof MinMaxEvalTable reply)) {
                 continue;
             }
             if (before.table.getSide() != losSide) {
                 continue; // 負けた側が指した手だけを見る
             }
-            if (!isChild(before.table, after.table)) {
-                continue; // 評価値の欠落などで1手で繋がっていない
-            }
-            float diff = after.eval - before.eval;      // 先手視点の変化
+            float diff = reply.eval - before.eval;      // 先手視点の変化
             float drop = (losSide == 0) ? -diff : diff; // 負けた側から見た低下量
             if (drop >= worstDrop) { // 同じ低下量なら終盤側を優先
                 worstDrop = drop;
@@ -1288,19 +1403,5 @@ public class StatusManager implements SendListener, Runnable {
             }
         }
         return worst;
-    }
-
-    /** after が before から1手で到達できる局面か
-     * @param before 移動前の局面テーブル
-     * @param after 移動後の局面テーブル
-     * @return 1手で到達できるなら true
-     */
-    private static boolean isChild(Table before, Table after) {
-        for (AbstractTable child : before.createChild()) {
-            if (child.table.equals(after)) {
-                return true;
-            }
-        }
-        return false;
     }
 }

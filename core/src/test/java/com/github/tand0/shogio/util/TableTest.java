@@ -731,6 +731,61 @@ N*4e 8h7g+ 0 0 2
         Table t1 = new Table(null, 0);
         AllBitboard all = new AllBitboard(t1);
         Assert.assertEquals(0, t1.isKingWin(t1.getSide(), all));
+        Assert.assertNull(t1.getDeclaration());
+    }
+
+    /** 宣言の点数を変えられる局面の行を作る (敵陣に玉と小コマ 10 枚、持ち駒に飛 2 枚と歩)
+     * @param side 手番 (0:先手, 1:後手)
+     * @param point 点数 (20 以上)
+     * @return CSA の局面の行
+     */
+    public static List<String> declarationPosition(int side, int point) {
+        final String me = (side == 0) ? "+" : "-";
+        final int fu = point - 20;
+        final String golds = "+KI+KI+KI+KI * +GI+GI+GI+GI".replace("+", me);
+        final String king = " *  *  *  * +OU *  *  *  * ".replace("+", me);
+        final String knights = " *  * +KE *  *  * +KE *  * ".replace("+", me);
+        final String empty = " *  *  *  *  *  *  *  *  * ";
+        final String other = " *  *  *  *  *  *  *  * " + ((side == 0) ? "-OU" : "+OU");
+        final String[] rows = (side == 0)
+                ? new String[]{golds, king, knights, empty, other, empty, empty, empty, empty}
+                : new String[]{empty, empty, empty, empty, other, empty, knights, king, golds};
+        final List<String> lines = new ArrayList<>();
+        for (int y = 0; y < rows.length; y++) {
+            lines.add("P" + (y + 1) + rows[y]);
+        }
+        // 先手の持ち駒だけを書く (残りは後手の持ち駒になる)
+        lines.add((side == 0)
+                ? "P+00HI00HI" + "00FU".repeat(fu)
+                : "P+00KA00KA00KE00KE00KY00KY00KY00KY" + "00FU".repeat(18 - fu));
+        lines.add(me);
+        return lines;
+    }
+
+    /** 24 点法: 先手も後手も 24 ～ 30 点は %HIKIWAKE、31 点以上は %KACHI。引き分けは後手の勝ちとして扱う */
+    @Test
+    public void testDeclaration() {
+        final int[] points = {23, 24, 30, 31};
+        final String[] declarations = {null, "%HIKIWAKE", "%HIKIWAKE", "%KACHI"};
+        final int[][] wins = {{0, -1, -1, 1}, {0, 1, 1, 1}};
+        for (int side = 0; side <= 1; side++) {
+            for (int i = 0; i < points.length; i++) {
+                final Table t = Table.createNullTable();
+                final List<String> lines = declarationPosition(side, points[i]);
+                for (String line : lines.subList(0, lines.size() - 1)) {
+                    TableDefine.readCsaPositionLine(t, line);
+                }
+                t.setSide(side);
+                t.endForCSAProtocol();
+                final String msg = "side=" + side + " point=" + points[i];
+                assertEquals(msg, declarations[i], t.getDeclaration());
+                assertEquals(msg, wins[side][i], t.isKingWin(side, new AllBitboard(t)));
+                // 探索: 勝ちは元の局面を 1 つだけ、負けは空、宣言できないときは普通の合法手
+                final List<AbstractTable> children = t.createChild();
+                assertEquals(msg, wins[side][i] == 1, TableDefine.checkWinTeTableList(t, children));
+                assertEquals(msg, wins[side][i] == -1, children.isEmpty());
+            }
+        }
     }
 
     /** コマ設定のテスト

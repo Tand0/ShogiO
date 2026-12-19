@@ -16,14 +16,23 @@ import static org.junit.Assert.*;
  */
 public class StatusManagerBadTableTest {
 
-    /** 棋譜の指し手 (先手, 後手, 先手, 後手, ...) */
+    /** 悪手の対象にしない序盤の手 (BAD_MOVE_SKIP_TURNS 手) */
+    private static final String[] OPENING = {
+            "+9796FU", "-9394FU", "+1716FU", "-1314FU", "+4746FU",
+            "-6364FU", "+3736FU", "-7374FU", "+5756FU", "-5354FU"
+    };
+
+    /** 序盤の手の数 (record() の棋譜では、MOVES の i 手目が SKIP + i 番目になる) */
+    private static final int SKIP = StatusManager.BAD_MOVE_SKIP_TURNS;
+
+    /** 序盤の後の指し手 (先手, 後手, 先手, 後手, ...) */
     private static final String[] MOVES = {
             "+7776FU", "-3334FU", "+2726FU", "-8384FU", "+2625FU", "-8485FU"
     };
 
     /**
-     * 初期局面から MOVES を指した棋譜に、先手視点の評価値を付ける
-     * @param evals 各局面の評価値 (初期局面を含め MOVES.length + 1 個)
+     * 初期局面から OPENING と MOVES を指した棋譜に、先手視点の評価値を付ける
+     * @param evals MOVES の各局面の評価値 (指す前の局面を含め MOVES.length + 1 個)。OPENING の間は evals[0] のまま
      * @return 評価値付き棋譜
      */
     private static List<AbstractTable> record(float... evals) {
@@ -31,9 +40,14 @@ public class StatusManagerBadTableTest {
         List<AbstractTable> list = new ArrayList<>();
         Table t = EngineTestUtil.initTable();
         list.add(new MinMaxEvalTable(t, evals[0], 0));
+        assertEquals(SKIP, OPENING.length);
+        for (String move : OPENING) {
+            t = new Table(t, Table.changeTeStringToInt(move));
+            list.add(new MinMaxEvalTable(t, evals[0], list.size()));
+        }
         for (int i = 0; i < MOVES.length; i++) {
             t = new Table(t, Table.changeTeStringToInt(MOVES[i]));
-            list.add(new MinMaxEvalTable(t, evals[i + 1], i + 1));
+            list.add(new MinMaxEvalTable(t, evals[i + 1], list.size()));
         }
         return list;
     }
@@ -44,7 +58,7 @@ public class StatusManagerBadTableTest {
         //                                   初期  ▲    △    ▲    △    ▲    △
         List<AbstractTable> list = record(0.5f, 0.5f, 0.5f, 0.2f, 0.3f, 0.25f, 0.2f);
         AbstractTable bad = StatusManager.getBadTable(list, 0);
-        assertSame(list.get(3), bad); // ▲2六歩 (0.5 → 0.2)
+        assertSame(list.get(SKIP + 3), bad); // ▲2六歩 (指す前 0.5 → 相手が応じた後 0.3)
     }
 
     /** 後手負け: 後手の手で先手勝率が最も上がった手を選ぶ */
@@ -52,16 +66,45 @@ public class StatusManagerBadTableTest {
     public void testGoteLoses() {
         List<AbstractTable> list = record(0.5f, 0.5f, 0.6f, 0.6f, 0.9f, 0.9f, 0.95f);
         AbstractTable bad = StatusManager.getBadTable(list, 1);
-        assertSame(list.get(4), bad); // △8四歩 (0.6 → 0.9)
+        assertSame(list.get(SKIP + 4), bad); // △8四歩 (0.6 → 0.9)
     }
 
-    /** 勝った側の手で評価が大きく動いても選ばない */
+    /** 相手の応手で評価が大きく下がったときは、相手の手ではなく、その前に自分が指した手を選ぶ */
     @Test
-    public void testIgnoreWinnerMoves() {
-        // 先手負け。後手の手 (index 2) で先手勝率が大きく下がるが、それは先手の悪手ではない
+    public void testDropAfterReply() {
+        // 先手負け。▲7六歩 (1 手目) の直後は変わらず、△3四歩 (2 手目) で先手勝率が大きく下がる
         List<AbstractTable> list = record(0.5f, 0.5f, 0.1f, 0.1f, 0.1f, 0.0f, 0.0f);
         AbstractTable bad = StatusManager.getBadTable(list, 0);
-        assertSame(list.get(5), bad); // ▲2五歩 (0.1 → 0.0)
+        assertSame(list.get(SKIP + 1), bad); // ▲7六歩 (0.5 → 0.1)
+    }
+
+    /** 序盤の BAD_MOVE_SKIP_TURNS 手までは、評価が大きく下がっても悪手にしない */
+    @Test
+    public void testIgnoreOpening() {
+        List<AbstractTable> list = record(0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f);
+        for (int i = 0; i < SKIP - 1; i++) { // 9 手目 (先手) で 0.7 → 0.2 に下がる
+            list.set(i, new MinMaxEvalTable(list.get(i).table, 0.7f, i));
+        }
+        assertNull(StatusManager.getBadTable(list, 0));
+        // 11 手目 (先手) で下がったなら悪手
+        list = record(0.7f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f);
+        assertSame(list.get(SKIP + 1), StatusManager.getBadTable(list, 0));
+    }
+
+    /** 手番側を高く見る偏りだけで評価が上下しても、悪手にしない */
+    @Test
+    public void testIgnoreSideToMoveBias() {
+        List<AbstractTable> list = record(0.65f, 0.35f, 0.65f, 0.35f, 0.65f, 0.35f, 0.65f);
+        assertNull(StatusManager.getBadTable(list, 0));
+        assertNull(StatusManager.getBadTable(list, 1));
+    }
+
+    /** 相手が応じていない最後の手は比べない */
+    @Test
+    public void testIgnoreLastMoveWithoutReply() {
+        // 後手の最後の手 (6 手目) で先手勝率が大きく上がるが、その後の局面が無い
+        List<AbstractTable> list = record(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f);
+        assertNull(StatusManager.getBadTable(list, 1));
     }
 
     /** 低下量が閾値未満なら null */
@@ -77,18 +120,7 @@ public class StatusManagerBadTableTest {
     @Test
     public void testTiePrefersLater() {
         List<AbstractTable> list = record(0.75f, 0.5f, 0.5f, 0.25f, 0.25f, 0.0f, 0.0f);
-        assertSame(list.get(5), StatusManager.getBadTable(list, 0));
-    }
-
-    /** 評価値の欠落で1手で繋がっていない組は比較しない */
-    @Test
-    public void testSkipNonAdjacent() {
-        List<AbstractTable> list = record(0.5f, 0.5f, 0.5f, 0.0f, 0.375f, 0.25f, 0.25f);
-        AbstractTable expected = list.get(5);
-        list.remove(2); // △3四歩後 が欠落
-        list.remove(1); // ▲7六歩後 が欠落 → 初期局面の次が ▲2六歩後 になる
-        // 初期局面 → ▲2六歩後 (0.5 → 0.0) は1手で繋がらないので採用されない
-        assertSame(expected, StatusManager.getBadTable(list, 0)); // ▲2五歩 (0.375 → 0.25)
+        assertSame(list.get(SKIP + 5), StatusManager.getBadTable(list, 0));
     }
 
     /** MinMaxEvalTable 以外や空リストは null */
@@ -100,5 +132,38 @@ public class StatusManagerBadTableTest {
         list.add(new AbstractTable(t));
         list.add(new AbstractTable(new Table(t, Table.changeTeStringToInt(MOVES[0]))));
         assertNull(StatusManager.getBadTable(list, 0));
+    }
+
+    /** 新しく登録したダメな手だけを GUI に知らせる */
+    @Test
+    public void testRegisterNotifiesOnlyNew() throws InterruptedException {
+        StatusManager manager = new StatusManager();
+        List<Object> gui = new ArrayList<>();
+        manager.forGUI(gui::add);
+        List<AbstractTable> list = record(0.5f, 0.5f, 0.6f, 0.6f, 0.9f, 0.9f, 0.95f);
+        //
+        manager.registerBadTable(list, 1); // △8四歩 (0.6 → 0.9)
+        assertEquals(1, manager.topObBadTeTableSet().size());
+        assertTrue(manager.topObBadTeTableSet().contains(list.get(SKIP + 4)));
+        assertEquals(1, gui.size());
+        String message = (String) gui.getFirst();
+        assertTrue(message, message.startsWith("bad move added: 14 turn "));
+        assertTrue(message, message.endsWith("/-8384FU 0.600 -> 0.900 (total=1)"));
+        //
+        // 同じ棋譜でもう一度負けても、登録済みなので知らせない
+        manager.registerBadTable(record(0.5f, 0.5f, 0.6f, 0.6f, 0.9f, 0.9f, 0.95f), 1);
+        assertEquals(1, manager.topObBadTeTableSet().size());
+        assertEquals(1, gui.size());
+    }
+
+    /** ダメな手が無ければ登録も通知もしない */
+    @Test
+    public void testRegisterNothing() throws InterruptedException {
+        StatusManager manager = new StatusManager();
+        List<Object> gui = new ArrayList<>();
+        manager.forGUI(gui::add);
+        manager.registerBadTable(record(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f), 0);
+        assertTrue(manager.topObBadTeTableSet().isEmpty());
+        assertTrue(gui.isEmpty());
     }
 }

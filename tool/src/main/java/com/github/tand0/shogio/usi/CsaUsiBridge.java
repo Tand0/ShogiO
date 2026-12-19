@@ -215,6 +215,9 @@ public final class CsaUsiBridge {
         /** true: エンジンが考えている */
         private boolean thinking;
 
+        /** 今の手番でエンジンが最後に出した評価値 (先手が良ければ正。まだ無ければ null) */
+        private Integer score;
+
         /** 対局の結果 (終わるまでは null) */
         private String result;
 
@@ -361,6 +364,7 @@ public final class CsaUsiBridge {
                 return;
             }
             usi.send("position sfen " + startSfen + (usiMoves.isEmpty() ? "" : " moves " + String.join(" ", usiMoves)));
+            score = null;  // 前の手番の評価値を残さない
             usi.send(clock.goCommand(mySente, marginMs));
             thinking = true;
         }
@@ -402,6 +406,10 @@ public final class CsaUsiBridge {
                 throw new IOException("USI エンジンが終わりました");
             }
             if (!line.startsWith("bestmove")) {
+                final Integer s = thinking ? parseScore(line, mySente) : null;
+                if (s != null) {
+                    score = s;
+                }
                 return;  // info などは表示しない
             }
             System.out.println("USI< " + line);
@@ -409,14 +417,69 @@ public final class CsaUsiBridge {
                 return;  // 止めた後に来た bestmove
             }
             thinking = false;
-            final String[] split = line.split("\\s+");
-            final String move = (split.length >= 2) ? split[1] : "resign";
-            switch (move) {
-                case "resign" -> sendCsa("%TORYO");
-                case "win" -> sendCsa("%KACHI");
-                default -> sendCsa(board.toCsaMove(move));
+            sendCsa(addScore(bestMoveToCsa(line, board), score));
+        }
+    }
+
+    /** 詰みのときに送る評価値 (shogi-server の usiToCsa.rb と同じ) */
+    static final int MATE_SCORE = 100_000;
+
+    /**
+     * エンジンの info の行から評価値を取り出す
+     * @param line エンジンからの行 ({@code info depth 5 score cp 123 pv 7g7f}、{@code info score mate -3} など)
+     * @param sente true: エンジンが先手 (USI の評価値はエンジンから見た値なので、後手なら符号を逆にする)
+     * @return 先手が良ければ正の評価値。評価値の無い行と、2 番目以降の候補手 (multipv) の行は null
+     */
+    static Integer parseScore(String line, boolean sente) {
+        final String[] split = line.split("\\s+");
+        if (!split[0].equals("info")) {
+            return null;
+        }
+        Integer found = null;
+        for (int i = 1; i + 1 < split.length; i++) {
+            if (split[i].equals("string") || split[i].equals("pv")) {
+                break;  // この後は文章や読み筋
+            }
+            if (split[i].equals("multipv") && !split[i + 1].equals("1")) {
+                return null;
+            }
+            if (split[i].equals("score") && (i + 2 < split.length)) {
+                final String value = split[i + 2];
+                if (split[i + 1].equals("cp") && value.matches("[+-]?\\d{1,9}")) {
+                    found = Integer.parseInt(value);
+                } else if (split[i + 1].equals("mate")) {
+                    found = value.startsWith("-") ? -MATE_SCORE : MATE_SCORE;
+                }
             }
         }
+        return ((found == null) || sente) ? found : Integer.valueOf(-found);
+    }
+
+    /**
+     * 指し手の後ろに評価値のコメントを付ける (サーバの棋譜に残り、相手には届かない)
+     * @param csa サーバに送る行 (指し手、%TORYO など)
+     * @param score 評価値 (無ければ null)
+     * @return {@code +7776FU,'* 123} の形。指し手でない行と、評価値が無い場合はそのまま
+     */
+    static String addScore(String csa, Integer score) {
+        return ((score == null) || csa.startsWith("%")) ? csa : (csa + ",'* " + score);
+    }
+
+    /**
+     * エンジンの bestmove を、サーバに送る CSA の行にする
+     * @param line エンジンからの行 ({@code bestmove 7g7f ponder 3c3d}、{@code bestmove draw} など)
+     * @param board 今の局面
+     * @return CSA の行 (指し手、%TORYO、%KACHI、%HIKIWAKE)
+     */
+    static String bestMoveToCsa(String line, CsaBoard board) {
+        final String[] split = line.split("\\s+");
+        final String move = (split.length >= 2) ? split[1] : "resign";
+        return switch (move) {
+            case "resign" -> "%TORYO";
+            case "win" -> "%KACHI";
+            case "draw" -> "%HIKIWAKE";  // 24 点法の引き分け宣言
+            default -> board.toCsaMove(move);
+        };
     }
 
     /**
