@@ -17,8 +17,8 @@ android {
         applicationId = "com.github.tand0.shogio"
         minSdk = 35
         targetSdk = 37
-        versionCode = 8
-        versionName = "1.0.8"
+        versionCode = 9
+        versionName = "1.0.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

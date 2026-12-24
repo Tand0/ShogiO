@@ -1,13 +1,15 @@
 <img src="app/src/main/res/mipmap-xxxhdpi/ic_solo_round.png" alt="ShogiO のアイコン" width="192">
 
-# ShogiO
+# tand0.shogio
 
-**スマホの中でディープラーニングの将棋 AI が考えて指す、Android 用の将棋アプリ**です。
+**ShogiO は、スマホの中でディープラーニングの将棋 AI が考えて指す、Android 用の将棋アプリ**です。
 
 将棋サーバにつないで、AI 同士で対局できます。盤面を動かして AI に次の手を聞いたり、棋譜を読み込んで形勢を調べたりもできます。
 AI の学習に使うプログラムも、このリポジトリに入っています。
 
 📱 **[Google Play で入手する](https://play.google.com/store/apps/details?id=com.github.tand0.shogio)**（Android 15 以降）
+
+📖 **解説書:** 作り方や考え方は、書籍「[適当に将棋ソフトを作ろう〜〜Claude code導入編〜〜](https://www.amazon.co.jp/dp/B0HW6PTTHX)」で解説しています。
 
 ## できること
 
@@ -31,8 +33,10 @@ AI の学習に使うプログラムも、このリポジトリに入ってい�
 
 ### 棋譜を調べる
 
-- CSA 形式の棋譜を読み込んで、1 手ずつたどる
+- CSA 形式の棋譜（`.csa`）か、sfen 形式の定跡（`.db`）を読み込んで、1 手ずつたどる
 - 「棋譜の評価値確認」で、どこで形勢が動いたかを調べる
+
+ありえない局面（駒が 41 枚以上ある、ある種類の駒が多すぎるなど）が入っているファイルは、読み込まずに `Load NG` と表示します。
 
 ## 使い方
 
@@ -45,16 +49,20 @@ AI の学習に使うプログラムも、このリポジトリに入ってい�
 ### 将棋サーバで対局する
 
 1. 「ログイン」タブで、IP アドレス、Port 番号、ユーザ名、パスワードを入れます。
+   パスワードは、バックアップにも端末間の転送にも含めません。
 2. 必要なら「探索設定」で、AI が読む局面数や幅を変えます。
 3. 「接続する」を押すと、相手が見つかりしだい対局が始まります。
 
 つなぐサーバの利用ルールは、それぞれの公式ページで確認してください。
 
+このアプリで使っているオープンソースソフトウェアのライセンスは、メニューか「選択」タブの「オープンソースライセンス」で見られます。
+
 ## AI のしくみ
 
-- **モデル:** 盤面から先手の勝率を見積もる ResNet です。LiteRT を使い、端末の中で計算します。
+- **モデル:** 盤面から先手の勝率を見積もるニューラルネットワークです。ResNet のほか、SE（Channel-Attention）や Transformer（Self-Attention）を足したものも学習できます（[学習するモデルを選ぶ](#学習するモデルを選ぶappmodelkind)）。LiteRT を使い、端末の中で計算します。
 - **探索:** モンテカルロ木探索（PUCT）で、良さそうな手ほど多く読みます。
-- **詰み探索:** 探索とは別に、詰みを専門に読みます。
+- **詰み探索:** 探索とは別に、詰みを専門に読みます（証明数・反証数を使う PnDn 探索）。
+- **詰み確認係:** 終盤は、探索が読んでいる局面に詰みがあるかを、別のスレッドで調べます。指した後には、相手に詰みが無いかも確かめます。調べた数と見つけた詰みの数は、画面に出ます。
 - **先読み:** 相手が考えている間も読みます。
 - **反省:** 負けた側の形勢を大きく損ねた手を覚え、アプリを動かしている間は同じ手を避けます。
 
@@ -63,8 +71,8 @@ AI の学習に使うプログラムも、このリポジトリに入ってい�
 | モジュール | 内容 |
 |---|---|
 | [`app`](app) | Android アプリ（画面、LiteRT での推論） |
-| [`core`](core) | 将棋のルール、探索、詰み探索、CSA プロトコル（Android に依存しない Java） |
-| [`tool`](tool) | 棋譜からの学習データ作り、モデルの学習（Python）、USI エンジンとの対局 |
+| [`core`](core) | 将棋のルール、探索、詰み探索、CSA プロトコル、棋譜と定跡の読み込み（Android に依存しない Java。UnitTest は core で動かせます） |
+| [`tool`](tool) | 棋譜からの学習データ作り、モデルの学習（Python）、USI エンジンとの対局（対局用の CSA サーバも Java で入っています） |
 
 ### アプリをビルドする
 
@@ -75,6 +83,7 @@ cd ShogiO
 ```
 
 Android Studio で開いてビルドすることもできます。
+Android Gradle Plugin（`gradle/libs.versions.toml` の `agp`）は、使っている Android Studio が対応している版にしてください（alpha 版の AGP は、Canary 版の Android Studio でないと使えません）。
 
 **注意:** 定跡ファイル `app/src/main/assets/mytable_small.zip` は、大きすぎるためリポジトリに入っていません。定跡を使うには、`tool` で自分で作る必要があります。
 
@@ -85,14 +94,14 @@ Android Studio で開いてビルドすることもできます。
 | プログラム | 役割 |
 |---|---|
 | [`A000All.java`](tool/src/main/java/com/github/tand0/shogio/tool/A000All.java) | 棋譜から学習データを作り、モデルを学習します（A001 〜 A006 を順に動かします）。できあがっているものは飛ばすので、途中で止まっても続きから動かせます。 |
-| [`B000All.java`](tool/src/main/java/com/github/tand0/shogio/tool/B000All.java) | 学習を一回り進めます。学習したモデルで局面を読み直し、学習データを作り直して、続きから学習します（A004 〜 A006）。 |
+| [`B000All.java`](tool/src/main/java/com/github/tand0/shogio/tool/B000All.java) | 学習を一回り進めます。学習したモデルで局面を読み直し、学習データを作り直して、続きから学習します（A004 〜 A006）。動かすたびに一回り進むので、何もせずに終わることはありません。 |
 | [`C000All.java`](tool/src/main/java/com/github/tand0/shogio/tool/C000All.java) | ShogiO 同士の自動対局を続けて指させ、学習に足す棋譜を作ります。エンターキーを押すと、棋譜を A001 が読める zip に書き出して終わります（[`SelfKifuExport.java`](tool/src/main/java/com/github/tand0/shogio/tool/SelfKifuExport.java)）。 |
 
 ふだんの流れは次のとおりです。
 
 1. 最初に `A000All` で学習します。
 2. 学習を進めるときは `B000All` を動かします。
-3. 自分の対局を学習に足すときは、`C000All` で自動対局をして、書き出した zip（`tool/build/selfkifu/self_kifu.zip`）を `config.properties` の `app.load.target` に足します。
+3. 自分の対局を学習に足すときは、`C000All` で自動対局をします。書き出した zip（`tool/build/selfkifu/self_kifu.zip`）を、`config.properties` の `app.load.target.09` の場所（例：`E:/assets/target/self_kifu.zip`）にコピーします（`tool/build` は消えることがあるので、外に置きます）。
    そのあと `A000All` を動かします。各工程は、前の工程のファイルの方が新しければ作り直すので、手で消すものはありません。
    - A001 〜 A003：棋譜の zip や 7z、前の工程の DB の方が新しければ、DB を作り直します。
    - A004：`mytable_total.db` の方が新しければ、探索済みの局面はそのまま使い、足された局面だけを探索します。
@@ -104,9 +113,22 @@ Android Studio で開いてビルドすることもできます。
 
 `C000All` は、モデルを TensorFlow Java で動かします。TensorFlow Java には Windows 用のライブラリが無いので、WSL から実行します。やねうら王との対局は、学習には使いません。
 
-棋譜と出力の置き場所は [`config.properties`](app/src/main/assets/config.properties) で指定します。
+#### 設定（`config.properties`）
 
-Python のプログラムは、WSL (Ubuntu) に作った仮想環境で動かします。
+棋譜と出力の置き場所は [`config.properties`](app/src/main/assets/config.properties) で指定します。主なものは次のとおりです。
+
+| キー | 内容 |
+|---|---|
+| `app.load.target.01` 〜 | 読み込む棋譜の zip か 7z。まだ無いファイル（`C000All` で後から作る棋譜など）は、`not found (skip)` と表示して飛ばします。 |
+| `app.db.all` など | 工程ごとに作る DB の置き場所 |
+| `app.db.tmp` | 作業用フォルダ。SQLite の一時ファイル（並べ替えや一時表。1 つの棋譜ファイルにつき数 GB）を、C: や `/tmp` ではなくここに置きます。フォルダが無ければ作ります。 |
+| `app.model.dir`、`app.model.kind` | モデルの置き場所と種類（下の「学習するモデルを選ぶ」） |
+
+A001 は、棋譜を読む間は索引の無い一時表に追記し、最後に並べ替えてから DB に書き込みます（ばらばらの順で書くより数倍速くなります）。
+
+#### Python の実行環境
+
+Python のプログラムは、WSL (Ubuntu) に作った仮想環境で動かします。TensorFlow などはこの仮想環境にだけ入れるので、Windows 側に Python があっても、そちらでは動かしません。
 
 ```
 python3 -m venv .venv
@@ -132,10 +154,6 @@ python3 -m venv .venv
   3. 新しいモデルで探索し直すときは、そのあと `B000All` を動かします。`A000All` をもう一度動かしても探索し直しません。
 - 同じ種類を最初から学習し直すときは、`B000All scratch=true` を動かします（その置き場所の `model.keras` を `.old` にします）。
 - `se_attn` は Attention の分だけ推論が重くなります（PC の CPU で 1 局面あたり、`resnet` より 1 スレッドで約 2 割、4 スレッドで約 4 割）。スマホの GPU では Attention の演算が CPU に戻されることがあるので、アプリに入れる前に実機で速さを確かめてください。
-
-## 解説書
-
-作り方や考え方は、書籍「[適当に将棋ソフトを作ろう〜〜Claude code導入編〜〜](https://www.amazon.co.jp/dp/B0HW6PTTHX)」で解説しています。
 
 ## 不具合の報告と要望
 

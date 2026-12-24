@@ -65,16 +65,7 @@ public class A001DBCreate extends MyTimer {
         int rate = MyPropertiesAccess.getInt(PropertyDefine.APP_RATE_MIN);
         //
         Map<String, String> map = MyPropertiesAccess.getMap(PropertyDefine.APP_LOAD_TARGET);
-        List<String> list = map.values().stream()
-                .map(String::trim)
-                .filter(targetZip ->{
-                    if (checkSkipString(targetZip)) {
-                        System.out.println("skipping f=" + targetZip);
-                        return false;
-                    }
-                    return true;
-                })
-                .toList();
+        List<String> list = selectTargets(map.values());
 
         for (String targetZip : list) {
             String targetZipDB = getTargetZipDB(folder,targetZip);
@@ -139,7 +130,30 @@ public class A001DBCreate extends MyTimer {
      * @param targetDir フォルダ名情報
      * @return true: skip対象、 false: skipしない
      */
-    private boolean checkSkipString(String targetDir) {
+    /**
+     * 読み込む棋譜のファイルを選ぶ (設定の app.load.target.* の値)。
+     * 空・none などの値と、まだ無いファイル (C000All で後から作る自己対局の棋譜など) は、知らせるだけで飛ばす (エラーにしない)
+     * @param targets 設定の値
+     * @return 読み込むファイル (設定の順)
+     */
+    static List<String> selectTargets(java.util.Collection<String> targets) {
+        return targets.stream()
+                .map(String::trim)
+                .filter(targetZip -> {
+                    if (checkSkipString(targetZip)) {
+                        System.out.println("skipping f=" + targetZip);
+                        return false;
+                    }
+                    if (!new File(MyPropertiesAccess.toLocalPath(targetZip)).exists()) {
+                        System.out.println("not found (skip) f=" + targetZip);
+                        return false;
+                    }
+                    return true;
+                })
+                .toList();
+    }
+
+    private static boolean checkSkipString(String targetDir) {
         String checkString = targetDir.toLowerCase(Locale.JAPANESE);
         //
         return checkString.isEmpty()

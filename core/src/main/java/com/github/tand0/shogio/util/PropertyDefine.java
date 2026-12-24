@@ -40,6 +40,9 @@ public interface PropertyDefine {
     /** 棋譜を全て DB に織り込んだもの */
     String APP_DB_ALL = "app.db.all";
 
+    /** 作業用フォルダ。SQLite の一時ファイル (並べ替えや一時表) を置く */
+    String APP_DB_TMP = "app.db.tmp";
+
     /** 処理した DB を全てまとめたもの */
     String APP_DB_TOTAL = "app.db.total";
 

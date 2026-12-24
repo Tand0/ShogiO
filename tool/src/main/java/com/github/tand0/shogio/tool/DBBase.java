@@ -213,6 +213,44 @@ public abstract class DBBase extends MyTimer {
         return countMax;
     }
 
+    /**
+     * SQLite の一時ファイルを置くフォルダ (設定の app.db.tmp)。フォルダが無ければ作る。
+     * @return フォルダの絶対パス (設定ファイルが読めない、または app.db.tmp が無い場合は null)
+     * @throws java.io.UncheckedIOException フォルダを作れない場合
+     */
+    static String tempDir() {
+        final String value;
+        try {
+            value = MyPropertiesAccess.getString(PropertyDefine.APP_DB_TMP);
+        } catch (IOException e) {
+            return null; // 設定ファイルが無い (テストなど)
+        }
+        // getString は、キーが無いとキーの名前をそのまま返す
+        if ((value == null) || value.equals(PropertyDefine.APP_DB_TMP)) {
+            return null;
+        }
+        return tempDirOf(value);
+    }
+
+    /**
+     * SQLite の一時ファイルを置くフォルダを、設定の値から作る (フォルダが無ければ作る)。
+     * @param value 設定の値 (Windows のパスでも良い。空なら null を返す)
+     * @return フォルダの絶対パス (値が空なら null)
+     * @throws java.io.UncheckedIOException フォルダを作れない場合
+     */
+    static String tempDirOf(String value) {
+        if ((value == null) || value.isBlank()) {
+            return null;
+        }
+        final java.nio.file.Path dir = java.nio.file.Paths.get(MyPropertiesAccess.toLocalPath(value.trim()));
+        try {
+            java.nio.file.Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException("app.db.tmp のフォルダを作れません: " + dir, e);
+        }
+        return dir.toAbsolutePath().toString();
+    }
+
     /** 書き込み用の接続のキャッシュの大きさ (KiB。負の値は KiB 単位の指定) */
     public static final int WRITE_CACHE_KIB = 512 * 1024;
 
@@ -223,7 +261,20 @@ public abstract class DBBase extends MyTimer {
      * @return 設定 (DriverManager.getConnection(url, config.toProperties()) で使う)
      */
     public static SQLiteConfig bulkWriteConfig() {
+        return bulkWriteConfig(tempDir());
+    }
+
+    /**
+     * たくさん書き込む DB の接続の設定 (SQLite の一時ファイルを置くフォルダを指定する)。
+     * @param tempDir SQLite の一時ファイル (並べ替えや一時表) を置くフォルダ (null なら SQLite の既定の場所)
+     * @return 設定 (DriverManager.getConnection(url, config.toProperties()) で使う)
+     */
+    static SQLiteConfig bulkWriteConfig(String tempDir) {
         SQLiteConfig config = new SQLiteConfig();
+        if (tempDir != null) {
+            // 一時ファイルを C: や /tmp ではなく、app.db.tmp のフォルダに置く
+            config.setTempStoreDirectory(tempDir);
+        }
         // WAL モードにする // ディスクへの書き込みを高速化
         config.setJournalMode(SQLiteConfig.JournalMode.WAL);
         // OSのディスク書き込み完了を待たずに、次の処理へ進む

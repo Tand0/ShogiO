@@ -500,6 +500,11 @@ public class A004DBSearch extends MyTimer {
             SQLiteConfig readConfig = new SQLiteConfig();
             readConfig.setReadOnly(true);
             readConfig.setOpenMode(SQLiteOpenMode.OPEN_URI);
+            // ORDER BY RANDOM() の並べ替えの一時ファイルも、app.db.tmp のフォルダに置く
+            final String tempDir = DBBase.tempDir();
+            if (tempDir != null) {
+                readConfig.setTempStoreDirectory(tempDir);
+            }
             try (Connection connRead = DriverManager.getConnection(toReadOnlyUrl(sourceDb),
                     readConfig.toProperties());
                  Connection save = DriverManager.getConnection("jdbc:sqlite:" + tempDbFile.getAbsolutePath(),
