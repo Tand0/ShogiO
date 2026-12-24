@@ -140,11 +140,51 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
      * @return SavedModel のフォルダ (求められない場合は null)
      */
     public static String defaultModelDir() {
+        final String root = modelRootDir();
+        return (root == null) ? null : new File(root, SAVED_MODEL_NAME).toString();
+    }
+
+    /** config.properties の app.model.kind の代わりに使う model の種類を渡す Java のシステムプロパティ
+     * (YaneMatch で、種類の違う model どうしを指させるときに使う) */
+    public static final String MODEL_KIND_PROPERTY = "shogio.model.kind";
+
+    /** 学習する model の種類の既定値 (config.properties に app.model.kind が無い場合) */
+    public static final String DEFAULT_MODEL_KIND = "resnet";
+
+    /** 学習した model の置き場 (model.keras、model_saved_model などがあるフォルダ) を求める。
+     * config.properties の app.model.dir と app.model.kind から決める (Python の A001_create.model_dir_of() と同じ決まり)
+     * @return 置き場 (実行している OS で使えるパス。求められない場合は null)
+     */
+    public static String modelRootDir() {
         try {
-            return modelDirOf(MyPropertiesAccess.getString(PropertyDefine.APP_MODEL_DIR));
+            final String kind = modelKind(MyPropertiesAccess.getString(PropertyDefine.APP_MODEL_KIND));
+            return modelRootDirOf(MyPropertiesAccess.getString(PropertyDefine.APP_MODEL_DIR),
+                    PropertyDefine.APP_MODEL_KIND.equals(kind) ? null : kind);
         } catch (IOException e) {
             return null;
         }
+    }
+
+    /** 使う model の種類 (システムプロパティ shogio.model.kind があれば、そちらを優先する)
+     * @param configKind config.properties の app.model.kind の値
+     * @return model の種類
+     */
+    static String modelKind(String configKind) {
+        return System.getProperty(MODEL_KIND_PROPERTY, configKind);
+    }
+
+    /** model の種類ごとの置き場を求める
+     * @param modelDir app.model.dir の値 (Windows のパスでもよい)
+     * @param kind model の種類 (null や空なら resnet)。resnet は modelDir そのもの、ほかは「modelDir + _ + 種類」
+     * @return 置き場 (実行している OS で使えるパス)
+     */
+    static String modelRootDirOf(String modelDir, String kind) {
+        final String local = MyPropertiesAccess.toLocalPath(modelDir);
+        final String k = (kind == null) ? "" : kind.trim();
+        if (k.isEmpty() || k.equals(DEFAULT_MODEL_KIND)) {
+            return local;
+        }
+        return local.replaceAll("[/\\\\]+$", "") + "_" + k;
     }
 
     /** app.model.dir の値から、SavedModel のフォルダを求める

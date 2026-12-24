@@ -14,7 +14,7 @@ public class TableDefineTest {
 
     /** 定義が存在するか？ */
     @Test
-    public void testDefine() {
+    public void defineTest() {
         String[] keyword = {
                 TableDefine.STRING_LOS,
                 TableDefine.STRING_WIN,
@@ -29,7 +29,7 @@ public class TableDefineTest {
 
     /** getRate の test */
     @Test
-    public void testGetRate() {
+    public void getRateTest() {
         // 'black_rate:Kristallweizen-Core2Duo-P7450+81dc9bdb52d04dc20036dbd8313ed055:3780.0
         // 'white_rate:gikou2_1c+4849c06b4665cfdb26a86eaa9439dd53:3300.0
         float x;
@@ -43,7 +43,7 @@ public class TableDefineTest {
 
     /** 子が空 → 詰み判定（先手） */
     @Test
-    public void testSenteTsumi() {
+    public void senteTsumiTest() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
             public List<AbstractTable> createChild() {
@@ -59,7 +59,7 @@ public class TableDefineTest {
 
     /** 子が空 → 詰み判定（後手） */
     @Test
-    public void testGoteTsumi() {
+    public void goteTsumiTest() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
             public List<AbstractTable> createChild() {
@@ -75,7 +75,7 @@ public class TableDefineTest {
 
     /** heckWinTeTableList が true → 勝ち判定（先手） */
     @Test
-    public void testCheckWinSente() {
+    public void checkWinSenteTest() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
             public List<AbstractTable> createChild() {
@@ -91,7 +91,7 @@ public class TableDefineTest {
 
     /** データが全く無い → win/los をそのまま返す */
     @Test
-    public void testNoData() {
+    public void noDataTest() {
         Table table = new Table(null, 0);
 
         MainDatabase base = (key -> null);
@@ -103,7 +103,7 @@ public class TableDefineTest {
 
     /** 最良の EvalTeTable を選択する */
     @Test
-    public void testBestEvalSelection() {
+    public void bestEvalSelectionTest() {
         // 子を2つ用意
         AbstractTable child1 = new AbstractTable(new Table(null, 0));
         AbstractTable child2 = new AbstractTable(
@@ -295,8 +295,9 @@ public class TableDefineTest {
             "+4959OU",
             "-4151OU");  // 盤面と手番が最初と同じになる (先手の持ち駒の金が無い)
 
-    /** 同じ盤面に戻り先手が金を損した (先手不利) 棋譜で後手が勝った場合は、
-     * 同一局面以前 (最初の局面) の負け数だけを下げる
+    /** 先手が投了して後手が勝った場合は、後手の駒の並びが前と同じに戻った間の局面の負け数 (後手の数) を下げる。
+     * 後手の駒 (5一玉と 1七金) は、0・4・8 局面 (先手番) と 1・5 局面 (後手番) で同じ並びになるので、
+     * 1 ～ 8 局面を下げる。先手の数 (負けた側) はそのまま
      */
     @Test
     public void sameBoardDecreaseGoteWinTest() throws IOException {
@@ -304,14 +305,14 @@ public class TableDefineTest {
         assertWinner(eval, false);
         Assert.assertEquals(9, eval.size());
         for (int i = 0; i < eval.size(); i++) {
-            long los = (i == 0) ? TableDefine.ONE_WIN - TableDefine.ONE_LOS : TableDefine.ONE_WIN;
+            long los = (i == 0) ? TableDefine.ONE_WIN : TableDefine.ONE_WIN - TableDefine.ONE_LOS;
             Assert.assertEquals("負け数 " + i, los, eval.get(i).los);
             Assert.assertEquals("勝ち数 " + i, TableDefine.ONE_LOS, eval.get(i).win);
         }
     }
 
-    /** 同じ盤面に戻り先手が金を損した (先手不利) 棋譜で先手が勝った場合は、
-     * 同一局面以降 (1 手目から) の勝ち数を下げる
+    /** 後手が投了して先手が勝った場合は、先手の駒の並びが前と同じに戻った間の局面の勝ち数 (先手の数) を下げる。
+     * 先手の駒は、0・2・8 局面 (5九玉だけ) と 3・9 局面 (5八玉だけ) で同じ並びになるので、1 ～ 9 局面を下げる
      */
     @Test
     public void sameBoardDecreaseSenteWinTest() throws IOException {
@@ -325,17 +326,68 @@ public class TableDefineTest {
         }
     }
 
-    /** 高速化の前に記録した testRegressionEvalMove() の値 */
+    /** 負けた側 (後手) の駒の並びだけが前と同じに戻っても、どの局面も下げない。
+     * 先手の玉は 5九 → 5八 → 5七 → 5六 と進み、後手の玉は 5一 → 4一 → 5一 と戻る
+     */
+    @Test
+    public void sameBoardLoserOnlyTest() throws IOException {
+        final List<String> game = new ArrayList<>(SAME_BOARD_GAME.subList(0, 10));  // 盤面だけ (持ち駒なし)
+        game.add("+");
+        game.addAll(List.of("+5958OU", "-5141OU", "+5857OU", "-4151OU", "+5756OU"));
+        List<DatabaseTable> eval = readCsa(csa(game, "%TORYO"));  // 後手投了
+        assertWinner(eval, true);
+        Assert.assertEquals(6, eval.size());
+        for (DatabaseTable t : eval) {
+            Assert.assertEquals(TableDefine.ONE_WIN, t.win);
+            Assert.assertEquals(TableDefine.ONE_LOS, t.los);
+        }
+    }
+
+    /** 引き分け (%HIKIWAKE。後手の勝ちとして読む) は、駒の並びが同じに戻っても下げない */
+    @Test
+    public void sameBoardDrawTest() throws IOException {
+        for (DatabaseTable t : readCsa(csa(SAME_BOARD_GAME, "%HIKIWAKE"))) {
+            Assert.assertEquals(TableDefine.ONE_WIN, t.los);
+            Assert.assertEquals(TableDefine.ONE_LOS, t.win);
+        }
+    }
+
+    /** getSideBoard() は、その側の盤上の駒だけを取り出す */
+    @Test
+    public void getSideBoardTest() {
+        final Table t = new Table(null, 0);  // 平手
+        final byte[] black = t.getSideBoard(0);
+        final byte[] white = t.getSideBoard(1);
+        int b = 0;
+        int w = 0;
+        for (int pos = 0; pos < black.length; pos++) {
+            if (black[pos] != TableDefine.pNull) {
+                b++;
+                Assert.assertEquals(0, Table.isSideKoma(black[pos]));
+                Assert.assertEquals(TableDefine.pNull, white[pos]);
+            }
+            if (white[pos] != TableDefine.pNull) {
+                w++;
+                Assert.assertEquals(1, Table.isSideKoma(white[pos]));
+            }
+        }
+        Assert.assertEquals(20, b);
+        Assert.assertEquals(20, w);
+    }
+
+    /** 高速化の前に記録した regressionEvalMoveTest() の値 */
     private static final String GOLDEN_EVAL_MOVE =
             "85abcb38968d6d4a5879448a3861c2420537fe3caf32376c4d41863f1e536200";
 
-    /** 高速化の前に記録した testRegressionCsa() の値 */
+    /** regressionCsaTest() の値。
+     * 同じ盤面で勝率を下げる処理を、勝った側の駒の並びが同じに戻ったときだけ下げる (打開を促す) 形に
+     * 変えたときに記録し直した (高速化の前に記録した値は d3449d2d…6245) */
     private static final String GOLDEN_CSA =
-            "d3449d2dd9868e83c507487260dd347ff5eab3ea790d4ff8e73b0e1af90d6245";
+            "067263418deef548ebf7b03f8691b3ccb6ffd0d74959aeb6ca0009b2741f967d";
 
     /** 高速化の前後で、DB の手の選び方の結果が変わらないことを確かめる (DB の値は key から決める) */
     @Test
-    public void testRegressionEvalMove() {
+    public void regressionEvalMoveTest() {
         final List<Table> tables = RegressionHelper.randomTables(20, 100);
         final MainDatabase base = key -> {
             final long h = key[0] ^ (key[1] * 31) ^ (key[2] * 17) ^ (key[3] * 7);
@@ -357,7 +409,7 @@ public class TableDefineTest {
 
     /** %HIKIWAKE で終わった棋譜は、どちらが宣言しても後手の勝ちとして読む */
     @Test
-    public void testHikiwake() throws IOException {
+    public void hikiwakeTest() throws IOException {
         for (int side = 0; side <= 1; side++) {
             final List<DatabaseTable> eval = readCsa(csa(TableTest.declarationPosition(side, 24), "%HIKIWAKE"));
             Assert.assertFalse(eval.isEmpty());
@@ -371,7 +423,7 @@ public class TableDefineTest {
 
     /** 高速化の前後で、棋譜の読み込み (勝敗・詰み・同じ局面の処理) の結果が変わらないことを確かめる */
     @Test
-    public void testRegressionCsa() {
+    public void regressionCsaTest() {
         final String actual = RegressionHelper.digest(out -> {
             for (int seed = 1; seed <= 30; seed++) {
                 final java.util.Random r = new java.util.Random(seed);

@@ -13,7 +13,7 @@ public class SearchBiasTest {
 
     /** 補正した探索値の重み付き平均が、勝敗から作った勝率の平均と同じになる */
     @Test
-    public void testMeanMatches() {
+    public void meanMatchesTest() {
         final int n = 5000;
         final SearchBias bias = new SearchBias();
         final Random random = new Random(1);
@@ -39,7 +39,7 @@ public class SearchBiasTest {
 
     /** 区間ごとに違う補正量を使い、局面が足りない区間は全体の補正量を使う */
     @Test
-    public void testBins() {
+    public void binsTest() {
         final SearchBias bias = new SearchBias();
         for (int i = 0; i < SearchBias.MIN_COUNT; i++) {
             bias.add(0.5f, 0.6f, 1.0f, 0, MAX);     // 序盤: 高すぎる
@@ -53,7 +53,7 @@ public class SearchBiasTest {
 
     /** 0.0 と 1.0 は動かず、順番も変わらない */
     @Test
-    public void testKeepEndsAndOrder() {
+    public void keepEndsAndOrderTest() {
         final SearchBias bias = new SearchBias();
         for (int i = 0; i < SearchBias.MIN_COUNT; i++) {
             bias.add(0.0f, 0.9f, 1.0f, 0, MAX);     // 補正量は上限で止まる
@@ -71,7 +71,7 @@ public class SearchBiasTest {
 
     /** 局面が少ないときと、clear() の後は補正しない */
     @Test
-    public void testNoCorrection() {
+    public void noCorrectionTest() {
         final SearchBias bias = new SearchBias();
         bias.add(0.2f, 0.8f, 1.0f, 0, MAX);
         assertEquals(0.8f, bias.correct(0.8f, 0, MAX), 1e-6f);
@@ -85,7 +85,7 @@ public class SearchBiasTest {
 
     /** 進行度の区間 */
     @Test
-    public void testBin() {
+    public void binTest() {
         assertEquals(0, SearchBias.bin(0, MAX));
         assertEquals(SearchBias.BINS - 1, SearchBias.bin(MAX * 2, MAX));
         assertEquals(SearchBias.BINS - 1, SearchBias.bin(0, A005DBWrite.toProgressMax(1)));  // 手数が分からない局面

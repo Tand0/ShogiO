@@ -23,11 +23,11 @@ public class A002DBSmall extends DBBase {
 
     /**
      * メイン処理
-     * @param arg arg
+     * @param ignoredArg arg
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
-    public static void main(String[] arg) throws SQLException, IOException {
+    public static void main(String[] ignoredArg) throws SQLException, IOException {
         A002DBSmall db = new A002DBSmall();
         int border = MyPropertiesAccess.getInt(PropertyDefine.APP_BORDER);
         int maxTurn = MyPropertiesAccess.getInt(PropertyDefine.APP_DB_SMALL_MAX_TURN);

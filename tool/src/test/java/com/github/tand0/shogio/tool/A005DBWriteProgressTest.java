@@ -10,7 +10,7 @@ public class A005DBWriteProgressTest {
 
     /** 進行度は手数だけで決まり、対局の総手数には依存しない */
     @Test
-    public void testProgressIgnoresGameLength() {
+    public void progressIgnoresGameLengthTest() {
         final long turn = 40;
         // 60 手で終わった対局と 200 手で終わった対局で、同じ手数の局面の教師信号が同じ
         float shortGame = DatabaseTable.getWinLosToRate(
@@ -29,7 +29,7 @@ public class A005DBWriteProgressTest {
 
     /** 手数が分からない局面 (定跡・悪手 DB: turn=0, max=1) はこれまで通り終盤扱い */
     @Test
-    public void testUnknownTurnKeepsEndGame() {
+    public void unknownTurnKeepsEndGameTest() {
         Assert.assertEquals(1, A005DBWrite.toProgressMax(1));
         Assert.assertEquals(0, A005DBWrite.toProgressMax(0));
         Assert.assertEquals(A005DBWrite.PROGRESS_FULL_TURN, A005DBWrite.toProgressMax(2));
@@ -40,7 +40,7 @@ public class A005DBWriteProgressTest {
 
     /** 学習の重み */
     @Test
-    public void testSampleWeight() {
+    public void sampleWeightTest() {
         Assert.assertEquals(1.0f, A005DBWrite.getSampleWeight(1, 0), 0f);
         Assert.assertEquals(1.0f, A005DBWrite.getSampleWeight(0, 1), 0f);
         float one = A005DBWrite.getSampleWeight(10, 1);

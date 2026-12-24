@@ -44,11 +44,11 @@ public class A001DBCreate extends MyTimer {
 
     /**
      * メイン処理
-     * @param arg arg
+     * @param ignoredArg arg
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
-    public static void main(String[] arg) throws SQLException,IOException {
+    public static void main(String[] ignoredArg) throws SQLException,IOException {
         A001DBCreate db = new A001DBCreate();
         db.run();
     }
@@ -78,9 +78,15 @@ public class A001DBCreate extends MyTimer {
 
         for (String targetZip : list) {
             String targetZipDB = getTargetZipDB(folder,targetZip);
-            if ((new File(targetZipDB)).exists()) {
+            final File zipDb = new File(targetZipDB);
+            if (isUpToDate(zipDb, List.of(new File(targetZip)))) {
                 System.out.println("skipping f=" + targetZipDB);
                 continue;
+            }
+            if (zipDb.exists()) {
+                // 棋譜の zip や 7z が DB より新しい (棋譜を足して書き出し直した): DB を消して作り直す
+                System.out.println("re-creating (source is newer) f=" + targetZipDB);
+                deleteOldDb(zipDb);
             }
             // 作りかけの名前で書き、最後まで終わってから本来の名前に変える
             // (途中で止まっても本来の名前のファイルが残らないので、次の実行で作り直される)
@@ -95,12 +101,17 @@ public class A001DBCreate extends MyTimer {
                 try (Statement stmt = conn.createStatement()) {
                     // テーブルがなければ生成する
                     this.createSQL(stmt);
+                    // [高速化] 棋譜を読む間は索引の無い作業用の表に追記だけをして、最後に主キーの順に並べて書き込む。
+                    // ばらばらの順のキーで主キーの B-tree に書き込むと、commit がとても遅い (時間の 8 割以上)
+                    DBBase.createStageTables(stmt);
                 }
-                try (PreparedStatement ps1 = conn.prepareStatement(INSERT_SQL);
-                     PreparedStatement ps2 = conn.prepareStatement(INSERT_TURN_SQL)) {
+                try (PreparedStatement ps1 = conn.prepareStatement(DBBase.STAGE_INSERT_SQL);
+                     PreparedStatement ps2 = conn.prepareStatement(DBBase.STAGE_TURN_INSERT_SQL)) {
                     runTarget(targetZip, conn, ps1, ps2, rate);
+                    // 最後に溜まっている分も書き込む (executeBatch しないで閉じると捨てられる)
+                    commit(conn, ps1, ps2);
                 }
-                conn.commit();
+                DBBase.writeSorted(conn, this);
             }
             commitTempDb(tempDb, new File(targetZipDB));
         }
@@ -336,9 +347,15 @@ public class A001DBCreate extends MyTimer {
             String targetDb, List<String> list, String folder)
             throws SQLException, IOException {
         File dbFile = new File(targetDb);
-        if (dbFile.exists()) {
+        final List<File> sources = list.stream().map(z -> new File(getTargetZipDB(folder, z))).toList();
+        if (isUpToDate(dbFile, sources)) {
             System.out.println("skipping f=" + dbFile.getAbsolutePath());
             return;
+        }
+        if (dbFile.exists()) {
+            // 結合する元の DB を作り直した: 結合した DB も作り直す
+            System.out.println("re-creating (a source db is newer) f=" + dbFile.getAbsolutePath());
+            deleteOldDb(dbFile);
         }
         System.out.println("creating f=" + targetDb);
         // SQLを開いていく

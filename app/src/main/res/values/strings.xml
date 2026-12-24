@@ -11,7 +11,7 @@
     <string name="ip_gserver_denryu_sen_jp">gserver.denryu-sen.jp</string>
     <string name="setting_port">Port Number</string>
     <string name="setting_user">User Name</string>
-    <string name="setting_pass">Password</string>
+    <string name="setting_pass">Password (not included in backups or device-to-device transfers)</string>
     <string name="setting_ip_hint">10.0.2.2</string>
     <string name="setting_port_hint">4081</string>
     <string name="setting_user_hint">tand0.shogio</string>
@@ -23,10 +23,10 @@
     <string name="setting_looping">Continue</string>
     <string name="setting_looping_hint">Continue Game</string>
     <string name="setting_explorer">Explorer</string>
-    <string name="explorer_max_table_factory">Max Table Factory</string>
-    <string name="explorer_max_no_change">Max No Change</string>
-    <string name="explorer_max_level">Max Level</string>
-    <string name="explorer_min_son">Min Son</string>
+    <string name="explorer_max_table_factory">Max Table Factory (not saved)</string>
+    <string name="explorer_max_no_change">Max No Change (not saved)</string>
+    <string name="explorer_max_level">Max Level (not saved)</string>
+    <string name="explorer_min_son">Min Son (not saved)</string>
     <string name="setting_stop">Stop</string>
     <string name="setting_stop_hint">Stop Game</string>
     <string name="setting_spinner">Select */+/-</string>
@@ -44,7 +44,8 @@
     <string name="engine_database">Database</string>
     <string name="engine_eval">Eval</string>
     <string name="engine_db_move">Eval from DB</string>
-    <string name="engine_explorer">Explorer</string>
+    <string name="engine_explorer">Eval (MinMax)</string>
+    <string name="engine_explorer_puct">Eval (MCTS)</string>
     <string name="engine_mate">Mate</string>
     <string name="engine_top_of_bad">Forbidden table</string>
     <string name="engine_read_csa">Read CSA File</string>
@@ -56,5 +57,9 @@
 </string>
     <string name="action_policy">Privacy Policy and Overview</string>
     <string name="action_policy_hint">A privacy policy is required by Google Play Store policies, and you cannot publish this app without one.</string>
+    <string name="action_oss_license">Open source licenses</string>
+    <string name="action_oss_license_hint">Licenses of the open source software used in this app.</string>
+    <string name="oss_license_hint">This app uses the following open source software. Tap one to see its license.</string>
+    <string name="oss_license_read_error">Could not read the license text.</string>
 
 </resources>

@@ -110,8 +110,12 @@ def main():
     MobileNet の model (A001_create_mobilenetv5.py) の結果は上書きしない。
     """
     result_dir = base.to_wsl_path(RESULT_DIR_PROP)
-    print(f"ResNet: blocks={RESNET_BLOCKS}, filters={RESNET_FILTERS}, 結果のフォルダ={result_dir}")
-    base.main(build_fn=build_resnet_regression, result_dir=result_dir)
+    # config.properties の app.model.kind で ResNet を選んでいるときだけ、app の assets にコピーする
+    # (ほかの model を選んでいるときに、アプリの model を ResNet に戻さない)
+    copy_assets = base.model_kind() == base.MODEL_KIND_RESNET
+    print(f"ResNet: blocks={RESNET_BLOCKS}, filters={RESNET_FILTERS}, 結果のフォルダ={result_dir}, "
+          f"assets にコピー={copy_assets}")
+    base.main(build_fn=build_resnet_regression, result_dir=result_dir, copy_assets=copy_assets)
 
 
 if __name__ == "__main__":

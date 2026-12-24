@@ -37,14 +37,14 @@ public class A005DBWriteRecordTest {
 
     /** レコードの大きさは 入力 + 教師信号 + 重み */
     @Test
-    public void testRecordBytes() {
+    public void recordBytesTest() {
         Assert.assertEquals(9 * 9 * InputGen.MAX_CHANNEL * 2, A005DBWrite.INPUT_BYTES);  // float16
         Assert.assertEquals(A005DBWrite.INPUT_BYTES + 8, A005DBWrite.RECORD_BYTES);
     }
 
     /** 上限の件数ごとにファイルを分け、GZIP で展開するとレコードがそのまま並んでいる */
     @Test
-    public void testRecordWriter() throws IOException {
+    public void recordWriterTest() throws IOException {
         Path dir = tmp.getRoot().toPath();
         ByteBuffer rec = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
         try (A005DBWrite.RecordWriter w = new A005DBWrite.RecordWriter(dir, "train_", 2)) {
@@ -69,7 +69,7 @@ public class A005DBWriteRecordTest {
 
     /** 振り分けはキーだけで決まり、約 1/VALIDATION_BUCKETS が推定用になる */
     @Test
-    public void testIsValidation() {
+    public void isValidationTest() {
         Random r = new Random(1);
         final int n = 200000;
         int val = 0;
@@ -96,7 +96,7 @@ public class A005DBWriteRecordTest {
 
     /** count.json の中身 */
     @Test
-    public void testCountJson() {
+    public void countJsonTest() {
         Assert.assertEquals("{\"record_bytes\": " + A005DBWrite.RECORD_BYTES + ", \"input_dtype\": \"float16\""
                         + ", \"channel_max\": " + InputGen.MAX_CHANNEL + ", \"train\": 10, \"val\": 2}\n",
                 A005DBWrite.toCountJson(10, 2));
@@ -104,7 +104,7 @@ public class A005DBWriteRecordTest {
 
     /** 入力の値は float16 にしても誤差が小さい (0、1、利きの数 × 0.1、持ち駒の枚数 / 最大枚数) */
     @Test
-    public void testFloat16Precision() {
+    public void float16PrecisionTest() {
         for (int den : new int[] {2, 4, 18}) {
             for (int num = 0; num <= den; num++) {
                 final float v = (float) num / den;
@@ -121,7 +121,7 @@ public class A005DBWriteRecordTest {
 
     /** 作り直すときは、このクラスのファイルと古い形式の zip を消してフォルダも消す */
     @Test
-    public void testCleanSaveDir() throws IOException {
+    public void cleanSaveDirTest() throws IOException {
         Path dir = tmp.newFolder("bin_mytable_total").toPath();
         for (String name : new String[] {"train_0000000.gz", "val_0000000.gz", "count.json",
                 "inp_0000000.zip", "out_0000000.zip", "wgt_0131072.zip"}) {
@@ -133,7 +133,7 @@ public class A005DBWriteRecordTest {
 
     /** 知らないファイルは消さずに例外にする */
     @Test
-    public void testCleanSaveDirKeepsUnknown() throws IOException {
+    public void cleanSaveDirKeepsUnknownTest() throws IOException {
         Path dir = tmp.newFolder("bin_mytable_small").toPath();
         Files.writeString(dir.resolve("train_0000000.gz"), "x");
         Files.writeString(dir.resolve("memo.txt"), "x");

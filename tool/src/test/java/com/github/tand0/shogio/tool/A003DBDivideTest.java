@@ -62,13 +62,13 @@ public class A003DBDivideTest {
 
     /** 1 勝 1 敗 (ONE_WIN, ONE_WIN) は 2 局なので TOTAL に入る */
     @Test
-    public void testTotal() throws SQLException {
+    public void totalTest() throws SQLException {
         Assert.assertEquals(Set.of(5L, 6L, 8L), select(A003DBDivide.totalWhere()));
     }
 
     /** 1 局だけの局面は REMAIN に入る (2 局以上の初期局面 (turn=0) は TOTAL だけに入る) */
     @Test
-    public void testRemain() throws SQLException {
+    public void remainTest() throws SQLException {
         Assert.assertEquals(Set.of(1L, 2L, 3L, 4L, 7L), select(A003DBDivide.remainWhere()));
     }
 }

@@ -55,24 +55,29 @@ public abstract class Engine implements Runnable, SendListener {
                     // キューが isEmpty になるまで読む
                     data = this.queue.take();
                 }
-                if (data instanceof EngineRequest r) {
-                    this.targetTime = r.targetTime();
-                    //
-                    fail(r); // あらかじめ失敗を入れておく
-                    //
-                    createNow(r); // 合法手から１手指させる
-                    //
-                    if (this.queueIsEmpty()) {
-                        // キューに溜まってなければ打ち返す
-                        // 溜まっていたら次の処理をするので打ち返す必要なし
-                        r.forResult().send(this.getNow()); // 打ち返す
+                switch (data) {
+                    case EngineRequest r -> {
+                        this.targetTime = r.targetTime();
+                        //
+                        fail(r); // あらかじめ失敗を入れておく
+
+                        //
+                        createNow(r); // 合法手から１手指させる
+
+                        //
+                        if (this.queueIsEmpty()) {
+                            // キューに溜まってなければ打ち返す
+                            // 溜まっていたら次の処理をするので打ち返す必要なし
+                            r.forResult().send(this.getNow()); // 打ち返す
+                        }
+                        //
                     }
-                    //
-                } else if (data instanceof EnginePonder p) {
-                    runPonder(p);
-                } else if (data instanceof EngineStop) {
-                    // 思考停止信号
-                    this.setNow(null);
+                    case EnginePonder p -> runPonder(p);
+                    case EngineStop ignored ->
+                        // 思考停止信号
+                            this.setNow(null);
+                    default -> {
+                    }
                 }
             } catch (InterruptedException e) {
                 break;

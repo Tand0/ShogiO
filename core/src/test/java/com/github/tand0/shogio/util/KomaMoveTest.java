@@ -4,7 +4,6 @@ import static com.github.tand0.shogio.util.TableDefine.*;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertFalse;
 
 import org.junit.Test;
 
@@ -30,7 +29,7 @@ public class KomaMoveTest {
 
     /** コンストラクタが XYFlag と koma を正しく保持する */
     @Test
-    public void testConstructor() {
+    public void constructorTest() {
         int[] koma = { pG, pS };
         KomaMove km = new KomaMove(1, -1, koma);
 
@@ -42,14 +41,14 @@ public class KomaMoveTest {
 
     /** movers のサイズ確認 */
     @Test
-    public void testMoversSize() {
+    public void moversSizeTest() {
         // 8方向 + 桂馬2 + 複数移動8 = 18
         assertEquals(18, KomaMove.movers.size());
     }
 
     /** movers の内容確認（例：最初の8方向）*/
     @Test
-    public void testMoversFirstElements() {
+    public void moversFirstElementsTest() {
         KomaMove m0 = KomaMove.movers.getFirst();
         assertEquals(1, m0.xYFlag.x());
         assertEquals(1, m0.xYFlag.y(0));
@@ -63,7 +62,7 @@ public class KomaMoveTest {
 
     /** 桂馬チェックの mover が正しい */
     @Test
-    public void testKnightMovers() {
+    public void knightMoversTest() {
         KomaMove m8 = KomaMove.movers.get(8);
         assertTrue(KomaMove.moversFlagFalse.contains(m8));  // 1 マスだけ動く
         assertEquals(1, m8.xYFlag.x());
@@ -78,7 +77,7 @@ public class KomaMoveTest {
 
     /** 複数移動チェック（香・飛・角）の mover が正しい */
     @Test
-    public void testLongRangeMovers() {
+    public void longRangeMoversTest() {
         // 香車
         KomaMove kyo = KomaMove.movers.get(10);
         assertTrue(KomaMove.moversFlagTrue.contains(kyo));  // 複数マス動く
@@ -103,7 +102,7 @@ public class KomaMoveTest {
 
     /** CHECKLIST 配列の内容確認（例：CHECKLIST_up）*/
     @Test
-    public void testCheckListArrays() {
+    public void checkListArraysTest() {
         assertArrayEquals(
                 KomaMove.CHECKLIST_up,
                 new int[] {

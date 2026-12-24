@@ -42,7 +42,7 @@ public class EnginePnDnImplTest {
     }
 
     @Test
-    public void testRemoveIf() {
+    public void removeIfTest() {
         List<PnDnTable> list = new ArrayList<>();
         Table init = EngineTestUtil.initTable();
         PnDnTable a = pnDn(init, 1, 0);  // or=0 の dn==0
@@ -65,7 +65,7 @@ public class EnginePnDnImplTest {
     }
 
     @Test
-    public void testGetMinPnList() {
+    public void getMinPnListTest() {
         assertNull(impl.getMinPnList(0, new ArrayList<>()));
         //
         List<PnDnTable> list = new ArrayList<>();
@@ -88,7 +88,7 @@ public class EnginePnDnImplTest {
 
     /** 子局面キャッシュ: 同じインスタンスを返しつつ、リストは毎回新しい */
     @Test
-    public void testCreateChildCached() throws Exception {
+    public void createChildCachedTest() throws Exception {
         Table t = EngineTestUtil.loadCsa("mate_engine", "test_01_tume.csa");
         PnDnTable root = new PnDnTable(t, 1);
         List<PnDnTable> first = impl.createChildCached(0, root);
@@ -115,7 +115,7 @@ public class EnginePnDnImplTest {
 
     /** 既に勝っている局面 (相手玉に王手が掛かっている) では WIN の子が1つだけ返る */
     @Test
-    public void testCreateChildWin() throws Exception {
+    public void createChildWinTest() throws Exception {
         Table t = EngineTestUtil.loadCsa("mate_engine", "0手詰め先手+.csa");
         PnDnTable root = new PnDnTable(t, 1);
         List<PnDnTable> list = impl.createChildCached(0, root);
@@ -127,7 +127,7 @@ public class EnginePnDnImplTest {
     }
 
     @Test
-    public void testCreateNowClearsState() throws Exception {
+    public void createNowClearsStateTest() throws Exception {
         Table t = EngineTestUtil.loadCsa("mate_engine", "test_02_tume.csa");
         PnDnTable a = impl.createNow(t);
         PnDnTable b = impl.createNow(t);
@@ -152,7 +152,7 @@ public class EnginePnDnImplTest {
      * どの局面も詰まないので、null を返す。
      */
     @Test
-    public void testNoFalseMateFromGame() {
+    public void noFalseMateFromGameTest() {
         String[] line = GAME_43_50.split(" ");
         for (int n = 0; n <= line.length; n += 2) {
             List<String> moves = new ArrayList<>(List.of(GAME_42.split(" ")));

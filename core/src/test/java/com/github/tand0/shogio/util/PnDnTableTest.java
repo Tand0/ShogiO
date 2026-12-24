@@ -8,7 +8,7 @@ public class PnDnTableTest {
 
     /** equals() のテスト */
     @Test
-    public void testEquals() {
+    public void equalsTest() {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(t1,Table.changeTeStringToInt("+7776FU"));
         AbstractTable addTable1A = new AbstractTable(t1);
@@ -53,7 +53,7 @@ public class PnDnTableTest {
 
     /** isNotExpand() / setExpand() のテスト */
     @Test
-    public void testExpand() {
+    public void expandTest() {
         PnDnTable p = new PnDnTable(new Table(null, 0), 1);
         Assert.assertTrue(p.isNotExpand());
         p.setExpand();
@@ -75,7 +75,7 @@ public class PnDnTableTest {
 
     /** setPnMin() のテスト */
     @Test
-    public void testSetPnMin() {
+    public void setPnMinTest() {
         for (int or = 0; or < 2; or++) {
             PnDnTable p = new PnDnTable(new Table(null, 0), 1);
             p.setPnMin(children(or, new int[]{3, 1, 2}, new int[]{9, 9, 9}), or);
@@ -92,7 +92,7 @@ public class PnDnTableTest {
 
     /** setDnSum() のテスト */
     @Test
-    public void testSetDnSum() {
+    public void setDnSumTest() {
         for (int or = 0; or < 2; or++) {
             PnDnTable p = new PnDnTable(new Table(null, 0), 1);
             p.setDnSum(children(or, new int[]{9, 9, 9}, new int[]{1, 2, 3}), or);
@@ -108,13 +108,13 @@ public class PnDnTableTest {
         }
     }
 
-    /** 高速化の前に記録した testRegression() の値 */
+    /** 高速化の前に記録した regressionTest() の値 */
     private static final String GOLDEN_PNDN =
             "34afa21b35b1046eb6e5943afed3d04c329ca8aa2b6855774f1d528eafd1f04b";
 
     /** 高速化の前後で、証明数・反証数の集計の結果が変わらないことを確かめる */
     @Test
-    public void testRegression() {
+    public void regressionTest() {
         final java.util.Random r = new java.util.Random(3);
         final Table t = new Table(null, 0);
         final String actual = RegressionHelper.digest(out -> {

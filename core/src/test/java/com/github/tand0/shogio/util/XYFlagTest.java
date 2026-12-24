@@ -8,7 +8,7 @@ public class XYFlagTest {
 
     /** コンストラクタ：x, y が正しく保持される */
     @Test
-    public void testConstructor() {
+    public void constructorTest() {
         XYFlag xy = new XYFlag(3, -2);
 
         Assert.assertEquals(3, xy.x());
@@ -18,14 +18,14 @@ public class XYFlagTest {
 
     /** x(): x がそのまま返る */
     @Test
-    public void testX() {
+    public void xTest() {
         XYFlag xy = new XYFlag(5, 1);
         Assert.assertEquals(5, xy.x());
     }
 
     /** y(side): 手番0はそのまま、手番1は反転 */
     @Test
-    public void testY() {
+    public void yTest() {
         XYFlag xy = new XYFlag(0, 4);
 
         Assert.assertEquals(4, xy.y(0));   // 先手

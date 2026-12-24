@@ -13,7 +13,7 @@ public class ExampleUnitTest {
 
     /** 足し算ができるか ？ */
     @Test
-    public void addition_isCorrect() {
+    public void additionIsCorrectTest() {
         assertEquals(4, 2 + 2);
     }
 }

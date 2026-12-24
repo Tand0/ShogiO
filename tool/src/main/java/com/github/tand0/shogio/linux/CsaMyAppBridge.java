@@ -11,6 +11,8 @@ import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.TensoInterface;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.LinkedList;
 
 /**
@@ -26,6 +28,25 @@ public class CsaMyAppBridge {
     /** 評価値用 */
     private final TensoInterface tFLiteManager = new TFLiteManagerLinux();
 
+    /** 悪手を残すファイル (null なら残さない。{@link BadMoveStore} を参照) */
+    private Path badMoveFile;
+
+    /** true: 対局の後の悪手の確認が終わったら、悪手を保存してプロセスを終える */
+    private boolean exitAfterBadMoveCheck;
+
+    /**
+     * 悪手をファイルに残し、次の対局で使うようにする。{@link #run(MessageConnectRequest)} の前に呼ぶ
+     * @param file 悪手を残すファイル (あれば読み込む)
+     * @param exitAfterCheck true: 対局の後の悪手の確認が終わったら、保存してプロセスを終える (1 局ごとに起動する場合)
+     * @throws IOException ファイルを読めない場合
+     */
+    public void useBadMoveFile(Path file, boolean exitAfterCheck) throws IOException {
+        this.badMoveFile = file;
+        this.exitAfterBadMoveCheck = exitAfterCheck;
+        final int count = BadMoveStore.load(file, statusManager.topObBadTeTableSet());
+        System.out.println("bad move loaded: " + count + " from " + file.toAbsolutePath());
+    }
+
     /** メイン部分
      * @param argc コマンド引数 (loop を渡すと、1 局終わるたびに接続し直して続けて指す)
      */
@@ -39,15 +60,6 @@ public class CsaMyAppBridge {
      * @param loopingMode true: 1 局終わるたびに接続し直して続けて指す
      */
     public void run(boolean loopingMode) {
-        //
-        statusManager.forGUI(forGUI);
-        statusManager.setDatabase(helper);
-        statusManager.setTFLiteManager(tFLiteManager);
-        //
-        // スレッドとして起動する
-        Thread t1 = new Thread(statusManager, "engine_StatusManager");
-        t1.start();
-        //
         String ip = "localhost";
         int port = 4081;
         String user = "tand0shogio";
@@ -56,12 +68,12 @@ public class CsaMyAppBridge {
         boolean extensionMode = false;
         String gameName = "default-1500-0";
         String senGo = "*";
-        int maxTableFactory = 100000; // fragment_setting.xml の値に合わせる
+        int maxTableFactory = 300000; // fragment_setting.xml の値に合わせる
         int maxNoChange = 25;
         int maxLevel = 4;
-        int minSon = 7;
+        int minSon = 20;
         // 接続の要求を StatusManager に送る (アプリの「接続」ボタンと同じ)
-        final MessageConnectRequest request = new MessageConnectRequest(
+        run(new MessageConnectRequest(
                 ip,
                 port,
                 user,
@@ -74,7 +86,21 @@ public class CsaMyAppBridge {
                 maxTableFactory,
                 maxNoChange,
                 maxLevel,
-                minSon);
+                minSon));
+    }
+
+    /** 接続先や探索の設定を指定して動かす
+     * @param request 接続の要求 (アプリの「接続」ボタンと同じ)
+     */
+    public void run(MessageConnectRequest request) {
+        statusManager.forGUI(forGUI);
+        statusManager.setDatabase(helper);
+        statusManager.setTFLiteManager(tFLiteManager);
+        //
+        // スレッドとして起動する
+        Thread t1 = new Thread(statusManager, "engine_StatusManager");
+        t1.start();
+        //
         try {
             statusManager.send(request);
         } catch (InterruptedException e) {
@@ -83,11 +109,38 @@ public class CsaMyAppBridge {
         }
     }
 
+    /**
+     * GUI への文字列の通知を見て、悪手を保存する
+     * @param s 通知の文字列
+     */
+    private void onMessage(String s) {
+        if (badMoveFile == null) {
+            return;
+        }
+        final boolean finished = s.startsWith(StatusManager.BAD_MOVE_CHECK_FINISHED);
+        if (!finished && !s.startsWith("bad move added")) {
+            return;
+        }
+        try {
+            // StatusManager のスレッドから呼ばれるので、悪手のセットをそのまま読んでよい
+            BadMoveStore.save(badMoveFile, statusManager.topObBadTeTableSet());
+            System.out.println("bad move saved: " + statusManager.topObBadTeTableSet().size() + " to " + badMoveFile);
+        } catch (IOException e) {
+            System.out.println("bad move save failed: " + e.getMessage());
+        }
+        if (finished && exitAfterBadMoveCheck) {
+            System.exit(0);
+        }
+    }
+
     /** 外部から処理を要求されたとき用 */
     private final SendListener forGUI = x -> {
         // ここからGUIスレッドに入る
         switch (x) {
-            case String s -> System.out.println(s);
+            case String s -> {
+                System.out.println(s);
+                onMessage(s);
+            }
             case Exception exception -> {
                 System.out.println("Exception");
                 System.out.println(exception.getMessage());

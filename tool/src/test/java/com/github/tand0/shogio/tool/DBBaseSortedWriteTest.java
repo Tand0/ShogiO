@@ -82,7 +82,7 @@ public class DBBaseSortedWriteTest {
 
     /** 並べ替えて書き込んだ結果は、直接書き込んだ結果と同じになる */
     @Test
-    public void testSameAsDirectWrite() throws Exception {
+    public void sameAsDirectWriteTest() throws Exception {
         final List<String> direct = write(false);
         Assert.assertFalse(direct.isEmpty());
         Assert.assertEquals(direct, write(true));

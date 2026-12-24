@@ -26,11 +26,12 @@ public class StatusManagerSleepTimeTest {
         assertEquals(StatusManager.SLEEP_NO_LIMIT_TIME, sleep(0, 0, 0, 0, 0));
     }
 
-    /** 残りの持ち時間を (EXPECTED_MY_MOVES - 指した手の数) 手で割って配分する */
+    /** 残りの持ち時間を (EXPECTED_MY_MOVES - 指した手の数) 手で割って配分する。FOCUS_MOVES 手までは 1.8 倍 */
     @Test
     public void totalTimeTest() {
-        assertEquals(32, sleep(1500, 0, 0, 0, 0));      // (1500 - 60) / 45
-        assertEquals(35, sleep(1500, 0, 0, 200, 10));   // (1300 - 60) / 35 (切り捨て)
+        assertEquals(57, sleep(1500, 0, 0, 0, 0));      // (1500 - 60) / 45 * 1.8 (切り捨て)
+        assertEquals(63, sleep(1500, 0, 0, 200, 10));   // (1300 - 60) / 35 * 1.8
+        assertEquals(54, sleep(1500, 0, 0, 800, 24));   // (700 - 60) / 21 * 1.8
         assertEquals(32, sleep(1500, 0, 0, 800, 25));   // (700 - 60) / 20
     }
 
@@ -70,15 +71,15 @@ public class StatusManagerSleepTimeTest {
     public void byoyomiTest() {
         assertEquals(8, sleep(0, 0, 10, 0, 0));
         assertEquals(8, sleep(600, 0, 10, 600, 40));
-        // 持ち時間が残っている間は、配分に秒読みを足す (300 / 25 + 10)
-        assertEquals(22, sleep(600, 0, 10, 300, 20));
+        // 持ち時間が残っている間は、配分に秒読みを足す (300 / 25 * 1.8 + 10)
+        assertEquals(31, sleep(600, 0, 10, 300, 20));
     }
 
     /** 加算時間 (フィッシャー) は、その手の分も使う */
     @Test
     public void incrementTest() {
-        // 残り 300 + 10 * 5 - 50 = 300 秒 → 300 / 40 + 10 = 17 秒
-        assertEquals(17, sleep(300, 10, 0, 50, 5));
+        // 残り 300 + 10 * 5 - 50 = 300 秒 → 300 / 40 * 1.8 + 10 = 23 秒
+        assertEquals(23, sleep(300, 10, 0, 50, 5));
         // 残りが 0 なら加算時間も使えない → すぐ指す
         assertEquals(1, sleep(0, 10, 0, 0, 0));
     }
@@ -86,7 +87,7 @@ public class StatusManagerSleepTimeTest {
     /** 評価が大きく動いたときに追加できる時間 */
     @Test
     public void extraTimeTest() {
-        assertEquals(58, extra(1500, 0, 0, 0, 0));      // 配分 32 秒の 2 倍は 64 秒。合計は上限の 90 秒まで
+        assertEquals(33, extra(1500, 0, 0, 0, 0));      // 配分 32 秒の 2 倍は 64 秒。57 秒との合計は上限の 90 秒まで
         assertEquals(20, extra(1500, 0, 0, 1288, 57));  // 配分 (212 - 60) / 15 = 10 秒の 2 倍
         assertEquals(0, extra(1500, 0, 0, 1340, 50));  // 残り 78 手を 2 秒ずつ指す時間を割るので延長しない
         assertEquals(0, extra(1500, 0, 0, 1440, 60));   // 取っておく 60 秒には手を付けない
@@ -107,6 +108,22 @@ public class StatusManagerSleepTimeTest {
         }
     }
 
+    /** 決めた時間より 1 秒早く指す (AFTER_TRANSACTION_TIME) ので、毎手延長しても、MAX_MY_MOVES 手まで時間切れにならない */
+    @Test
+    public void neverRunsOutUntilMaxMovesTest() {
+        for (int total : new int[] {300, 600, 900, 1500}) {
+            for (int book : new int[] {0, 14}) {  // 定跡 (0 秒) で指す手の数
+                long sum = 0;
+                for (int moves = book; moves < StatusManager.MAX_MY_MOVES; moves++) {
+                    final long time = sleep(total, 0, 0, sum, moves);
+                    final long extra = StatusManager.computeExtraTime(total, 0, 0, sum, moves, 1000L, time);
+                    sum += time + extra - 1;
+                    assertTrue("total=" + total + " moves=" + moves + " sum=" + sum, sum < total);
+                }
+            }
+        }
+    }
+
     /** Time_Unit が 1 秒のときの computeExtraTime()
      * @param total 持ち時間 (秒)
      * @param increment 加算時間 (秒)
@@ -123,6 +140,6 @@ public class StatusManagerSleepTimeTest {
     /** Time_Unit がミリ秒のときも秒で返す */
     @Test
     public void timeUnitTest() {
-        assertEquals(32, StatusManager.computeSleepTime(1_500_000, 0, 0, 0, 0, 0, 1L));
+        assertEquals(57, StatusManager.computeSleepTime(1_500_000, 0, 0, 0, 0, 0, 1L));
     }
 }

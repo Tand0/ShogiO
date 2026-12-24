@@ -16,17 +16,30 @@ public class TFLiteManagerLinuxModelDirTest {
 
     /** SavedModel のフォルダは、app.model.dir の下の model_saved_model */
     @Test
-    public void testModelDirOf() {
+    public void modelDirOfTest() {
         final String expected = new File(MyPropertiesAccess.toLocalPath("E:/assets/result/resnet"),
                 "model_saved_model").toString();
         Assert.assertEquals(expected, TFLiteManagerLinux.modelDirOf("E:/assets/result/resnet"));
+    }
+
+    /** model の種類ごとの置き場。resnet (と、指定なし) は app.model.dir そのもの、ほかは横の「名前 + _ + 種類」
+     * (Python の A001_create.model_dir_of() と同じ決まり) */
+    @Test
+    public void modelRootDirOfTest() {
+        final String resnet = MyPropertiesAccess.toLocalPath("E:/assets/result/resnet");
+        Assert.assertEquals(resnet, TFLiteManagerLinux.modelRootDirOf("E:/assets/result/resnet", null));
+        Assert.assertEquals(resnet, TFLiteManagerLinux.modelRootDirOf("E:/assets/result/resnet", ""));
+        Assert.assertEquals(resnet, TFLiteManagerLinux.modelRootDirOf("E:/assets/result/resnet", "resnet"));
+        Assert.assertEquals(resnet + "_se_attn",
+                TFLiteManagerLinux.modelRootDirOf("E:/assets/result/resnet", " se_attn "));
+        Assert.assertEquals(resnet + "_se", TFLiteManagerLinux.modelRootDirOf("E:/assets/result/resnet/", "se"));
     }
 
     /** config.properties に app.model.dir がある。
      * Python (A002_create_resnet.py) も同じ設定に保存するので、場所がずれない。
      * テストはモジュールのフォルダ (tool) で動くので、設定ファイルは 1 つ上から探す */
     @Test
-    public void testConfigHasModelDir() throws Exception {
+    public void configHasModelDirTest() throws Exception {
         File config = new File("app/src/main/assets/config.properties");
         if (!config.exists()) {
             config = new File("../app/src/main/assets/config.properties");
@@ -42,7 +55,7 @@ public class TFLiteManagerLinuxModelDirTest {
 
     /** GPU 版のときだけ推論をまとめる。shogio.tf.merge で変えられる */
     @Test
-    public void testMergeEnabled() {
+    public void mergeEnabledTest() {
         final String oldExt = System.getProperty(TFLiteManagerLinux.PLATFORM_EXTENSION);
         final String oldMerge = System.getProperty(TFLiteManagerLinux.MERGE_PROPERTY);
         try {
@@ -78,7 +91,7 @@ public class TFLiteManagerLinuxModelDirTest {
 
     /** 推論に渡す局面数は、決まった大きさに切り上げる (大きさの種類を少なくして、準備のやり直しを減らす) */
     @Test
-    public void testPaddedBatch() {
+    public void paddedBatchTest() {
         Assert.assertEquals(16, TFLiteManagerLinux.paddedBatch(1));
         Assert.assertEquals(16, TFLiteManagerLinux.paddedBatch(16));
         Assert.assertEquals(32, TFLiteManagerLinux.paddedBatch(17));
@@ -93,5 +106,23 @@ public class TFLiteManagerLinuxModelDirTest {
             sizes.add(p);
         }
         Assert.assertEquals(11, sizes.size());  // 16, 32, 64, 128, 256, 384, ..., 1024
+    }
+
+    /** システムプロパティ shogio.model.kind を渡すと、config.properties の app.model.kind より優先する */
+    @Test
+    public void modelKindPropertyTest() {
+        final String old = System.getProperty(TFLiteManagerLinux.MODEL_KIND_PROPERTY);
+        try {
+            System.clearProperty(TFLiteManagerLinux.MODEL_KIND_PROPERTY);
+            Assert.assertEquals("se_attn", TFLiteManagerLinux.modelKind("se_attn"));
+            System.setProperty(TFLiteManagerLinux.MODEL_KIND_PROPERTY, "resnet");
+            Assert.assertEquals("resnet", TFLiteManagerLinux.modelKind("se_attn"));
+        } finally {
+            if (old == null) {
+                System.clearProperty(TFLiteManagerLinux.MODEL_KIND_PROPERTY);
+            } else {
+                System.setProperty(TFLiteManagerLinux.MODEL_KIND_PROPERTY, old);
+            }
+        }
     }
 }

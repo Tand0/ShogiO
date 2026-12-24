@@ -118,7 +118,8 @@ public class EnginePnDn extends Engine {
         List<AbstractTable> displayList = null;
         if (r.display()) { // 詰み筋を表示ルーチン側に渡す
             displayList = new ArrayList<>();
-            displayList.add(mate);
+            displayList.addFirst(r.addTableList().getFirst()); // 元の状況
+            displayList.add(mate); // 詰みの手
         }
         final float eval = (root.getSide() == 0) ? 1.0f : 0.0f;
         this.setNow(new EngineResponse(

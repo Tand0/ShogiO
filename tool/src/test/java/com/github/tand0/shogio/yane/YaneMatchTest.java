@@ -1,0 +1,111 @@
+package com.github.tand0.shogio.yane;
+
+import com.github.tand0.shogio.usi.CsaBoard;
+
+import org.junit.Test;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.Assert.*;
+
+/** {@link YaneMatch} と {@link YaneAnalyzer} のうち、エンジンを動かさない部分のテスト */
+public class YaneMatchTest {
+    /** 詰み確認係を止めるシステムプロパティの名前が、core と合っている */
+    @Test
+    public void noProverPropertyTest() {
+        assertEquals("-D" + com.github.tand0.shogio.engin.EngineExplorerPuct.NO_MATE_PROVER + "=true",
+                YaneMatch.NO_PROVER_PROPERTY);
+    }
+
+    /** 10 局で、5 つの開始局面を先手と後手で 1 回ずつ指す */
+    @Test
+    public void scheduleTest() {
+        final Set<String> all = new HashSet<>();
+        for (int game = 1; game <= 10; game++) {
+            all.add(YaneMatch.opening(game) + ":" + YaneMatch.isShogiOSente(game));
+        }
+        assertEquals(10, all.size());
+        assertTrue(YaneMatch.isShogiOSente(1));
+        assertEquals("buoy_yane2-600-0-W,x", YaneMatch.password(YaneMatch.gameName(1, 600), false));
+    }
+
+    /** 開始局面の指し手は、手番と駒が合っている */
+    @Test
+    public void openingsTest() {
+        for (String opening : YaneMatch.OPENINGS) {
+            final CsaBoard board = CsaBoard.hirate();
+            for (int i = 0; i < opening.length(); i += 7) {
+                final String move = opening.substring(i, i + 7);
+                assertEquals(move, board.toCsaMove(board.toUsiMove(move)));
+                board.apply(move);
+            }
+        }
+    }
+
+    /** 結果の行 */
+    @Test
+    public void resultLineTest() {
+        final String csa = "N+shogio\n+7776FU\nT1\n-3334FU\nT0\n%TORYO\n'summary:toryo:shogio lose:yane win\n";
+        final String line = YaneMatch.resultLine(1, true, YaneMatch.YANE, csa);
+        assertTrue(line, line.contains("2 手 ShogiO の負け"));
+        assertTrue(YaneMatch.resultLine(1, true, YaneMatch.YANE,
+                csa.replace("shogio lose:yane win", "shogio win:yane lose")).contains("ShogiO の勝ち"));
+        assertTrue(YaneMatch.resultLine(1, true, YaneMatch.YANE, "'summary:sennichite:shogio draw:yane draw")
+                .contains("引き分けなど"));
+    }
+
+    /** 知らない引数と、形の違う引数は受け付けない */
+    @Test
+    public void argsTest() {
+        final Map<String, String> defaults = Map.of("ms", "1000");
+        assertEquals(1000, new YaneArgs(new String[0], defaults).number("ms"));
+        assertEquals(5, new YaneArgs(new String[] {"ms=5"}, defaults).number("ms"));
+        assertThrows(IllegalArgumentException.class, () -> new YaneArgs(new String[] {"mss=5"}, defaults));
+        assertThrows(IllegalArgumentException.class, () -> new YaneArgs(new String[] {"ms"}, defaults));
+    }
+
+    /** 棋譜から、指し手、評価値、時間を読む */
+    @Test
+    public void parseTest() {
+        final List<YaneAnalyzer.Move> moves = YaneAnalyzer.parse(List.of(
+                "N+shogio", "'** 999", "T9", "+7776FU", "'** 42", "T12", "-3334FU", "T3", "%TORYO"));
+        assertEquals(List.of(new YaneAnalyzer.Move("+7776FU", 42, 12), new YaneAnalyzer.Move("-3334FU", null, 3)), moves);
+    }
+
+    /** 損は、ShogiO から見た勝率の差。後手なら符号を逆にする */
+    @Test
+    public void lineTest() {
+        assertEquals(0.5, YaneAnalyzer.rate(0), 1e-9);
+        assertEquals(YaneAnalyzer.rate(3000), YaneAnalyzer.rate(100_000), 1e-9);
+        final YaneAnalyzer.Move m = new YaneAnalyzer.Move("-3334FU", -300, 7);
+        final String line = YaneAnalyzer.line(2, m,
+                new YaneAnalyzer.Result(0, "-8384FU"), new YaneAnalyzer.Result(600, "+2726FU"), false);
+        assertTrue(line, line.contains("0 ->   -600 損 +0.231 ShogiO 300 時間 7秒"));
+        assertTrue(YaneAnalyzer.line(2, m, new YaneAnalyzer.Result(null, "resign"),
+                new YaneAnalyzer.Result(0, "+2726FU"), false).contains("点数が分かりません"));
+    }
+
+    /** bad= を渡したときだけ、今の版の ShogiO に悪手のファイルを渡す (前の版とやねうら王には渡さない) */
+    @Test
+    public void badMoveFileTest() {
+        assertNull(new YaneMatch(new String[0]).badMoveFile(YaneMatch.SHOGIO));
+        final YaneMatch m = new YaneMatch(new String[] {"bad=b"});
+        assertEquals(java.nio.file.Path.of("b", "bad_shogio.txt"), m.badMoveFile(YaneMatch.SHOGIO));
+        assertEquals(java.nio.file.Path.of("b", "bad_noprover.txt"), m.badMoveFile(YaneMatch.NO_PROVER));
+        assertNull(m.badMoveFile(YaneMatch.OLD));
+        assertNull(m.badMoveFile(YaneMatch.YANE));
+    }
+
+    @Test
+    public void modelKindOfTest() {
+        assertEquals("resnet", YaneMatch.modelKindOf("model:resnet"));
+        assertEquals("se_attn", YaneMatch.modelKindOf("model:se_attn"));
+        assertNull(YaneMatch.modelKindOf("model:"));
+        assertNull(YaneMatch.modelKindOf(YaneMatch.YANE));
+        assertNull(YaneMatch.modelKindOf(YaneMatch.NO_PROVER));
+        assertNull(YaneMatch.modelKindOf("/tmp/old"));
+    }
+}

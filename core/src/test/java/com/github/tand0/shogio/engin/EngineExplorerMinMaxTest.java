@@ -53,7 +53,7 @@ public class EngineExplorerMinMaxTest {
 
     /** 設定値の確認 */
     @Test
-    public void testSettingValue() {
+    public void settingValueTest() {
         final long maxTableFactory = 1000001;
         final int maxLevel = 2;
         final int maxSon = 4;
@@ -80,7 +80,7 @@ public class EngineExplorerMinMaxTest {
 
     /** createNow() が例外なく動くか */
     @Test
-    public void testCreateNow() {
+    public void createNowTest() {
         Table table = new Table(null, 0);
         AbstractTable addTable = new AbstractTable(table);
         int turn = -1;
@@ -97,7 +97,7 @@ public class EngineExplorerMinMaxTest {
 
     /** alphaBeta が値を返すか */
     @Test
-    public void testAlphaBeta() {
+    public void alphaBetaTest() {
         Table table = new Table(null, 0);
         MinMaxEvalTable evalTable = new MinMaxEvalTable(table, 0.3f, 20);
 
@@ -112,7 +112,7 @@ public class EngineExplorerMinMaxTest {
 
     /** 子局面はキャッシュされ、同じ局面を再展開しても評価(tenso)は再計算されない */
     @Test
-    public void testChildCache() {
+    public void childCacheTest() {
         int[] count = {0};
         EngineExplorerMinMax e = new EngineExplorerMinMax(t -> {
             count[0]++;
@@ -136,7 +136,7 @@ public class EngineExplorerMinMaxTest {
 
     /** 割り込み中に展開した子局面はキャッシュしない */
     @Test
-    public void testChildCacheNotStoredWhenInterrupted() throws InterruptedException {
+    public void childCacheNotStoredWhenInterruptedTest() throws InterruptedException {
         Table table = new Table(null, 0);
         MinMaxEvalTable root = new MinMaxEvalTable(table, 0.5f, 0);
         engine.send(new EngineStop());
@@ -146,7 +146,7 @@ public class EngineExplorerMinMaxTest {
 
     /** 反復深化の結果は先手なら最大評価、後手なら最小評価の方向になる */
     @Test
-    public void testCreateNowDepth1() {
+    public void createNowDepth1Test() {
         EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>());
         e.maxLevel(1);
         e.maxSon(100);
@@ -173,7 +173,7 @@ public class EngineExplorerMinMaxTest {
 
     /** 駒を取る手と王手は、幅の制限に関係なく読む */
     @Test
-    public void testIsTactical() {
+    public void isTacticalTest() {
         Table t = new Table("sfen 4k4/9/9/9/4r4/9/9/4R4/4K4 b - 1");
         Table capture = new Table(t, Table.changeTeStringToInt("+5855HI"));
         Table quiet = new Table(t, Table.changeTeStringToInt("+5868HI"));
@@ -187,7 +187,7 @@ public class EngineExplorerMinMaxTest {
 
     /** 応答のクラスは自分のクラス (StatusManager が応答元の判定に使う) */
     @Test
-    public void testResponseClass() {
+    public void responseClassTest() {
         EngineExplorerMinMax e = materialEngine(1, 4);
         EngineRequest r = EngineTestUtil.request(EngineTestUtil.initTable(), 0, false);
         e.fail(r);
@@ -239,6 +239,39 @@ public class EngineExplorerMinMaxTest {
         //
         // 詰まされる手しか無ければ null (最善手のままにする)
         assertNull(e.chooseNotMated(List.of(new MinMaxEvalTable(bad, 0.5f, 0))));
+    }
+
+    /** ほかの係がもう確かめた結果があれば、読み直さずに使う */
+    @Test
+    public void knownMateTest() {
+        Table root = new Table(MATE_THREAT_SFEN);
+        Table bad = new Table(root, Table.changeTeStringToInt("+1716FU"));
+        Table other = root.createChild().stream().map(c -> c.table).filter(t -> !t.equals(bad)).findFirst().orElseThrow();
+        // bad は詰まされないと言い張り、other は詰まされると言い張る係 (読まずに結果だけ返す)
+        EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>()) {
+            @Override
+            Boolean knownMate(Table afterMove) {
+                return afterMove.equals(other);
+            }
+        };
+        MinMaxEvalTable first = new MinMaxEvalTable(other, 0.5f, 0);
+        MinMaxEvalTable second = new MinMaxEvalTable(bad, 0.5f, 0);
+        assertSame(second, e.chooseNotMated(List.of(first, second)));  // 係の結果だけで決まる
+    }
+
+    /** 読みの時間が短いときは、延長してよい時刻まで、相手の詰みの確認を延ばす */
+    @Test
+    public void mateCheckTargetTest() {
+        final long now = 1_000_000L;
+        // 残りが十分ある: そのまま
+        assertEquals(now + 5000, EngineExplorerMinMax.mateCheckTarget(now + 5000, now + 9000, now));
+        // 残りが短い: MATE_CHECK_MIN_MS まで延ばす
+        assertEquals(now + EngineExplorerMinMax.MATE_CHECK_MIN_MS,
+                EngineExplorerMinMax.mateCheckTarget(now + 200, now + 9000, now));
+        // 延長してよい時刻より先には延ばさない
+        assertEquals(now + 700, EngineExplorerMinMax.mateCheckTarget(now + 200, now + 700, now));
+        // 延長できないなら、そのまま
+        assertEquals(now + 200, EngineExplorerMinMax.mateCheckTarget(now + 200, now + 200, now));
     }
 
     /** 時間制限があるときは、手を決めた後で相手の詰みを確かめ、時間内に詰まされない手を返す */
@@ -299,6 +332,81 @@ public class EngineExplorerMinMaxTest {
                 new AbstractTable(EngineTestUtil.play("+2726FU", "-8384FU", "+2625FU")));
         assertTrue(thinkMillis(e, sent, other) < 1000);
         assertEquals(1, sent.size());
+    }
+
+    /** 局面数の上限に達して止まったときも延長し、延長中も局面数は上限の近くに収まる */
+    @Test
+    public void extendTimeAtFactoryLimitTest() {
+        final float[] base = {0.5f};
+        final int[] maxSize = {0};
+        final EngineExplorerMinMax[] engine = new EngineExplorerMinMax[1];
+        EngineExplorerMinMax e = new EngineExplorerMinMax(table -> {
+            maxSize[0] = Math.max(maxSize[0], engine[0].getFactorySize());
+            return base[0] + (table.hashCode() & 0xFF) / 10000f;
+        }, new HashSet<>());
+        engine[0] = e;
+        final int limit = 1000;  // 0.5 秒よりずっと前に達する
+        e.maxTableFactory(limit);
+        e.maxNoChange(1000);
+        List<Object> sent = new ArrayList<>();
+        List<AbstractTable> history = new ArrayList<>();
+        history.add(new AbstractTable(EngineTestUtil.play()));
+        thinkMillis(e, sent, history);
+        assertTrue(sent.isEmpty());
+        //
+        base[0] = 0.2f;
+        e.maxEvalCache(0);
+        history.add(new AbstractTable(EngineTestUtil.play("+7776FU")));
+        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU")));
+        assertTrue(thinkMillis(e, sent, history) < 2500);
+        assertEquals(1, sent.size());
+        assertNotNull(e.getNow().newTable());
+        assertTrue("局面数が上限を大きく超えた: " + maxSize[0], maxSize[0] < limit + 600);
+    }
+
+    /** 深く読んで最善手の評価が急落したら延長し、まだ読んでいない手を続きから読んで、別の手に替える */
+    @Test
+    public void extendTimeOnDropTest() {
+        final Table init = EngineTestUtil.initTable();
+        final Table trap = EngineTestUtil.play("+7776FU");
+        int p = 0;
+        while ((trap.getKoma(p) == init.getKoma(p)) || (trap.getKoma(p) == TableDefine.pNull)) {
+            p++;
+        }
+        final int pos = p;  // 7六
+        final Set<Table> firstMoves = new HashSet<>();
+        for (AbstractTable c : init.createChild()) {
+            firstMoves.add(c.table);
+        }
+        final long start = System.currentTimeMillis();
+        final boolean[] slept = {false};
+        // ▲7六歩は、1 手だけ読むと 0.9、相手の応手まで読むと 0.3。ほかの手は 0.5
+        EngineExplorerMinMax e = new EngineExplorerMinMax(table -> {
+            if (table.equals(trap)) {
+                return 0.9f;
+            }
+            if (table.getKoma(pos) == trap.getKoma(pos)) {
+                return 0.3f;
+            }
+            if (!slept[0] && !firstMoves.contains(table)) {
+                // ▲7六歩を読み終えて、2 番目の手を読み始めたところで時間切れにする
+                slept[0] = true;
+                while (System.currentTimeMillis() <= start + 2000) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+                }
+            }
+            return 0.5f;
+        }, new HashSet<>());
+        e.maxNoChange(1000);
+        List<Object> sent = new ArrayList<>();
+        EngineResponse res = EngineTestUtil.think(e, new EngineRequest(sent::add, 1,
+                List.of(new AbstractTable(init)), false, start + 2000, start + 4000));
+        assertTrue(slept[0]);
+        assertEquals(List.of("extend time: 0.900 -> 0.300"),
+                sent.stream().map(x -> ((GUIMessage) x).message()).toList());
+        assertNotEquals(trap, res.newTable());
+        assertEquals(0.5f, res.eval(), 0.1f);
+        assertTrue(System.currentTimeMillis() < start + 4500);
     }
 
     /** 0.5 秒 (延長したら 2 秒) の時間制限で考えて、かかった時間を返す

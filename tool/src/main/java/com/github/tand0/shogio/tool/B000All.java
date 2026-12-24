@@ -201,8 +201,8 @@ public class B000All {
         final String modelDir = (options.model() != null) ? MyPropertiesAccess.toLocalPath(options.model())
                 : TFLiteManagerLinux.defaultModelDir();
         final File savedModel = A004DBSearch.savedModelFile(modelDir);
-        final File modelKeras = new File(MyPropertiesAccess.toLocalPath(
-                MyPropertiesAccess.getString(PropertyDefine.APP_MODEL_DIR)), "model.keras");
+        // app.model.kind で選んだ model の置き場 (Python が学習の続きに使う model.keras がある)
+        final File modelKeras = new File(TFLiteManagerLinux.modelRootDir(), "model.keras");
         if (!sourceDb.exists() || !savedModel.exists()) {
             throw new IllegalStateException("学習を進める前に、A000All を最後まで動かしてください"
                     + " (" + sourceDb + " と " + savedModel + " が必要です)");

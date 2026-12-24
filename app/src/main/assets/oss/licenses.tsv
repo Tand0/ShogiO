@@ -1,0 +1,17 @@
+# このアプリに入っているオープンソースソフトウェアの一覧 (OssLicenseActivity が表示する)
+# 列はタブ区切り: 名前、モジュール (カンマ区切り)、ライセンスの名前、ライセンス本文のファイル (assets/oss の下。無ければ空)、URL
+# 2026-12-22 に gradlew :app:dependencies --configuration releaseRuntimeClasspath で調べたもの。
+# ライブラリを足したり、版を上げたりしたら、ここも見直すこと
+AndroidX	androidx.activity, androidx.annotation, androidx.appcompat, androidx.arch.core, androidx.cardview, androidx.collection, androidx.compose.runtime:runtime-annotation, androidx.concurrent, androidx.constraintlayout, androidx.coordinatorlayout, androidx.core, androidx.cursoradapter, androidx.customview, androidx.drawerlayout, androidx.dynamicanimation, androidx.emoji2, androidx.fragment, androidx.graphics, androidx.interpolator, androidx.lifecycle, androidx.loader, androidx.navigationevent, androidx.profileinstaller, androidx.recyclerview, androidx.resourceinspection, androidx.room, androidx.savedstate, androidx.sqlite, androidx.startup, androidx.test:monitor, androidx.tracing, androidx.transition, androidx.vectordrawable, androidx.versionedparcelable, androidx.viewpager, androidx.viewpager2, androidx.work	Apache License 2.0	apache-2.0.txt	https://developer.android.com/jetpack/androidx
+Material Components for Android	com.google.android.material:material	Apache License 2.0	apache-2.0.txt	https://github.com/material-components/material-components-android
+LiteRT	com.google.ai.edge.litert:litert, litert-api, litert-gpu	Apache License 2.0	apache-2.0.txt	https://github.com/google-ai-edge/LiteRT
+Kotlin Standard Library	org.jetbrains.kotlin:kotlin-stdlib, kotlin-stdlib-jdk7, kotlin-stdlib-jdk8	Apache License 2.0	apache-2.0.txt	https://github.com/JetBrains/kotlin
+kotlinx.coroutines	org.jetbrains.kotlinx:kotlinx-coroutines-core, kotlinx-coroutines-android, kotlinx-coroutines-guava	Apache License 2.0	apache-2.0.txt	https://github.com/Kotlin/kotlinx.coroutines
+kotlinx.serialization	org.jetbrains.kotlinx:kotlinx-serialization-core	Apache License 2.0	apache-2.0.txt	https://github.com/Kotlin/kotlinx.serialization
+JetBrains Java Annotations	org.jetbrains:annotations	Apache License 2.0	apache-2.0.txt	https://github.com/JetBrains/java-annotations
+Guava	com.google.guava:guava, failureaccess, listenablefuture	Apache License 2.0	apache-2.0.txt	https://github.com/google/guava
+Error Prone Annotations	com.google.errorprone:error_prone_annotations	Apache License 2.0	apache-2.0.txt	https://github.com/google/error-prone
+J2ObjC Annotations	com.google.j2objc:j2objc-annotations	Apache License 2.0	apache-2.0.txt	https://github.com/google/j2objc
+JSpecify	org.jspecify:jspecify	Apache License 2.0	apache-2.0.txt	https://jspecify.dev/
+Google Play services	com.google.android.gms:play-services-basement, play-services-tasks	Android Software Development Kit License		https://developer.android.com/studio/terms
+Google Play Core	com.google.android.play:core-common, asset-delivery, ai-delivery	Play Core Software Development Kit Terms of Service	play-core-sdk-terms.txt	https://developer.android.com/guide/playcore

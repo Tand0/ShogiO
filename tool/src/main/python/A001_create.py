@@ -6,7 +6,8 @@ model の構造だけが違う A001_create_mobilenetv5.py (MobileNet 系) と A0
   - value head (両方の model で同じ出力層)
   - 学習、保存、tflite への変換、動作確認 (main())
 
-このファイルを実行すると、A002_create_resnet.py の main() を呼ぶ (ResNet 系の model を学習する)。
+このファイルを実行すると、config.properties の app.model.kind で選んだ model を学習する
+(resnet: A002_create_resnet.py、se と se_attn: A003_create_resnet_se_attn.py。設定が無い場合は resnet)。
 
 実行方法 (CLAUDE.md を参照):
   cd tool/src/main/python
@@ -63,6 +64,52 @@ def to_wsl_path(property_name):
 
     # 残りのバックスラッシュ（\）をすべてスラッシュ（/）に統一
     return linux_path.replace('\\', '/')
+
+
+# 学習する model の種類を決める設定 (config.properties)。無い場合は MODEL_KIND_RESNET
+MODEL_KIND_PROP = "app.model.kind"
+
+# model の種類
+MODEL_KIND_RESNET = "resnet"      # 今の ResNet (A002_create_resnet.py)
+MODEL_KIND_SE = "se"              # SE 付きの ResNet (A003_create_resnet_se_attn.py)
+MODEL_KIND_SE_ATTN = "se_attn"    # SE 付きの ResNet + Transformer (A003_create_resnet_se_attn.py)
+MODEL_KINDS = (MODEL_KIND_RESNET, MODEL_KIND_SE, MODEL_KIND_SE_ATTN)
+
+# 学習した model の置き場の設定 (config.properties)
+MODEL_DIR_PROP = "app.model.dir"
+
+
+def model_kind() -> str:
+    """config.properties の app.model.kind (学習する model の種類) を返す。
+
+    Returns:
+        MODEL_KINDS のどれか。設定が無い、または空の場合は MODEL_KIND_RESNET。
+
+    Raises:
+        ValueError: 知らない種類の場合。
+    """
+    kind = (get_prop(MODEL_KIND_PROP) or "").strip() or MODEL_KIND_RESNET
+    if kind not in MODEL_KINDS:
+        raise ValueError(f"{MODEL_KIND_PROP} は {MODEL_KINDS} のどれか: {kind}")
+    return kind
+
+
+def model_dir_of(base_dir: str, kind: str) -> str:
+    """model の種類ごとの置き場を求める (Java の TFLiteManagerLinux.modelRootDirOf() と同じ決まり)。
+
+    resnet は app.model.dir そのもの、ほかは app.model.dir の横の「名前 + _ + 種類」
+    (例: E:/assets/result/resnet_se_attn)。種類ごとに分けるのは、構造の違う model.keras の続きから学習しないため。
+
+    Args:
+        base_dir: app.model.dir の値 (WSL のパス)。
+        kind: model の種類。
+
+    Returns:
+        model の置き場。
+    """
+    if kind == MODEL_KIND_RESNET:
+        return base_dir
+    return base_dir.rstrip("/\\") + "_" + kind
 
 
 def to_bin_pass(property_name):
@@ -440,9 +487,11 @@ INFERENCE_BATCH_SIZE = 8
 
 # remain (1 局にしか出てこない局面) のうち、1 epoch で使う割合。compare_models.py もこの値を使う。
 # 1 局だけの局面の教師信号は、その 1 局の勝敗に強く引っ張られてばらつくので、多すぎると評価値が不安定になる。
-# 以前の 0.2 では学習する局面の約 78% が remain だった。0.05 にすると total と remain が約半分ずつになる
-# (2026-12-20 に変更。精度への効果は、学習し直して確かめること)
-REMAIN_RATE = 0.05
+# 0.2 では学習する局面の約 78% が remain になり、0.05 では total と remain が約半分ずつになる。
+# 2026-12-20 に 0.2 から 0.05 に下げたが、2026-12-21 に 0.05、0.1、0.2 を compare_remain.py で比べて 0.2 に戻した
+# (最初から 8000 step、種 3 通り。学習に使っていない 2021 年の対局の中盤の MSE は 0.0575、0.0552、0.0542、
+#  1 手で勝率が 0.15 を超えて動く割合は 20.5%、17.6%、16.2%。total の局面の誤差は、逆に 0.2 の方が大きい)
+REMAIN_RATE = 0.2
 
 # 学習を混合精度 (mixed_float16) で行うか。
 # Tensor Core のある GPU (RTX 20 シリーズ以降など) で学習が速くなる。CPU で学習する場合は False にする。
@@ -701,7 +750,7 @@ def convert_to_tflite(model: models.Model, path: str) -> None:
     print(f"Android用を {path} に保存")
 
 
-def main(build_fn, result_dir=None):
+def main(build_fn, result_dir=None, copy_assets=True):
     """メイン処理。学習、Android 用 model への変換と動作確認を行う。
 
     Args:
@@ -710,6 +759,8 @@ def main(build_fn, result_dir=None):
             build_resnet_regression (A002_create_resnet.py) を渡す。
         result_dir: model.keras、model.tflite、history などを置くフォルダ。
             None の場合は app.db.eval のフォルダ。
+        copy_assets: True の場合は、最後に model.tflite と model_batch.tflite を app の assets にコピーする。
+            試しの model (A003_create_resnet_se_attn.py など) では False にして、アプリの model を上書きしない。
 
     1. A005DBWrite が書いた bin フォルダの固定長レコード (estimate, total, remain) を
        tf.data.FixedLengthRecordDataset で直接読む。
@@ -1033,8 +1084,11 @@ def main(build_fn, result_dir=None):
                 # 3件表示したら終了
                 break
     #
-    # app の assets にコピーする (中身が同じならコピーしない)
-    copy_to_assets([android_model_name, android_batch_model_name])
+    # app の assets にコピーする (中身が同じならコピーしない。試しの model ではコピーしない)
+    if copy_assets:
+        copy_to_assets([android_model_name, android_batch_model_name])
+    else:
+        print(f"試しの model なので、app の assets にはコピーしません: {android_model_name}")
 
 
 def copy_to_assets(paths: list[str], assets_dir: str = ASSETS_DIR) -> list[str]:
@@ -1080,6 +1134,10 @@ def print_batch_data(channel_max, data_inp):
 
 
 if __name__ == "__main__":
-    # 実行されたら ResNet 系の model (A002_create_resnet.py) を学習する
-    import A002_create_resnet
-    A002_create_resnet.main()
+    # 実行されたら、config.properties の app.model.kind で選んだ model を学習する (A006RunPython から呼ばれる)
+    if model_kind() == MODEL_KIND_RESNET:
+        import A002_create_resnet
+        A002_create_resnet.main()
+    else:
+        import A003_create_resnet_se_attn
+        A003_create_resnet_se_attn.main(model_kind())

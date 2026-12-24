@@ -600,6 +600,49 @@ public class AllBitboard {
     /** 方向の逆向き (上⇔下、右⇔左、右上⇔左下、右下⇔左上)。添字と値は DIR_X / DIR_Y の方向 */
     private static final int[] OPPOSITE_DIR = {1, 0, 3, 2, 7, 6, 5, 4};
 
+    /** from にある bySide のコマが、間のコマを見なければ sq に効くか (王手になるかの前判定に使う)。
+     * false なら、どんな局面でもそのコマは sq に効かない
+     * @param koma コマ (手番の情報付きでも良い)
+     * @param bySide コマの手番 (0:先手, 1:後手)
+     * @param from コマの盤面の位置
+     * @param sq 調べるマスの盤面の位置
+     * @return 効く可能性があれば true
+     */
+    public static boolean mayAttack(byte koma, int bySide, int from, int sq) {
+        final int ks = ((koma & 0x1F) << 1) | bySide;
+        final int idx = ks * SQ + from;
+        final long targetLo = (sq < 64) ? (1L << sq) : 0L;
+        final long targetHi = (sq < 64) ? 0L : (1L << (sq - 64));
+        if (((STEP_LO[idx] & targetLo) | (STEP_HI[idx] & targetHi)) != 0) {
+            return true;  // 1 マスの効き (桂馬を含む)
+        }
+        int dirs = SLIDE_DIRS[ks];
+        while (dirs != 0) {
+            final int dir = Integer.numberOfTrailingZeros(dirs);
+            dirs &= dirs - 1;
+            if (((RAY_LO[dir * SQ + from] & targetLo) | (RAY_HI[dir * SQ + from] & targetHi)) != 0) {
+                return true;  // 走りの線の上にある
+            }
+        }
+        return false;
+    }
+
+    /** a と b が縦・横・斜めのどれかの同じ線の上にあるか (開き王手の前判定に使う)
+     * @param a 盤面の位置
+     * @param b 盤面の位置
+     * @return 同じ線の上にあれば true (a と b が同じマスなら false)
+     */
+    public static boolean onLine(int a, int b) {
+        final long targetLo = (b < 64) ? (1L << b) : 0L;
+        final long targetHi = (b < 64) ? 0L : (1L << (b - 64));
+        for (int dir = 0; dir < 8; dir++) {
+            if (((RAY_LO[dir * SQ + a] & targetLo) | (RAY_HI[dir * SQ + a] & targetHi)) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** sq に bySide のコマの効きがあるか。
      * getEffect(bySide) を全部作らずに、sq から 8 方向の最初のコマと桂馬の位置だけを調べる。
      * 全ての効きを作って調べた場合 (テストの TableTestHelper.checkSelfMate) で sq が玉の位置の場合と同じ結果になる。

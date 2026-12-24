@@ -93,7 +93,7 @@ public class TableKeyTest {
 	}
 
 	/** 64文字の16進文字列を作るヘルパー */
-	private String makeHex64(String base) {
+	private static String makeHex64(String base) {
 		return base.repeat(64 / base.length());
 	}
 
@@ -101,7 +101,7 @@ public class TableKeyTest {
 	 * toString() の 16 進文字列から元の主キーに戻せるか？
 	 */
 	@Test
-	public void testConstructorFromString() {
+	public void constructorFromStringTest() {
 		String hex = makeHex64(
 						"8a67cc43e4556840" +
 						"0000019af7863fef" +
@@ -116,7 +116,7 @@ public class TableKeyTest {
 	/** キーが正しく取れるか？
 	 */
 	@Test
-	public void testConstructorFromLongArray() {
+	public void constructorFromLongArrayTest() {
 		long[] arr = {0x8a67cc43e64a7000L,
 				0x00001d9af60f8e78L,
 				0x24786ca00fd2aa40L,
@@ -130,7 +130,7 @@ public class TableKeyTest {
 	 * キーが文字として処理されるか？
 	 */
 	@Test
-	public void testToString() {
+	public void toStringTest() {
 		long[] arr = {
 				0x8a67ca03e6e56000L,
 				0x0000119af0dc73ceL,
@@ -147,7 +147,7 @@ public class TableKeyTest {
 	/** キー値が同一のとき、同一として処理されるか？
 	 */
 	@Test
-	public void testEqualsAndHashCode() {
+	public void equalsAndHashCodeTest() {
 		long[] arr1 = {0x8a67cc43e64a7000L,
 				0x00001d9af60f8e78L,
 				0x24786ca00fd2aa40L,
@@ -175,7 +175,7 @@ public class TableKeyTest {
 	 * キー値の compareTo() が正しく処理されるか？
 	 */
 	@Test
-	public void testCompareTo() {
+	public void compareToTest() {
 		TableKey k1 = new TableKey(new long[]{1, 2, 3, 4});
 		TableKey k2 = new TableKey(new long[]{1, 2, 3, 5});
 		TableKey k3 = new TableKey(new long[]{1, 2, 3, 4});
@@ -187,7 +187,7 @@ public class TableKeyTest {
 
 	/** bit 設定がうまくできるか？ */
 	@Test
-	public void testSetBitAndGetBit() {
+	public void setBitAndGetBitTest() {
 		TableKey key = new TableKey(new long[4]);
 
 		key.setBit(0); // 最初のビットを立てる
@@ -199,7 +199,7 @@ public class TableKeyTest {
 
 	/** 手番の確認 */
 	@Test
-	public void testGetSetTeban() {
+	public void getSetTebanTest() {
 		Table table = new Table(null, 0);
 		TableKey key = new TableKey(table);
 		//
@@ -262,7 +262,7 @@ public class TableKeyTest {
 	private static String digest(java.util.List<Table> tables) throws Exception {
 		java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
 		for (Table t : tables) {
-			md.update((new TableKey(t).toString() + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+			md.update((new TableKey(t) + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
 		}
 		return java.util.HexFormat.of().formatHex(md.digest());
 	}
@@ -272,7 +272,7 @@ public class TableKeyTest {
 	 * key は DB の主キーなので、変わると作った DB が使えなくなる
 	 */
 	@Test
-	public void testKeyRegression() throws Exception {
+	public void keyRegressionTest() throws Exception {
 		java.util.List<Table> tables = randomTables();
 		Assert.assertEquals(GOLDEN_COUNT, tables.size());
 		Assert.assertEquals(GOLDEN_DIGEST, digest(tables));
@@ -280,7 +280,7 @@ public class TableKeyTest {
 
 	/** 代表的な局面の key (高速化の前の実装で記録した値) */
 	@Test
-	public void testKeyGolden() {
+	public void keyGoldenTest() {
 		for (String[] g : GOLDEN_KEYS) {
 			Table t = new Table(g[0]);
 			Assert.assertEquals(g[0], g[1], new TableKey(t).toString());
@@ -289,7 +289,7 @@ public class TableKeyTest {
 
 	/** key から作った局面の key は元と同じ。局面の手番・盤・持ち駒も元と同じ */
 	@Test
-	public void testRoundTrip() {
+	public void roundTripTest() {
 		for (Table t : randomTables()) {
 			TableKey key = new TableKey(t);
 			Table back = key.createTable();
@@ -309,15 +309,15 @@ public class TableKeyTest {
 
 	/** 駒の数が多すぎる局面は例外になる */
 	@Test(expected = UnsupportedOperationException.class)
-	public void testTooManyPieces() {
+	public void tooManyPiecesTest() {
 		// 歩が 19 枚 (盤に 18 枚 + 先手の持ち駒 1 枚)
 		new TableKey(new Table("sfen 4k4/9/ppppppppp/9/9/9/PPPPPPPPP/9/4K4 b P 1"));
 	}
 
-	/** testKeyRegression() の局面数 */
+	/** keyRegressionTest() の局面数 */
 	private static final int GOLDEN_COUNT = 23574;
 
-	/** testKeyRegression() の SHA-256 */
+	/** keyRegressionTest() の SHA-256 */
 	private static final String GOLDEN_DIGEST =
 			"e9be0fcc7e0544b62e696c9f5a53db4cdfeab978f4b45cea1dd3f4d73090d240";
 

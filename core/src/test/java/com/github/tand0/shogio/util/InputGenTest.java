@@ -62,7 +62,7 @@ public class InputGenTest {
 
     /** レイヤが生成するテーブルキーがあっているか？ */
     @Test
-    public void testCreateInputGenKey() {
+    public void createInputGenKeyTest() {
         InputGen inputGen = new InputGen();
         //
         Table table1 = new Table(null, 0);
@@ -105,7 +105,7 @@ public class InputGenTest {
      * createInputGenKey のテスト (NGだったやつ)
      */
     @Test
-    public void testCreateInputGenKeyString() {
+    public void createInputGenKeyStringTest() {
         String keyString;
         //
         keyString = "89c3f80468cb60001000019fbc7cc700bd0524805e2ad3eb88f23b819a042cbf";
@@ -144,7 +144,7 @@ public class InputGenTest {
 
     /** getInput() のテスト */
     @Test
-    public void testGetInput() {
+    public void getInputTest() {
         InputGen inputGen = new InputGen();
         float[] input = inputGen.getInput();
         Assert.assertEquals(TableDefine.B_MAX * TableDefine.B_MAX * InputGen.MAX_CHANNEL,
@@ -163,7 +163,7 @@ public class InputGenTest {
 
     /** 初期局面のチャネルの中身を確認する */
     @Test
-    public void testChannelLayout() {
+    public void channelLayoutTest() {
         Assert.assertEquals(44, InputGen.MAX_CHANNEL);
         InputGen inputGen = new InputGen();
         inputGen.updateTable(new Table(null, 0));
@@ -190,7 +190,7 @@ public class InputGenTest {
 
     /** 成りゴマと持ちコマのチャネルを確認する */
     @Test
-    public void testNariAndTegomaChannel() {
+    public void nariAndTegomaChannelTest() {
         // 先手が角を取って成る
         Table table = new Table(null, 0);
         table = new Table(table, Table.changeTeStringToInt("+7776FU"));
@@ -227,7 +227,7 @@ public class InputGenTest {
 
     /** ランダムな対局の局面で、展開後にもとに戻せるか、1 マスに 1 コマだけか確認する */
     @Test
-    public void testRandomRoundTrip() {
+    public void randomRoundTripTest() {
         java.util.Random random = new java.util.Random(4321);
         InputGen inputGen = new InputGen();
         int count = 0;
@@ -262,7 +262,7 @@ public class InputGenTest {
 
     /** toString() のテスト */
     @Test
-    public void testToString() {
+    public void toStringTest() {
         InputGen inputGen = new InputGen();
         inputGen.updateTable(new Table(null, 0));
         String s = inputGen.toString();
@@ -276,16 +276,36 @@ public class InputGenTest {
         Assert.assertEquals(TableDefine.B_MAX * 3, lines[1].length());
     }
 
-    /** 高速化の前に記録した testRegression() の値 */
+    /** 高速化の前に記録した regressionTest() の値 */
     private static final String GOLDEN_INPUT =
             "f2998cff1f2271ed77ec02c4d8d63c66c97f548d83192c882a8e021841840d0a";
+
+    /**
+     * 1 つの InputGen を使い回しても、毎回新しく作った InputGen と同じ入力になる
+     * (持ちコマのチャネルは値が変わったときだけ書き直すので、前の局面の値が残らないことを確かめる)
+     */
+    @Test
+    public void reuseSameAsFreshTest() {
+        final java.util.List<Table> tables = RegressionHelper.randomTables(20, 120);
+        final InputGen reused = new InputGen();
+        // 持ちコマが増える順と減る順の両方を通す (後ろから戻る)
+        final java.util.List<Table> order = new java.util.ArrayList<>(tables);
+        java.util.Collections.reverse(order);
+        order.addAll(0, tables);
+        for (Table t : order) {
+            reused.updateTable(t);
+            final InputGen fresh = new InputGen();
+            fresh.updateTable(t);
+            Assert.assertArrayEquals(fresh.getInput(), reused.getInput(), 0f);
+        }
+    }
 
     /**
      * 高速化の前後で、評価関数の入力が変わらないことを確かめる
      * (1 つの InputGen を使い回して、前の局面の値が残らないことも確かめる)
      */
     @Test
-    public void testRegression() {
+    public void regressionTest() {
         final java.util.List<Table> tables = RegressionHelper.randomTables(40, 120);
         final InputGen gen = new InputGen();
         final String actual = RegressionHelper.digest(out -> {

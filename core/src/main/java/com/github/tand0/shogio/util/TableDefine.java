@@ -9,6 +9,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 
@@ -176,6 +177,80 @@ public interface TableDefine {
         return false;
     }
 
+    /** 盤上と持ち駒を合わせた駒の枚数の上限 (玉も含める) */
+    int MAX_KOMA_NUM = 40;
+
+    /** 棋譜ファイルの入力ストリームを開く関数 (アプリでは ContentResolver から開く) */
+    @FunctionalInterface
+    interface KifuOpener {
+        /** 入力ストリームを開く
+         * @return 入力ストリーム (開けない場合は null でも良い)
+         * @throws IOException 開けない場合
+         */
+        InputStream open() throws IOException;
+    }
+
+    /** アプリで開いた棋譜・定跡ファイルの読み込み結果
+     * @param tables 読み込んだ局面 (読み込めなかった場合は null)
+     * @param message ログに出す文字列
+     */
+    record KifuLoadResult(List<AbstractTable> tables, String message) {
+        /** 読み込めたか
+         * @return true:読み込めた
+         */
+        public boolean isOk() {
+            return tables != null;
+        }
+    }
+
+    /**
+     * アプリで選んだ棋譜 (csa) か定跡 (db) のファイルを読み込む (MainActivity.readFromUriAsync() から使う)。
+     * 読み込んだ局面の中に、TableKey にできない局面 (駒の数が多すぎるなど) が 1 つでもあれば、読み込めなかったことにする
+     * (駒が全部で 41 枚以上ある局面も読み込めなかったことにする。TableKey は 41 枚目からを例外にせずに無視するため)
+     * (定跡の sfen の局面も同じ。学習用の読み込みと違って、そこまでで止めずに Load NG にする)
+     * @param fileName ファイル名 (拡張子で csa か db かを決める)
+     * @param source ログに出すファイルの場所 (アプリでは URI)
+     * @param opener 入力ストリームを開く関数
+     * @return 読み込み結果
+     */
+    static KifuLoadResult loadKifu(String fileName, String source, KifuOpener opener) {
+        final String extension = getExtension(fileName);
+        if ((!EXTENSION_CSA.equals(extension)) && (!EXTENSION_DB.equals(extension))) {
+            return new KifuLoadResult(null, "extension error uri=" + source + " ext=" + extension);
+        }
+        try (InputStream is = opener.open()) {
+            if (is == null) {
+                return new KifuLoadResult(null, "Load NG e=cannot open uri=" + source);
+            }
+            final List<DatabaseTable> eval = new ArrayList<>();
+            if (EXTENSION_CSA.equals(extension)) {
+                runFileCsaStream(eval, false, is, 0);
+            } else {
+                runFileDbStream(is, eval, true);
+            }
+            // TableKey にできない局面があれば読み込めなかったことにする
+            for (int i = 0; i < eval.size(); i++) {
+                final Table table = eval.get(i).table;
+                // TableKey は 41 枚目からの駒を例外にせずに無視するので、枚数はここで確かめる
+                final int komaNum = Long.bitCount(table.occupiedLo()) + Long.bitCount(table.occupiedHi())
+                        + table.getTegomaNum(0) + table.getTegomaNum(1);
+                if (MAX_KOMA_NUM < komaNum) {
+                    return new KifuLoadResult(null,
+                            "Load NG e=TableKey error index=" + i + " koma=" + komaNum + " (max " + MAX_KOMA_NUM + ")");
+                }
+                try {
+                    new TableKey(table);
+                } catch (RuntimeException e) {
+                    return new KifuLoadResult(null, "Load NG e=TableKey error index=" + i + " " + e.getMessage());
+                }
+            }
+            final List<AbstractTable> tables = new ArrayList<>(eval);
+            return new KifuLoadResult(tables, "Load OK size=" + tables.size());
+        } catch (Exception e) {
+            return new KifuLoadResult(null, "Load NG e=" + e.getMessage());
+        }
+    }
+
     /** 拡張子の取得
      * @param fileName ファイル名
      * @return 拡張子 (拡張子が無い場合は空文字列、ファイル名が null の場合は null)
@@ -277,7 +352,21 @@ public interface TableDefine {
     static void runFileCsaStream(
             List<DatabaseTable> eval, boolean learn, InputStream is, int rate)
             throws IOException {
-        int sameSum = 0;
+        runFileCsaStream(eval, learn, is, rate, MAX_MATE);
+    }
+
+    /**
+     * ファイルストリーム全体の処理 (CSA 形式の棋譜)。詰みを調べる局面の数を指定する (測るとき用)
+     * @param eval 読み込んだ手テーブルの追加先
+     * @param learn runFileCsaStream(List, boolean, InputStream, int) と同じ
+     * @param is ファイルの入力ストリーム
+     * @param rate runFileCsaStream(List, boolean, InputStream, int) と同じ
+     * @param maxMate 終わりの局面から、何局面さかのぼって詰みを調べるか (ふだんは MAX_MATE)
+     * @throws IOException ファイルの読み込みに失敗した場合
+     */
+    static void runFileCsaStream(
+            List<DatabaseTable> eval, boolean learn, InputStream is, int rate, int maxMate)
+            throws IOException {
         ArrayDeque<Table> nextList = new ArrayDeque<>();
         // 棋譜の終わり方 (%TORYO など。無い場合は null)
         String endCommand = null;
@@ -431,7 +520,7 @@ public interface TableDefine {
             } else {  // 2手前は詰みになるパターンがある
                 // MAX_MATE手目まではチェックするがそれ以上はみない
                 //   ＜ 時間掛かりすぎるので。じっくり削除したいが…
-                PnDnTable target = (MAX_MATE <= max) ? null : EMI.createNow(now);
+                PnDnTable target = (maxMate <= max) ? null : EMI.createNow(now);
                 if (target != null) {
                     front.addFirst(new DatabaseTable(pre, winMate, losMate));
                     front.addFirst(new DatabaseTable(now, winMate, losMate));
@@ -452,87 +541,59 @@ public interface TableDefine {
         }
         eval.addAll(front);
         //
-        if (winLos == -1) {
-            return; // 引き分けの場合、以降のチェックはしない
+        if ((winLos == -1) || ((endCommand != null) && endCommand.startsWith(STRING_DRAW))) {
+            return; // 引き分け (%HIKIWAKE を含む) の場合、以降のチェックはしない
         }
         //
-        // 盤面が同じ局面がある場合、以降の勝率を下げる
-        // 詰み手順の局面 (勝ち確定の (1, 0) / (0, 1)) は対象外。
-        // ※ 以前は win == 1 || los == 1 で詰みの局面を見分けていたが、ONE_LOS = 1 になってからは
-        //    通常の局面 ((ONE_WIN, ONE_LOS) / (ONE_LOS, ONE_WIN)) もこれに当たり、
-        //    最初の局面で必ず抜けてしまって、この処理が一度も動いていなかった。
-        //    詰みの局面は片方が 0 なので、0 かどうかで見分ける
-        DatabaseTable x;
-        int i = 0;
-        for ( ; i < eval.size(); i++) {
-            x = eval.get(i);
-            if ((x.win == 0) || (x.los == 0)) {
-                break;  // ここから先は詰み手順
-            }
-            for (int j = i + 1; j < eval.size(); j++) {
-                DatabaseTable y = eval.get(j);
-                if ((y.win == 0) || (y.los == 0)) {
-                    break;  // ここから先は詰み手順
-                }
-                if (x.table.equalsTableOnly(y.table)) {
-                    //
-                    // まずはコマの増減をチェックする
-                    for (byte koma = TableDefine.pR; TableDefine.pP <= koma; koma--) {
-                        // 大ゴマから増減チェックする
-                        int target = y.table.getTegoma(koma, 0)
-                                - x.table.getTegoma(koma, 0);
-                        if (target != 0) {
-                            if (sameSum == 0) {
-                                sameSum = target;
-                            } else if (((sameSum < 0) && (0 < target))
-                                    || ((0 < sameSum) && (target < 0))) {
-                                sameSum = 0;
-                                break;
-                            }
-                        }
+        // 打開を促すため、勝った側の駒の並びが前と同じに戻った場合、その間の局面の勝ち数を下げる。
+        // (以前は千日手を避けるため、盤面全体が同じ局面で駒の増減を見て下げていた)
+        //
+        // 勝った側 (winLos) について、同じ手番の 2 つの局面 i < j で、勝った側の盤上の駒
+        // (種類・成り・位置) が完全に一致する (相手の駒と持ち駒は比べない) 場合、
+        // i より後から j まで (i+1 ～ j) の局面の、勝った側の数を ONE_LOS だけ下げる。
+        // 同じ局面が何度一致しても、下げるのは 1 局面につき 1 回だけ。
+        // 負けた側の数と、詰み手順の局面 (片方が 0) はそのまま。
+        final int n = eval.size();
+        int end = 0;  // 詰み手順の手前まで
+        while ((end < n) && (eval.get(end).win != 0) && (eval.get(end).los != 0)) {
+            end++;
+        }
+        // 勝った側の駒の並びを先に作り、ハッシュが同じときだけ中身を比べる
+        final byte[][] boards = new byte[end][];
+        final int[] hashes = new int[end];
+        for (int k = 0; k < end; k++) {
+            boards[k] = eval.get(k).table.getSideBoard(winLos);
+            hashes[k] = Arrays.hashCode(boards[k]);
+        }
+        final boolean[] lower = new boolean[n];
+        boolean hit = false;
+        for (int i = 0; i < end; i++) {
+            for (int j = i + 2; j < end; j += 2) {  // 同じ手番の局面だけ比べる
+                if ((hashes[i] == hashes[j]) && (eval.get(i).table.getSide() == eval.get(j).table.getSide())
+                        && Arrays.equals(boards[i], boards[j])) {
+                    for (int k = i + 1; k <= j; k++) {
+                        lower[k] = true;
                     }
-                }
-                if (sameSum != 0) {
-                    break;  // hitしたのでブレークする
+                    hit = true;
                 }
             }
-            if (sameSum != 0) {
-                break;  // hitしたのでブレークする
+        }
+        if (!hit) {
+            return;
+        }
+        for (int k = 0; k < end; k++) {
+            if (!lower[k]) {
+                continue;
             }
-        }
-        if (sameSum == 0) {
-            return;  // 同じ盤面でかつ、一方敵にコマが減っているものがなかった
-        }
-        // hit した場合ここにくる
-        //
-        // 状況：
-        //   sameSum が正のとき、先手のコマが増えた。⇒先手有利
-        //   sameSum が負のとき、先手のコマが減った。⇒先手不利
-        //
-        // やりたいこと:
-        // 同一局面で先手勝ち(y.win==ONE_WIN)のとき、先手より有利(0<sameSum)なら、同一局面以前のwin値を下げる
-        // 同一局面で先手勝ち(y.win==ONE_WIN)のとき、先手より不利(sameSum<0)なら、同一局面以降のwin値を下げる
-        // 同一局面で後手勝ち(y.los==ONE_WIN)のとき、先手より有利(0<sameSum)なら、同一局面以降のlos値を下げる
-        // 同一局面で後手勝ち(y.los==ONE_WIN)のとき、先手より不利(sameSum<0)なら、同一局面以前のlos値を下げる
-        //
-        // isAfter: true なら i より後 (i+1～) を、false なら i 以前 (～i) を下げる。
-        // ※ 以前は (winLos == 0) ? 0 < sameSum : 0 > sameSum で、上のコメントと前後が逆になっていた
-        boolean isAfter = (winLos == 0) ? sameSum < 0 : 0 < sameSum;
-        List<DatabaseTable> evalOld = new ArrayList<>(eval);
-        eval.clear();
-        for (int j = 0; j < evalOld.size() ; j++) {
-            DatabaseTable y = evalOld.get(j);
-            if ((y.win == 0) || (y.los == 0)) {
-                eval.add(y);  // 詰み手順の局面はそのまま
-            } else if ((i + 1 <= j) ^ isAfter) {
-                eval.add(y);
-            } else {
-                long winLong = y.win;
+            final DatabaseTable y = eval.get(k);
+            long winLong = y.win;
+            long losLong = y.los;
+            if (winLos == 0) {
                 winLong = 1 < winLong ? winLong - ONE_LOS : winLong;
-                long losLong = y.los;
+            } else {
                 losLong = 1 < losLong ? losLong - ONE_LOS : losLong;
-                eval.add(new DatabaseTable(y.table, winLong, losLong));
             }
+            eval.set(k, new DatabaseTable(y.table, winLong, losLong));
         }
     }
 
@@ -562,6 +623,18 @@ public interface TableDefine {
      * @throws IOException ファイルの読み込みに失敗した場合
      */
     static void runFileDbStream(InputStream is, List<DatabaseTable> eval) throws IOException {
+        runFileDbStream(is, eval, false);
+    }
+
+    /**
+     * ファイル一つ分の処理 (sfen 形式の定跡)。
+     * @param is ファイルの入力ストリーム
+     * @param eval 読み込んだ手テーブルの追加先
+     * @param strict true:TableKey にできない sfen の局面があれば IOException にする、
+     *               false:そこで読み込みをやめる (それまでに読んだ局面は残す)
+     * @throws IOException ファイルの読み込みに失敗した場合 (strict のときは TableKey にできない局面があった場合も)
+     */
+    static void runFileDbStream(InputStream is, List<DatabaseTable> eval, boolean strict) throws IOException {
         //
         try (BufferedReader br = new BufferedReader(
                 new InputStreamReader(is, StandardCharsets.UTF_8))) {
@@ -583,6 +656,9 @@ public interface TableDefine {
                         new TableKey(table); // キーにできるか？
                         //
                     } catch (UnsupportedOperationException e) {
+                        if (strict) {
+                            throw new IOException("TableKey error sfen=" + line + " " + e.getMessage(), e);
+                        }
                         return; // 異常終了
                     }
                     //

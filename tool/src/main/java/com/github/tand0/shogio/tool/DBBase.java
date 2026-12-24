@@ -14,6 +14,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 
 /** DB生成の基底クラス */
 public abstract class DBBase extends MyTimer {
@@ -108,8 +110,13 @@ public abstract class DBBase extends MyTimer {
     public void run() throws IOException, SQLException {
         String saveDb = MyPropertiesAccess.getString(getSaveDb());
         if (this.fileExists(saveDb)) {
-            System.out.println("skip db=" + saveDb);
-            return;
+            if (!useTempDb() || isUpToDate(new File(saveDb), loadDbFiles())) {
+                System.out.println("skip db=" + saveDb);
+                return;
+            }
+            // 前の工程の DB の方が新しい (棋譜を足して作り直した): 消して作り直す
+            System.out.println("re-creating (a load db is newer) db=" + saveDb);
+            deleteOldDb(new File(saveDb));
         }
         //
         // 作りかけの名前で書き、最後まで終わってから本来の名前に変える
@@ -152,6 +159,19 @@ public abstract class DBBase extends MyTimer {
         if (tempDb != null) {
             commitTempDb(tempDb, new File(saveDb));
         }
+    }
+
+    /**
+     * 読み込む DB のファイル (前の工程で作った DB)
+     * @return ファイルの一覧
+     * @throws IOException 設定が読めないとき
+     */
+    List<File> loadDbFiles() throws IOException {
+        final List<File> files = new ArrayList<>();
+        for (String name : getLoadDb()) {
+            files.add(new File(MyPropertiesAccess.getString(name)));
+        }
+        return files;
     }
 
     /**
@@ -318,6 +338,12 @@ public abstract class DBBase extends MyTimer {
     /** 並べ替え用の作業用の表 (turntable と同じ列。索引は無い) */
     private static final String STAGE_TURN_TABLE = "temp.turntable_stage";
 
+    /** 作業用の表 (mytable) に追記する SQL (列の順番は INSERT_SQL と同じ) */
+    static final String STAGE_INSERT_SQL = "INSERT INTO " + STAGE_TABLE + " VALUES (?, ?, ?, ?, ?, ?);";
+
+    /** 作業用の表 (turntable) に追記する SQL (列の順番は INSERT_TURN_SQL と同じ) */
+    static final String STAGE_TURN_INSERT_SQL = "INSERT INTO " + STAGE_TURN_TABLE + " VALUES (?, ?, ?, ?, ?, ?);";
+
     /**
      * 主キーの順に並べ替えてから保存先に書き込むなら true を返す。
      * 保存する件数が多く、キーの順番がばらばらになるクラス (A003DBDivide) は true を返すように上書きする。
@@ -346,14 +372,25 @@ public abstract class DBBase extends MyTimer {
      * @throws SQLException SQL Exception
      */
     void writeSorted(Connection conn) throws SQLException {
+        writeSorted(conn, this);
+    }
+
+    /**
+     * 作業用の表の中身を、主キーの順に並べて保存先に書き込む (DBBase を継いでいないクラスからも使う)。
+     * 同じ局面の加算の仕方は INSERT_SQL、INSERT_TURN_SQL と同じ (結果は直接書き込んだ場合と変わらない)
+     * @param conn 保存先のコネクション (自動コミットなし)
+     * @param timer 時刻を表示するタイマー
+     * @throws SQLException SQL Exception
+     */
+    static void writeSorted(Connection conn, MyTimer timer) throws SQLException {
         try (Statement stmt = conn.createStatement()) {
-            System.out.println(getTime(System.currentTimeMillis()) + "並べ替えて書き込み開始 mytable");
+            System.out.println(timer.getTime(System.currentTimeMillis()) + "並べ替えて書き込み開始 mytable");
             stmt.executeUpdate(ATTACH_DATABASE.replace("a.mytable", STAGE_TABLE));
             conn.commit();  // WAL が大きくなりすぎないように、表ごとにコミットする
-            System.out.println(getTime(System.currentTimeMillis()) + "並べ替えて書き込み開始 turntable");
+            System.out.println(timer.getTime(System.currentTimeMillis()) + "並べ替えて書き込み開始 turntable");
             stmt.executeUpdate(ATTACH_TURN_DATABASE.replace("a.turntable", STAGE_TURN_TABLE));
             conn.commit();
-            System.out.println(getTime(System.currentTimeMillis()) + "並べ替えて書き込み終了");
+            System.out.println(timer.getTime(System.currentTimeMillis()) + "並べ替えて書き込み終了");
         }
     }
 
@@ -391,11 +428,10 @@ public abstract class DBBase extends MyTimer {
                 System.out.println("create end f=" + saveDb);
             }
 
-            final String insertStage = " VALUES (?, ?, ?, ?, ?, ?);";
-            try (PreparedStatement ps1 = connSave.prepareStatement(
-                         sorted ? "INSERT INTO " + STAGE_TABLE + insertStage : INSERT_SQL);
+                        try (PreparedStatement ps1 = connSave.prepareStatement(
+                         sorted ? STAGE_INSERT_SQL : INSERT_SQL);
                  PreparedStatement ps2 = connSave.prepareStatement(
-                         sorted ? "INSERT INTO " + STAGE_TURN_TABLE + insertStage : INSERT_TURN_SQL)) {
+                         sorted ? STAGE_TURN_INSERT_SQL : INSERT_TURN_SQL)) {
                 //
                 // 初めから削ったDBで処理しているので where はいらない
                 final String selectSql = getSelectSql();

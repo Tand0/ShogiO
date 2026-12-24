@@ -117,8 +117,8 @@ public class InputGen {
     /** written に入っている数 */
     private int writtenNum = 0;
 
-    /** 全てのマスに値を入れたチャネル (持ちコマ。ビット位置がチャネル) */
-    private long writtenPlanes = 0;
+    /** 持ちコマのチャネルに今入っている値 (添字は チャネル - TEGOMA_CHANNEL。値が変わったチャネルだけを書き直す) */
+    private final float[] tegomaValue = new float[TEGOMA_TYPE_NUM * 2];
 
     /** コンストラクタ */
     public InputGen() {
@@ -243,21 +243,20 @@ public class InputGen {
         putDanger(COUNT_BITS, DANGER_CHANNEL + 1);
         //
         // 持ちコマ (全てのマスに 持っている枚数 / 最大枚数 を入れる)
+        // 前の局面と値が同じチャネルは、0 に戻すのも書き直すのも省く
         for (int side = 0 ; side <= 1 ; side++) {
-            if (table.getTegomaNum(side) == 0) {
-                continue;  // 持ちコマが無い
-            }
+            final boolean none = (table.getTegomaNum(side) == 0);
             for (byte koma = TableDefine.pP; koma <= TableDefine.pR; koma++) {
-                final int sum = table.getTegoma(koma, side);
-                if (sum == 0) {
-                    continue;  // 0 のときはゼロクリア済み
-                }
-                final float value = (float) sum / TEGOMA_MAX[koma - TableDefine.pP];
+                final int sum = none ? 0 : table.getTegoma(koma, side);
+                final float value = (sum == 0) ? 0f : (float) sum / TEGOMA_MAX[koma - TableDefine.pP];
                 final int channel = getTegomaChannel(koma, side);
+                if (tegomaValue[channel - TEGOMA_CHANNEL] == value) {
+                    continue;  // 前と同じ値が入っている
+                }
+                tegomaValue[channel - TEGOMA_CHANNEL] = value;
                 for (int i = channel; i < INPUT_SIZE; i += MAX_CHANNEL) {
                     result[i] = value;
                 }
-                writtenPlanes |= 1L << channel;
             }
         }
     }
@@ -281,34 +280,41 @@ public class InputGen {
      * @param channel チャネルの位置
      */
     private void putDanger(int base, int channel) {
+        // [高速化] マスごとに 5 桁を 1 つずつ取り出さずに、桁ごとに立っているビットのマスだけに足す
+        // (ほとんどのマスは効いているコマが 1 つなので、1 桁目しか立っていない)
         long lo = 0;
         long hi = 0;
-        for (int k = base; k < base + COUNT_BITS; k++) {
-            lo |= countLo[k];
-            hi |= countHi[k];
+        for (int k = 0; k < COUNT_BITS; k++) {
+            final int add = 1 << k;
+            long bLo = countLo[base + k];
+            long bHi = countHi[base + k];
+            lo |= bLo;
+            hi |= bHi;
+            while (bLo != 0) {
+                dangerNum[Long.numberOfTrailingZeros(bLo)] += add;
+                bLo &= bLo - 1;
+            }
+            while (bHi != 0) {
+                dangerNum[64 + Long.numberOfTrailingZeros(bHi)] += add;
+                bHi &= bHi - 1;
+            }
         }
-        while ((lo | hi) != 0) {
-            final int pos;
-            final long[] count;
-            final int shift;
-            if (lo != 0) {
-                pos = Long.numberOfTrailingZeros(lo);
-                lo &= lo - 1;
-                count = countLo;
-                shift = pos;
-            } else {
-                pos = 64 + Long.numberOfTrailingZeros(hi);
-                hi &= hi - 1;
-                count = countHi;
-                shift = pos - 64;
-            }
-            int num = 0;
-            for (int k = 0; k < COUNT_BITS; k++) {
-                num |= (int) ((count[base + k] >>> shift) & 1L) << k;
-            }
-            put(SQUARE_BASE[pos] + channel, num * DANGER_VALUE);
+        while (lo != 0) {
+            final int pos = Long.numberOfTrailingZeros(lo);
+            lo &= lo - 1;
+            put(SQUARE_BASE[pos] + channel, dangerNum[pos] * DANGER_VALUE);
+            dangerNum[pos] = 0;
+        }
+        while (hi != 0) {
+            final int pos = 64 + Long.numberOfTrailingZeros(hi);
+            hi &= hi - 1;
+            put(SQUARE_BASE[pos] + channel, dangerNum[pos] * DANGER_VALUE);
+            dangerNum[pos] = 0;
         }
     }
+
+    /** putDanger() の作業領域 (マスごとの効いているコマの数。使い終わったら 0 に戻す) */
+    private final int[] dangerNum = new int[B_MAX * B_MAX];
 
     /** 値を入れて、入れた位置を覚えておく (次の updateTable() で 0 に戻すため)
      * @param index result の位置
@@ -319,21 +325,12 @@ public class InputGen {
         written[writtenNum++] = index;
     }
 
-    /** 前回 0 以外を入れた所を 0 に戻す */
+    /** 前回 0 以外を入れた所を 0 に戻す (持ちコマのチャネルは updateTable() で値が変わったときだけ書き直す) */
     private void clearWritten() {
         for (int i = 0; i < writtenNum; i++) {
             result[written[i]] = 0f;
         }
-        long planes = writtenPlanes;
-        while (planes != 0) {
-            final int channel = Long.numberOfTrailingZeros(planes);
-            planes &= planes - 1;
-            for (int i = channel; i < INPUT_SIZE; i += MAX_CHANNEL) {
-                result[i] = 0f;
-            }
-        }
         writtenNum = 0;
-        writtenPlanes = 0;
     }
     /** レイヤ―をテーブルにもどす
      * @return 局面テーブル (必ず先手番)

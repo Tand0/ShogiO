@@ -53,11 +53,11 @@ public class A003DBDivide extends DBBase {
 
     /**
      * メイン処理
-     * @param arg arg
+     * @param ignoredArg arg
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
-    public static void main(String[] arg) throws SQLException, IOException {
+    public static void main(String[] ignoredArg) throws SQLException, IOException {
         String where;
         //
         A003DBDivide db = new A003DBDivide();

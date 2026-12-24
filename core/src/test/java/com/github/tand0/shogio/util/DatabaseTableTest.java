@@ -7,7 +7,7 @@ import org.junit.Test;
 public class DatabaseTableTest {
     /** compareTo() のテスト */
     @Test
-    public void testCompareTo() {
+    public void compareToTest() {
         int late1Win = 1;
         int late1Los = 9;
         int late2Win = 2;
@@ -30,7 +30,7 @@ public class DatabaseTableTest {
 
     /** 表示テスト */
     @Test
-    public void testDisplay() {
+    public void displayTest() {
         Table table1 = new Table(null, 0);
         AbstractTable evalTable =
                 new DatabaseTable(table1, 1, 9);
@@ -41,7 +41,7 @@ public class DatabaseTableTest {
 
     /** getWinLosToRate(win, los, turn) のテスト */
     @Test
-    public void testGetWinLosToRateWithTurn() {
+    public void getWinLosToRateWithTurnTest() {
         // データが無ければ 0.5
         Assert.assertEquals(0.5f, DatabaseTable.getWinLosToRate(0, 0, 10), 0f);
         // 片方だけなら 0.0 / 1.0
@@ -76,13 +76,13 @@ public class DatabaseTableTest {
         Assert.assertEquals(manyNeutral, many, 0.001f);
     }
 
-    /** 高速化の前に記録した testRegression() の値 */
+    /** 高速化の前に記録した regressionTest() の値 */
     private static final String GOLDEN_DATABASE =
             "e0bdcbd4bd0fc92448ae0c26bb742cb8882cb41e35336e6d5ad760dc639e7ee2";
 
     /** 高速化の前後で、勝率・比較の結果が変わらないことを確かめる (同じ勝率・同じ局面も入れる) */
     @Test
-    public void testRegression() {
+    public void regressionTest() {
         final java.util.List<Table> tables = RegressionHelper.randomTables(10, 80);
         final java.util.Random r = new java.util.Random(11);
         final java.util.List<DatabaseTable> list = new java.util.ArrayList<>();

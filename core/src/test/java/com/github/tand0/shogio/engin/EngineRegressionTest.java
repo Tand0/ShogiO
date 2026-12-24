@@ -17,7 +17,7 @@ import java.util.HashSet;
  */
 public class EngineRegressionTest {
 
-    /** {ディレクトリ, ファイル, 期待する指し手, 期待する評価値, 表示件数} */
+    /** {ディレクトリ, ファイル, 期待する指し手, 期待する評価値, 表示件数 (詰みのときは、元の局面と詰みの手の 2 件)} */
     private static final Object[][] PNDN_EXPECTED = {
             {"mate", "001詰み_歩ひも.csa", "%TORYO", 0.5f, 0},
             {"mate", "002詰み.csa", "%TORYO", 0.5f, 0},
@@ -27,23 +27,23 @@ public class EngineRegressionTest {
             {"mate", "006詰み_桂角.csa", "%TORYO", 0.5f, 0},
             {"mate", "007詰み_飛空.csa", "%TORYO", 0.5f, 0},
             {"mate", "008詰み_飛空.csa", "%TORYO", 0.5f, 0},
-            {"mate_engine", "0手詰め先手+.csa", "%KACHI", 1.0f, 1},
+            {"mate_engine", "0手詰め先手+.csa", "%KACHI", 1.0f, 2},
             {"mate_engine", "0手詰め先手-.csa", "%TORYO", 0.5f, 0},
             {"mate_engine", "0手詰め後手+.csa", "%TORYO", 0.5f, 0},
-            {"mate_engine", "0手詰め後手-.csa", "%KACHI", 0.0f, 1},
+            {"mate_engine", "0手詰め後手-.csa", "%KACHI", 0.0f, 2},
             {"mate_engine", "27点法先手勝ち.csa", "%TORYO", 0.5f, 0},
-            {"mate_engine", "27点法後手勝ち.csa", "%KACHI", 0.0f, 1},
-            {"mate_engine", "test_01_tume.csa", "+0012KI", 1.0f, 1},
-            {"mate_engine", "test_02_tume.csa", "+2312KI", 1.0f, 1},
-            {"mate_engine", "test_03_tume.csa", "+2312KI", 1.0f, 1},
+            {"mate_engine", "27点法後手勝ち.csa", "%KACHI", 0.0f, 2},
+            {"mate_engine", "test_01_tume.csa", "+0012KI", 1.0f, 2},
+            {"mate_engine", "test_02_tume.csa", "+2312KI", 1.0f, 2},
+            {"mate_engine", "test_03_tume.csa", "+2312KI", 1.0f, 2},
             // -7788UM は詰まない (同玉で取れる)。EnginePnDnImpl が調べ途中の受けを集計から落として
             // 詰みと誤判定していた不具合の修正で、正しい 3 手詰め (-0098GI) を返すようになった
-            {"mate_engine", "test_04_tume.csa", "-0098GI", 0.0f, 1},
-            {"mate_engine", "test_05_tume.csa", "+0012GI", 1.0f, 1},
-            {"mate_engine", "test_06_tume.csa", "-0098GI", 0.0f, 1},
+            {"mate_engine", "test_04_tume.csa", "-0098GI", 0.0f, 2},
+            {"mate_engine", "test_05_tume.csa", "+0012GI", 1.0f, 2},
+            {"mate_engine", "test_06_tume.csa", "-0098GI", 0.0f, 2},
             // +3122UM は 21 手以内に詰まない (総当たりで確認)。EnginePnDnImpl が調べ途中の受けを集計から
             // 落として詰みと誤判定していた不具合の修正で、11 手詰めの +3113UM を返すようになった
-            {"mate_engine", "test_07_tume.csa", "+3113UM", 1.0f, 1},
+            {"mate_engine", "test_07_tume.csa", "+3113UM", 1.0f, 2},
             {"mate_engine", "test_08_tume_両王手.csa", "%TORYO", 0.5f, 0},
             {"mate_engine", "test_09_tume_移動NG.csa", "%TORYO", 0.5f, 0},
             {"mate_not", "101不詰み_ひもなし.csa", "%TORYO", 0.5f, 0},
@@ -61,7 +61,7 @@ public class EngineRegressionTest {
     };
 
     @Test
-    public void testPnDnAssets() throws Exception {
+    public void pnDnAssetsTest() throws Exception {
         for (Object[] exp : PNDN_EXPECTED) {
             Table t = EngineTestUtil.loadCsa((String) exp[0], (String) exp[1]);
             EngineResponse res = EngineTestUtil.think(new EnginePnDn(), EngineTestUtil.request(t, -1, true));
@@ -73,7 +73,7 @@ public class EngineRegressionTest {
     }
 
     @Test
-    public void testPnDnRandom() {
+    public void pnDnRandomTest() {
         // ランダム局面のハッシュも固定しておく (合法手生成が変わったら検出する)
         int[] hash = {1120836776, 939181213, -1603049219, 888366820, -114360420, -796603713};
         for (int seed = 1; seed <= hash.length; seed++) {
@@ -84,16 +84,16 @@ public class EngineRegressionTest {
         }
     }
 
-    /** {指し手列, 期待する指し手, 期待する評価値, 表示件数} */
+    /** {指し手列, 期待する指し手, 期待する評価値, 表示件数 (同じ手は 1 つに数える)} */
     private static final Object[][] MINMAX_EXPECTED = {
-            {new String[]{}, "+2726FU", 0.063309684f, 10},
-            {new String[]{"+7776FU"}, "-3334FU", 0.7676051f, 9},
-            {new String[]{"+7776FU", "-3334FU"}, "+2848HI", 0.31377128f, 11},
-            {new String[]{"+7776FU", "-3334FU", "+2726FU", "-8384FU"}, "+8822UM", 0.33839932f, 9},
+            {new String[]{}, "+2726FU", 0.063309684f, 7},
+            {new String[]{"+7776FU"}, "-3334FU", 0.7676051f, 5},
+            {new String[]{"+7776FU", "-3334FU"}, "+2848HI", 0.31377128f, 8},
+            {new String[]{"+7776FU", "-3334FU", "+2726FU", "-8384FU"}, "+8822UM", 0.33839932f, 6},
     };
 
     @Test
-    public void testMinMax() {
+    public void minMaxTest() {
         for (Object[] exp : MINMAX_EXPECTED) {
             String[] seq = (String[]) exp[0];
             EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>());
@@ -109,16 +109,16 @@ public class EngineRegressionTest {
         }
     }
 
-    /** {シード, 期待する指し手, 期待する評価値, 表示件数} */
+    /** {シード, 期待する指し手, 期待する評価値, 表示件数 (同じ手は 1 つに数える)} */
     private static final Object[][] MINMAX_RANDOM_EXPECTED = {
-            {1, "+3433TO", 0.73330283f, 10},
-            {2, "+9796FU", 0.63042647f, 14},
-            {3, "+6564FU", 0.8564431f, 13},
-            {4, "+8786FU", 0.7593347f, 16},
+            {1, "+3433TO", 0.73330283f, 5},
+            {2, "+9796FU", 0.63042647f, 10},
+            {3, "+6564FU", 0.8564431f, 9},
+            {4, "+8786FU", 0.7593347f, 10},
     };
 
     @Test
-    public void testMinMaxRandom() {
+    public void minMaxRandomTest() {
         for (Object[] exp : MINMAX_RANDOM_EXPECTED) {
             int seed = (int) exp[0];
             EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>());

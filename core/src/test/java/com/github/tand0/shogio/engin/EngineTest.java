@@ -39,7 +39,7 @@ public class EngineTest {
     }
 
     @Test
-    public void testFailNull() {
+    public void failNullTest() {
         Engine e = new RecordEngine();
         e.fail(null);
         EngineResponse res = e.getNow();
@@ -51,7 +51,7 @@ public class EngineTest {
     }
 
     @Test
-    public void testFailDisplay() {
+    public void failDisplayTest() {
         Engine e = new RecordEngine();
         e.fail(EngineTestUtil.request(EngineTestUtil.initTable(), 7, true));
         assertEquals(7, e.getNow().turn());
@@ -64,7 +64,7 @@ public class EngineTest {
     }
 
     @Test
-    public void testSetGetNow() {
+    public void setGetNowTest() {
         Engine e = new RecordEngine();
         assertNull(e.getNow());
         EngineResponse res = new EngineResponse(1, null, null, Engine.class, null, 0.5f);
@@ -73,7 +73,7 @@ public class EngineTest {
     }
 
     @Test
-    public void testQueue() throws InterruptedException {
+    public void queueTest() throws InterruptedException {
         Engine e = new RecordEngine();
         assertTrue(e.queueIsEmpty());
         assertFalse(e.isInterruptOrTimeout());
@@ -84,7 +84,7 @@ public class EngineTest {
 
     /** スレッドとして動かし、要求→応答、時間指定、停止を確認する */
     @Test
-    public void testRunThread() throws InterruptedException {
+    public void runThreadTest() throws InterruptedException {
         RecordEngine e = new RecordEngine();
         BlockingQueue<Object> result = new ArrayBlockingQueue<>(10);
         Thread th = new Thread(e);
@@ -125,7 +125,7 @@ public class EngineTest {
     }
 
     @Test
-    public void testEngineId() {
+    public void engineIdTest() {
         assertEquals("engine_manual", new EngineManual().getEngineId());
         assertEquals("engine_random", new EngineRandom().getEngineId());
         assertEquals("engine_mate", new EnginePnDn().getEngineId());
@@ -133,12 +133,14 @@ public class EngineTest {
         assertEquals("engine_eval", new EngineEval(EngineTestUtil.HASH_TENSO, new java.util.HashSet<>()).getEngineId());
         assertEquals("engine_explorer",
                 new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new java.util.HashSet<>()).getEngineId());
+        assertEquals("engine_explorer_puct",
+                new EngineExplorerPuct(EngineTestUtil.HASH_TENSO, new java.util.HashSet<>()).getEngineId());
         assertEquals("engine_database", new EngineDatabase(k -> null, new java.util.HashSet<>()).getEngineId());
         assertEquals("engine_db_move", new EngineDbMove(k -> null).getEngineId());
     }
 
     @Test
-    public void testManualDoesNothing() {
+    public void manualDoesNothingTest() {
         EngineManual e = new EngineManual();
         EngineResponse res = EngineTestUtil.think(e, EngineTestUtil.request(EngineTestUtil.initTable(), 0, false));
         assertNotNull(res);

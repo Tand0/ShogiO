@@ -22,14 +22,14 @@ public class MyTimerTempDbTest {
 
     /** 作りかけの名前は、本来の名前の後ろに .tmp を付けたもの */
     @Test
-    public void testTempDbOf() {
+    public void tempDbOfTest() {
         File db = new File("x/mytable_all.db");
         Assert.assertEquals(new File("x/mytable_all.db.tmp"), MyTimer.tempDbOf(db));
     }
 
     /** 前回の残りは、SQLite が横に作るファイルも含めて消える */
     @Test
-    public void testDeleteTempDb() throws IOException {
+    public void deleteTempDbTest() throws IOException {
         File temp = MyTimer.tempDbOf(new File(tmp.getRoot(), "a.db"));
         for (String name : new String[]{"", "-wal", "-shm", "-journal"}) {
             Files.writeString(new File(temp.getPath() + name).toPath(), "old");
@@ -42,7 +42,7 @@ public class MyTimerTempDbTest {
 
     /** 本来の名前に変わり、作りかけの名前と空の横のファイルは残らない */
     @Test
-    public void testCommitTempDb() throws IOException {
+    public void commitTempDbTest() throws IOException {
         File db = new File(tmp.getRoot(), "a.db");
         File temp = MyTimer.tempDbOf(db);
         Files.writeString(temp.toPath(), "data");
@@ -55,7 +55,7 @@ public class MyTimerTempDbTest {
 
     /** 本来の名前のファイルがすでにあれば置き換える (zip の作り直し) */
     @Test
-    public void testCommitTempDbReplace() throws IOException {
+    public void commitTempDbReplaceTest() throws IOException {
         File db = new File(tmp.getRoot(), "a.zip");
         Files.writeString(db.toPath(), "old");
         File temp = MyTimer.tempDbOf(db);
@@ -67,7 +67,7 @@ public class MyTimerTempDbTest {
 
     /** 中身のある WAL が残っているときは、名前を変えずに例外にする */
     @Test
-    public void testCommitTempDbWal() throws IOException {
+    public void commitTempDbWalTest() throws IOException {
         File db = new File(tmp.getRoot(), "a.db");
         File temp = MyTimer.tempDbOf(db);
         Files.writeString(temp.toPath(), "data");
@@ -83,7 +83,7 @@ public class MyTimerTempDbTest {
 
     /** WAL モードで書いて接続を閉じた DB は、名前を変えた後も中身が読める */
     @Test
-    public void testCommitSqliteWal() throws Exception {
+    public void commitSqliteWalTest() throws Exception {
         File db = new File(tmp.getRoot(), "a.db");
         File temp = MyTimer.tempDbOf(db);
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + temp.getAbsolutePath(),

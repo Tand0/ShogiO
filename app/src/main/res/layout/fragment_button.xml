@@ -33,6 +33,13 @@
             android:layout_marginStart="25sp"
             android:minHeight="48dp" />
         <Button
+            android:id="@+id/engine_explorer_puct"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/engine_explorer_puct"
+            android:layout_marginStart="25sp"
+            android:minHeight="48dp" />
+        <Button
             android:id="@+id/engine_mate"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -133,6 +140,21 @@
         <Button
             android:id="@+id/action_report"
             android:text="@string/action_report"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
+            android:layout_marginStart="25sp"
+            android:minHeight="48dp" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/action_oss_license_hint"
+            android:layout_marginStart="25sp"
+            android:minHeight="24dp"
+            android:layout_marginBottom="5dp"  />
+        <Button
+            android:id="@+id/action_oss_license"
+            android:text="@string/action_oss_license"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_vertical"

@@ -11,7 +11,7 @@
     <string name="ip_gserver_denryu_sen_jp">gserver.denryu-sen.jp</string>
     <string name="setting_port">Port番号</string>
     <string name="setting_user">ユーザ名</string>
-    <string name="setting_pass">パスワード</string>
+    <string name="setting_pass">パスワード（バックアップと端末間の転送には含めません）</string>
     <string name="setting_ip_hint">10.0.2.2</string>
     <string name="setting_port_hint">4081</string>
     <string name="setting_user_hint">tand0.shogio</string>
@@ -23,10 +23,10 @@
     <string name="setting_looping">連続実行</string>
     <string name="setting_looping_hint">繰り返し接続します</string>
     <string name="setting_explorer">探索設定</string>
-    <string name="explorer_max_table_factory">最大局面数</string>
-    <string name="explorer_max_no_change">最大非変化許容</string>
-    <string name="explorer_max_level">最大探索深さ</string>
-    <string name="explorer_min_son">最小探索幅</string>
+    <string name="explorer_max_table_factory">最大局面数（保存されません）</string>
+    <string name="explorer_max_no_change">最大非変化許容（保存されません）</string>
+    <string name="explorer_max_level">最大探索深さ（保存されません）</string>
+    <string name="explorer_min_son">最小探索幅（保存されません）</string>
     <string name="setting_stop">停止</string>
     <string name="setting_stop_hint">停止します</string>
     <string name="setting_spinner">選択 */+/-</string>
@@ -44,7 +44,8 @@
     <string name="engine_database">データベース</string>
     <string name="engine_eval">評価</string>
     <string name="engine_db_move">DBから評価</string>
-    <string name="engine_explorer">探索</string>
+    <string name="engine_explorer">評価 (MinMax)</string>
+    <string name="engine_explorer_puct">評価 (MCTS)</string>
     <string name="engine_mate">詰み</string>
     <string name="engine_top_of_bad">今後待ったする手</string>
     <string name="engine_read_csa">CSAファイル読み込み</string>
@@ -55,6 +56,10 @@
     <string name="action_report_hint">AI を使用してコンテンツを生成するアプリには、ユーザがアプリを終了せずにデベロッパーに不適切なコンテンツを報告または通報できるアプリ内ユーザ レポート機能が用意されていなければなりません。</string>
     <string name="action_policy">プライバシポリシーと説明</string>
     <string name="action_policy_hint">プライバシーポリシーはGoogle Playストアのポリシーで義務化されており書かないとアプリを公開できません。</string>
+    <string name="action_oss_license">オープンソースライセンス</string>
+    <string name="action_oss_license_hint">このアプリで使っているオープンソースソフトウェアのライセンスです。</string>
+    <string name="oss_license_hint">このアプリは、次のオープンソースソフトウェアを使っています。選ぶとライセンスを表示します。</string>
+    <string name="oss_license_read_error">ライセンスの本文を読めませんでした。</string>
 
 
 </resources>

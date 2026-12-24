@@ -14,7 +14,7 @@ public class MinMaxEvalTableTest {
 
     /** コンストラクタと nowLevel() のテスト */
     @Test
-    public void testConstructor() {
+    public void constructorTest() {
         MinMaxEvalTable t = new MinMaxEvalTable(sente, 0.25f, 7);
         Assert.assertSame(sente, t.table);
         Assert.assertEquals(0.25f, t.eval, 0f);
@@ -25,7 +25,7 @@ public class MinMaxEvalTableTest {
 
     /** display() のテスト */
     @Test
-    public void testDisplay() {
+    public void displayTest() {
         MinMaxEvalTable t = new MinMaxEvalTable(gote, 0.5f, 7);
         String s = t.display(sente);
         Assert.assertTrue(s.startsWith(gote.display(sente)));
@@ -35,7 +35,7 @@ public class MinMaxEvalTableTest {
 
     /** equals() のテスト */
     @Test
-    public void testEquals() {
+    public void equalsTest() {
         MinMaxEvalTable a = new MinMaxEvalTable(sente, 0.25f, 0);
         Assert.assertEquals(a, a);
         // 局面が同じなら評価値が違っても同じ
@@ -52,7 +52,7 @@ public class MinMaxEvalTableTest {
 
     /** compareTo() のテスト */
     @Test
-    public void testCompareTo() {
+    public void compareToTest() {
         MinMaxEvalTable low = new MinMaxEvalTable(sente, 0.25f, 0);
         MinMaxEvalTable high = new MinMaxEvalTable(gote, 0.75f, 1);
         // 同じなら 0
@@ -68,13 +68,13 @@ public class MinMaxEvalTableTest {
                 .compareTo(new MinMaxEvalTable(sente2, 0.75f, 2)));
     }
 
-    /** 高速化の前に記録した testRegression() の値 */
+    /** 高速化の前に記録した regressionTest() の値 */
     private static final String GOLDEN_MINMAX =
             "48660a9ba334b8de853dae8f318fae9e9c3497586f39e5e5cd02a9b8a8f7f4b8";
 
     /** 高速化の前後で、比較と並べ替えの結果が変わらないことを確かめる (同じ評価値・同じ局面も入れる) */
     @Test
-    public void testRegression() {
+    public void regressionTest() {
         final java.util.List<Table> tables = RegressionHelper.randomTables(10, 80);
         final java.util.Random r = new java.util.Random(7);
         final java.util.List<MinMaxEvalTable> list = new java.util.ArrayList<>();
@@ -98,7 +98,7 @@ public class MinMaxEvalTableTest {
 
     /** 置換表: 同じ深さで、窓に対して意味のある値だけ使える */
     @Test
-    public void testTt() {
+    public void ttTest() {
         MinMaxEvalTable t = new MinMaxEvalTable(new Table(null, 0), 0.5f, 0);
         Assert.assertFalse("何も入れていない", t.canUseTt(0, 0f, 1f));
         //

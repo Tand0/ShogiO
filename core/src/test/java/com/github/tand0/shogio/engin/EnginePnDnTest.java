@@ -176,7 +176,9 @@ public class EnginePnDnTest {
         EngineResponse res = thinkWithoutTime(pondered, p.mate());
         assertNotEquals(TableDefine.LOS, res.te());
         assertEquals((p.mate().getSide() == 0) ? 1.0f : 0.0f, res.eval(), 0f);
-        assertTrue(res.displayList().getFirst() instanceof PnDnTable);
+        // 表示の一覧は、元の局面と詰みの手の 2 件
+        assertEquals(2, res.displayList().size());
+        assertTrue(res.displayList().getLast() instanceof PnDnTable);
         //
         // 時間があるときに探索した手と同じ手を返す
         EnginePnDn normal = new EnginePnDn();
@@ -243,8 +245,11 @@ public class EnginePnDnTest {
         if (tumi) {
             // 詰んでいる
             Assert.assertFalse(mate.getNow().displayList().isEmpty());
-            Assert.assertTrue(mate.getNow().displayList().getFirst() instanceof PnDnTable);
-            PnDnTable pnDnTable = (PnDnTable) mate.getNow().displayList().getFirst();
+            // 表示の一覧は、元の局面 (先頭) と詰みの手 (最後) の 2 件
+            Assert.assertEquals(2, mate.getNow().displayList().size());
+            Assert.assertTrue(mate.getNow().displayList().getFirst().table.equalsTableOnly(table));
+            Assert.assertTrue(mate.getNow().displayList().getLast() instanceof PnDnTable);
+            PnDnTable pnDnTable = (PnDnTable) mate.getNow().displayList().getLast();
             Assert.assertNotNull(pnDnTable);
             if (teWin) {
                 // mateで確認する

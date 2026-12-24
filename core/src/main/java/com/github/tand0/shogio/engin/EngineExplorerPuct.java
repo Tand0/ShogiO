@@ -1,0 +1,806 @@
+package com.github.tand0.shogio.engin;
+
+import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.AllBitboard;
+import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.Table;
+import com.github.tand0.shogio.util.TableDefine;
+import com.github.tand0.shogio.util.TensoInterface;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 探索エンジン (モンテカルロ木探索、PUCT)。対局で使う。
+ * <p>
+ * 良さそうな手ほど何度も読み、一番多く読んだ手を指す。
+ * モデルは勝率だけを返す (指し手の確率は返さない) ので、手の有望さ (事前確率) は、子局面の静的評価値から作る。
+ * 局面数の上限、読む幅、時間の延長、相手の詰みの確認、往復の罰点、ダメな手は、αβ 法の EngineExplorerMinMax と同じ。
+ * maxLevel() と maxNoChange() は使わない
+ * </p>
+ */
+public class EngineExplorerPuct extends EngineExplorerMinMax {
+
+    /** PUCT の探索の広さ (大きいほど、あまり読んでいない手も読む) */
+    static final double C_PUCT = 1.0;
+
+    /** 事前確率の温度 (小さいほど、静的評価値の良い手に集中する) */
+    static final double PRIOR_TEMPERATURE = 0.05;
+
+    /** 1 回にまとめて展開する局面の数 */
+    static final int LEAVES = 8;
+
+    /** 時間制限の無い要求 (GUI の表示モードなど) で考える時間の上限 (ミリ秒) */
+    static final long NO_LIMIT_MS = 10_000;
+
+    /** 詰み確認係に局面を渡す、読んだ回数 (これより少ない節は、まだ大事か分からないので渡さない) */
+    static final int MATE_VISITS = 8;
+
+    /** 詰み確認係が最初に読む局面数 */
+    static final int MATE_BUDGET = 5_000;
+
+    /** 読んだ回数が MATE_VISITS のこの倍になったら、詰み確認係にもっと深く読み直させる */
+    static final int MATE_DEEPEN = 4;
+
+    /** 詰み確認係が読み直すときの局面数 */
+    static final int MATE_DEEP_BUDGET = 50_000;
+
+    /** 探索木の節。値は全部、先手の勝率 */
+    private static final class Node {
+        /** 局面 */
+        final Table table;
+        /** 静的評価値 */
+        float staticEval;
+        /** 事前確率 */
+        float prior;
+        /** 往復の罰点 (ルートの手だけ) */
+        float penalty;
+        /** 子の節 (まだ展開していなければ null) */
+        Node[] children;
+        /** 合法手を全部 children に入れたなら true (幅で切り捨てた手が無い) */
+        boolean full;
+        /** 今のまとまりで展開を待っているなら true */
+        boolean pending;
+        /** 読んだ回数 */
+        int visits;
+        /** まとめて展開する間の、仮の負けの数 (同じ手ばかり選ばないようにする) */
+        int virtualLoss;
+        /** 読んだ値の合計 */
+        double valueSum;
+        /** 決まった勝ち負け (1: 先手の勝ち、-1: 後手の勝ち、0: 決まっていない) */
+        int proof;
+
+        /** コンストラクタ
+         * @param table 局面
+         * @param staticEval 静的評価値
+         */
+        Node(Table table, float staticEval) {
+            this.table = table;
+            this.staticEval = staticEval;
+        }
+
+        /** 手番側から見た勝ちの印
+         * @return 先手番なら 1、後手番なら -1
+         */
+        int win() {
+            return (table.getSide() == 0) ? 1 : -1;
+        }
+
+        /** 読んだ値の平均 (静的評価値も 1 回分に数える)
+         * @return 先手の勝率
+         */
+        float mean() {
+            return (float) ((staticEval + valueSum) / (1 + visits));
+        }
+
+        /** GUI や将棋サーバに渡す評価値
+         * @return 先手の勝率 (勝ち負けが決まっていれば ±10)
+         */
+        float eval() {
+            return switch (proof) {
+                case 1 -> MAX_VALUE;
+                case -1 -> MIN_VALUE;
+                default -> mean();
+            };
+        }
+    }
+
+    /** 探索木のルート (前の手番や先読みで読んだ分を使い回すために残す) */
+    private Node tree = null;
+
+    /** 探索木の節の数 (GUI への表示のため、ほかのスレッドからも読む) */
+    private final AtomicInteger nodes = new AtomicInteger();
+
+    /** 詰み確認係 (探索木の中の局面の詰みを、別のスレッドで調べる。最初に読むときにスレッドを立てる) */
+    private final MateProver mateProver = new MateProver();
+
+    /** この Java のシステムプロパティを true にすると、詰み確認係を使わない (詰み確認係を止めた版と比べる対局で使う) */
+    public static final String NO_MATE_PROVER = "shogio.noMateProver";
+
+    /** true: 詰み確認係を使う */
+    private volatile boolean useMateProver = !Boolean.getBoolean(NO_MATE_PROVER);
+
+    /** true: 今の探索で、詰み確認係に局面を渡す (詰み確認係を使い、根が終盤のとき。search() で決める) */
+    private boolean mateActive;
+
+    /** 詰み確認係を使うかを設定する
+     * @param use true: 使う
+     */
+    public void useMateProver(boolean use) {
+        this.useMateProver = use;
+    }
+
+    /** 詰み確認係 (テストで結果を確かめるため)
+     * @return 詰み確認係
+     */
+    MateProver mateProver() {
+        return mateProver;
+    }
+
+    /** コンストラクタ
+     * @param tensoInterface TensorFlow のインタフェース
+     * @param topOpBadTeableSet ダメな手の局面テーブルのセット
+     */
+    public EngineExplorerPuct(TensoInterface tensoInterface, Set<AbstractTable> topOpBadTeableSet) {
+        super(tensoInterface, topOpBadTeableSet);
+    }
+
+    /** engine 名を取得する
+     * @return engine 名
+     */
+    @Override
+    public String getEngineId() {
+        return "engine_explorer_puct";
+    }
+
+    /** 探索木の節の数を返す
+     * @return 節の数
+     */
+    @Override
+    public int getFactorySize() {
+        return nodes.get();
+    }
+
+    /** 最善手を探して setNow() する。途中の最善手も随時 setNow() する
+     * @param r 将棋エンジンへの要求
+     */
+    @Override
+    public void createNow(EngineRequest r) {
+        search(r, (0 < r.targetTime()) ? r.targetTime() : (System.currentTimeMillis() + NO_LIMIT_MS));
+    }
+
+    /**
+     * 相手の手番の間に読む (先読み)。相手の手番の局面から木を育て、相手が指した後の探索で使い回す。
+     * 次の要求が来るか、局面数の上限に達したらやめる
+     * @param p 先読みの要求
+     */
+    @Override
+    protected void ponder(EnginePonder p) {
+        if (p.addTableList().isEmpty()) {
+            return;  // 読む局面が無い
+        }
+        search(new EngineRequest(NOP_LISTENER, p.turn(), p.addTableList(), false, 0), 0);
+    }
+
+    /**
+     * 時間いっぱいまで読む。最善手の勝ち負けが決まったときは、その前にやめる。
+     * 局面数の上限に達したら、対局の自分の手番では、あまり読んでいない枝を捨てて続ける
+     * (先読みだけで上限に達していても、すぐに指してしまわないようにする)。それ以外はやめる
+     * @param r 将棋エンジンへの要求
+     * @param limit 思考を終える時刻 (0 は時間制限なし。先読みだけで使う)
+     */
+    private void search(EngineRequest r, long limit) {
+        final Table now = r.addTableList().getLast().table;
+        final boolean isMatch = (0 < r.targetTime()) && !r.display();
+        final int prevIndex = r.addTableList().size() - 3;  // 1 つ前の自分の手番
+        final Table prevRoot = (isMatch && (0 <= prevIndex)) ? r.addTableList().get(prevIndex).table : null;
+        List<AbstractTable> displayList = null;
+        if (r.display()) {
+            displayList = new ArrayList<>();
+            displayList.add(r.addTableList().getFirst());  // 先頭に前局面を乗せる
+        }
+        // 最後に「相手の詰みを見逃さない確認」をする時間を残しておく
+        this.targetTime((0 < limit) ? searchTarget(limit) : 0);
+        bestMove = null;
+        //
+        final Node root = prepareRoot(now, pastMyTables(r.addTableList()));
+        if (root.children.length == 0) {
+            return;  // 指す手が無い (詰み)、または、もう勝っている
+        }
+        // 終盤だけ詰み確認係に局面を渡す (終盤でなければ、詰み確認係のスレッドは寝たまま CPU を使わない)
+        mateActive = useMateProver && Endgame.isEndgame(now);
+        if (mateActive) {
+            mateProver.start(getEngineId() + "_mate");
+        }
+        final int checkedBefore = mateProver.checked();
+        final int foundBefore = mateProver.found();
+        try {
+            searchLoop(r, now, root, limit, isMatch, prevRoot, displayList);
+        } finally {
+            mateProver.cancel();  // 読むのをやめたので、詰み確認係もやめる (結果は次の探索で使う)
+        }
+        if (mateActive) {
+            notifyMate(r, mateProver.checked() - checkedBefore, mateProver.found() - foundBefore);
+        }
+    }
+
+    /**
+     * 詰み確認係が調べた局面の数と、見つけた詰みの数を GUI に知らせる
+     * @param r 将棋エンジンへの要求
+     * @param checked この探索の間に、詰み確認係が最後まで調べた局面の数
+     * @param found この探索の間に、詰み確認係が見つけた詰みの数
+     */
+    private void notifyMate(EngineRequest r, int checked, int found) {
+        try {
+            r.forResult().send(new GUIMessage(
+                    mateMessage(checked, found, mateProver.checked(), mateProver.found())));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * 詰み確認係の数を GUI に知らせる文
+     * 例: mate prover: checked=12 mate=1 (total checked=340 mate=5)
+     * @param checked この探索の間に、最後まで調べた局面の数
+     * @param found この探索の間に、見つけた詰みの数
+     * @param totalChecked これまでに最後まで調べた局面の数 (先読みの分も含む)
+     * @param totalFound これまでに見つけた詰みの数 (先読みの分も含む)
+     * @return 文
+     */
+    static String mateMessage(int checked, int found, int totalChecked, int totalFound) {
+        return "mate prover: checked=" + checked + " mate=" + found
+                + " (total checked=" + totalChecked + " mate=" + totalFound + ")";
+    }
+
+    /**
+     * search() の読む部分。時間いっぱいまで読み、最後に相手の詰みを確かめる
+     * @param r 将棋エンジンへの要求
+     * @param now 今の局面
+     * @param root ルートの節 (展開済みで、子がある)
+     * @param limit 思考を終える時刻 (0 は時間制限なし。先読みだけで使う)
+     * @param isMatch true: 対局の自分の手番
+     * @param prevRoot 1 つ前の自分の手番の局面 (評価が大きく動いたかを比べる。無ければ null)
+     * @param displayList GUI での表示用リスト (表示しない場合は null)
+     */
+    private void searchLoop(EngineRequest r, Table now, Node root, long limit, boolean isMatch,
+                            Table prevRoot, List<AbstractTable> displayList) {
+        long realTarget = limit;
+        boolean isExtended = false;
+        long cost = 0;  // 前のまとまりを読むのにかかった時間 (ミリ秒)
+        Node best = null;
+        while (true) {
+            final Node top = ranked(root)[0];
+            if (top != best) {
+                best = top;
+                bestMove = new MinMaxEvalTable(best.table, best.eval(), r.turn());
+                changeDisplayList(displayList, bestMove);
+                offerBestMove(best);
+            }
+            bestMove.eval = best.eval();
+            respond(r, now, bestMove, displayList);
+            //
+            if ((best.proof != 0) || !this.queueIsEmpty()) {
+                break;
+            }
+            if ((maxTableFactory() <= nodes.get()) && !(isMatch && shrink(root))) {
+                break;
+            }
+            if (this.isInterruptOrTimeout()) {
+                // 評価が大きく動いていたら 1 回だけ延長する
+                if (!isMatch || isExtended || (r.extendedTargetTime() <= realTarget) || !isEvalSwing(prevRoot)) {
+                    break;
+                }
+                isExtended = true;
+                realTarget = r.extendedTargetTime();
+                this.targetTime(searchTarget(realTarget));
+                notifyExtend(r, lastEval);
+            }
+            final long start = System.currentTimeMillis();
+            final int size = batchSize(this.targetTime() - start, cost);
+            simulate(root, size);
+            cost = (System.currentTimeMillis() - start) * LEAVES / size;
+        }
+        //
+        // 選んだ手を指すと相手に詰みがあるなら、詰まされない手に替える
+        if ((0 < realTarget) && this.queueIsEmpty() && (best.proof == 0)) {
+            // 読みの時間が短くても、延長してよい時刻までなら MATE_CHECK_MIN_MS は確かめる
+            this.targetTime(isMatch
+                    ? mateCheckTarget(realTarget, r.extendedTargetTime(), System.currentTimeMillis()) : realTarget);
+            avoidMated(r, root, displayList);
+        }
+        //
+        // 次の自分の手番で、評価が大きく動いたかを比べるために残す
+        if (isMatch) {
+            lastRoot = now;
+            lastEval = this.getNow().eval();
+        }
+    }
+
+    /**
+     * 1 回にまとめて展開する局面の数。
+     * 推論の遅い端末で時間を超えないように、残り時間が少なければ減らす
+     * @param rest 読みを終えるまでの時間 (ミリ秒。先読みでは時間制限が無いので使わない)
+     * @param cost LEAVES 個を読むのにかかる時間 (ミリ秒)
+     * @return 1 以上 LEAVES 以下
+     */
+    private int batchSize(long rest, long cost) {
+        if ((this.targetTime() == 0) || (cost <= rest)) {
+            return LEAVES;
+        }
+        return Math.clamp(LEAVES * rest / cost, 1, LEAVES);
+    }
+
+    /** 途中の最善手を設定する
+     * @param r 将棋エンジンへの要求
+     * @param now 今の局面
+     * @param move 指す手
+     * @param displayList GUI での表示用リスト (表示しない場合は null)
+     */
+    private void respond(EngineRequest r, Table now, MinMaxEvalTable move, List<AbstractTable> displayList) {
+        this.setNow(new EngineResponse(
+                r.turn(), now, move.table, EngineExplorerPuct.class, displayList, move.eval));
+    }
+
+    /**
+     * 相手に詰みがある手を選んでいたら、読んだ回数の多い順に、詰まされない手を探して替える
+     * @param r 将棋エンジンへの要求
+     * @param root ルートの節
+     * @param displayList GUI での表示用リスト (表示しない場合は null)
+     */
+    private void avoidMated(EngineRequest r, Node root, List<AbstractTable> displayList) {
+        final List<MinMaxEvalTable> candidates = new ArrayList<>(MATE_CHECK_MOVES);
+        for (Node x : ranked(root)) {
+            if (MATE_CHECK_MOVES <= candidates.size()) {
+                break;
+            }
+            candidates.add(new MinMaxEvalTable(x.table, x.eval(), r.turn()));
+        }
+        final MinMaxEvalTable chosen = chooseNotMated(candidates);
+        if ((chosen == null) || (chosen == candidates.getFirst())) {
+            return;  // 最善手のままで良い、または全部詰まされる
+        }
+        bestMove = chosen;
+        changeDisplayList(displayList, chosen);
+        respond(r, root.table, chosen, displayList);
+    }
+
+    /**
+     * 終盤では、今の最善手を指した後の局面を、いちばん先に詰み確認係に調べさせる。
+     * 読みの間ずっと別のスレッドで調べるので、最後の確認の時間が短くても、相手の詰みを見逃しにくい。
+     * 詰みが見つかれば、applyMate でその手が負けになり、最善手から外れる
+     * @param best 最善手の節
+     */
+    private void offerBestMove(Node best) {
+        if (mateActive && (best.proof == 0)) {
+            mateProver.offer(best.table, MATE_CHECK_MAX_TABLE, Integer.MAX_VALUE);
+        }
+    }
+
+    /**
+     * 詰み確認係がもう調べていれば、その結果を使う (最後の確認で、同じ局面を読み直さない)
+     * @param afterMove 指した後の局面 (相手の手番)
+     * @return true: 相手に詰みがある、false: MATE_CHECK_MAX_TABLE 局面以上読んで詰みが無かった、null: 分からない
+     */
+    @Override
+    Boolean knownMate(Table afterMove) {
+        if (!useMateProver) {
+            return null;
+        }
+        final MateProver.Result known = mateProver.result(afterMove);
+        if (known == null) {
+            return null;
+        }
+        if (known.mate()) {
+            return Boolean.TRUE;
+        }
+        return (MATE_CHECK_MAX_TABLE <= known.budget()) ? Boolean.FALSE : null;
+    }
+
+    /** ディスプレイリストの末尾に追加する (EngineExplorerMinMax と同じ処理)
+     * @param displayList GUIでの表示用リスト (表示しない場合は null)
+     * @param target 追加するもの (null なら何もしない)
+     */
+    public static void changeDisplayList(List<AbstractTable> displayList, AbstractTable target) {
+        EngineExplorerMinMax.changeDisplayList(displayList, target);
+    }
+
+    /**
+     * 今の局面をルートにする。前の木に今の局面があれば、そこから下を使い回す
+     * @param now 今の局面
+     * @param past 自分の手番だった少し前の局面 (往復の判定に使う)
+     * @return 展開済みのルートの節
+     */
+    private Node prepareRoot(Table now, List<Table> past) {
+        final Set<Table> oldBad = Set.copyOf(badTables);
+        refreshBadTables();
+        if (!oldBad.equals(badTables)) {
+            tree = null;  // ダメな手が変わったので、前の木の勝ち負けは使えない
+            mateProver.clear();  // 詰み確認係の結果も、ダメな手を負けとして読んだものは使えない
+        }
+        Node root = find(tree, now, 2);
+        if (root == null) {
+            root = new Node(now, 0.5f);
+        }
+        tree = root;
+        nodes.set(count(root));
+        if (root.children == null) {
+            expand(List.of(root));
+        }
+        for (Node x : root.children) {
+            x.penalty = isReturnMove(now, x.table, past, now.getSide()) ? UNDO_PENALTY : 0f;
+        }
+        return root;
+    }
+
+    /** 木の中から局面を探す
+     * @param x 探し始める節 (null なら見つからない)
+     * @param table 探す局面
+     * @param depth 探す深さ
+     * @return 見つかった節 (無ければ null)
+     */
+    private static Node find(Node x, Table table, int depth) {
+        if ((x == null) || x.table.equals(table)) {
+            return x;
+        }
+        if ((depth == 0) || (x.children == null)) {
+            return null;
+        }
+        for (Node child : x.children) {
+            final Node found = find(child, table, depth - 1);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    /** 節の数を数える
+     * @param x 数え始める節
+     * @return x を含めた節の数
+     */
+    private static int count(Node x) {
+        int sum = 1;
+        if (x.children != null) {
+            for (Node child : x.children) {
+                sum += count(child);
+            }
+        }
+        return sum;
+    }
+
+    /**
+     * 木が局面数の上限に達したので、あまり読んでいない節の子を捨てて、上限の半分以下にする。
+     * 捨てた節も、読んだ回数と値の平均は残る。もう一度選ばれたら展開し直す (推論の結果は、多くが evalCache に残っている)
+     * @param root ルートの節 (子は捨てない)
+     * @return 読みを続けられるなら true (ルートの子だけで上限に達する場合などは false)
+     */
+    private boolean shrink(Node root) {
+        for (int min = 2; (min <= root.visits) && (maxTableFactory() / 2 < nodes.get()); min *= 2) {
+            trim(root, min);
+            nodes.set(count(root));
+        }
+        return nodes.get() < maxTableFactory();
+    }
+
+    /** 読んだ回数が少ない節の子を捨てる
+     * @param parent 調べる節 (この節の子は捨てない)
+     * @param min 子を残す節の、読んだ回数の下限
+     */
+    private static void trim(Node parent, int min) {
+        for (Node child : parent.children) {
+            if (child.children == null) {
+                continue;
+            }
+            if (child.visits < min) {
+                child.children = null;
+            } else {
+                trim(child, min);
+            }
+        }
+    }
+
+    /** 末端を size 個まで選び、まとめて展開して、値を根まで戻す
+     * @param root ルートの節
+     * @param size 選ぶ数の上限
+     */
+    private void simulate(Node root, int size) {
+        final List<Node> leaves = new ArrayList<>(size);
+        final List<List<Node>> paths = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            final List<Node> path = new ArrayList<>();
+            Node x = root;
+            path.add(x);
+            while (true) {
+                if (x != root) {
+                    applyMate(x);  // ルートの詰みは EnginePnDn が調べる
+                }
+                if ((x.children == null) || (x.proof != 0)) {
+                    break;
+                }
+                x = select(x, x == root);
+                path.add(x);
+            }
+            if (x.pending) {
+                break;  // ほかに読みたい末端が無い
+            }
+            for (Node y : path) {
+                y.virtualLoss++;
+            }
+            paths.add(path);
+            if (x.proof == 0) {
+                x.pending = true;
+                leaves.add(x);
+            }
+        }
+        if (!leaves.isEmpty()) {
+            expand(leaves);
+        }
+        for (List<Node> path : paths) {
+            final Node leaf = path.getLast();
+            leaf.pending = false;
+            final double value = leafValue(leaf);
+            for (Node x : path.reversed()) {
+                x.visits++;
+                x.virtualLoss--;
+                x.valueSum += value;
+                prove(x);
+                if (x != root) {
+                    offerMate(x);
+                }
+            }
+        }
+    }
+
+    /** 詰み確認係が、この節の手番側に詰みがあると調べ終えていたら、手番側の勝ちにする
+     * @param x 節
+     */
+    private void applyMate(Node x) {
+        if ((x.proof == 0) && useMateProver && mateProver.isMate(x.table)) {
+            x.proof = x.win();
+        }
+    }
+
+    /**
+     * 読んだ回数が MATE_VISITS になった節と、その MATE_DEEPEN 倍になった節を、詰み確認係に渡す。
+     * 勝ち負けが決まっている節と、手番側に王手が無い節は渡さない (王手が無ければ詰みも無い)。
+     * 読んだ回数を優先度にするので、よく読む節ほど先に調べる
+     * @param x 節 (読んだ回数を足した後)
+     */
+    private void offerMate(Node x) {
+        if (!mateActive || (x.proof != 0) || (x.children == null)) {
+            return;
+        }
+        final int budget;
+        if (x.visits == MATE_VISITS) {
+            budget = MATE_BUDGET;
+        } else if (x.visits == MATE_VISITS * MATE_DEEPEN) {
+            budget = MATE_DEEP_BUDGET;
+        } else {
+            return;
+        }
+        if (hasCheck(x)) {
+            mateProver.offer(x.table, budget, x.visits);
+        }
+    }
+
+    /** 手番側に王手があるか (展開した子から調べる。王手は幅に関係なく必ず子に残している)
+     * @param x 展開済みの節
+     * @return 王手があれば true
+     */
+    private static boolean hasCheck(Node x) {
+        for (Node y : x.children) {
+            if (isInCheck(y.table)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 次に読む子を選ぶ (PUCT)
+     * @param x 展開済みの節
+     * @param isRoot ルートなら true (往復の罰点を付ける)
+     * @return 選んだ子
+     */
+    private static Node select(Node x, boolean isRoot) {
+        final int win = x.win();
+        final double scale = C_PUCT * Math.sqrt(x.visits + x.virtualLoss + 1);
+        Node best = null;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (Node y : x.children) {
+            double score;
+            if (y.proof != 0) {
+                score = (y.proof == win) ? 1e6 : -1e6;
+            } else {
+                final double mean = (win == 1) ? y.mean() : (1 - y.mean());
+                final int tries = 1 + y.visits + y.virtualLoss;
+                score = mean * (1 + y.visits) / tries + scale * y.prior / tries;
+                if (isRoot) {
+                    score -= y.penalty;
+                }
+            }
+            if (bestScore < score) {
+                bestScore = score;
+                best = y;
+            }
+        }
+        return best;
+    }
+
+    /** 末端をまとめて展開し、子の静的評価値をまとめて推論する
+     * @param leaves 展開する節
+     */
+    private void expand(List<Node> leaves) {
+        final List<List<Node>> all = new ArrayList<>(leaves.size());
+        final List<Node> unknown = new ArrayList<>();
+        for (Node x : leaves) {
+            all.add(createChildren(x, unknown));
+        }
+        infer(unknown);
+        for (int i = 0; i < leaves.size(); i++) {
+            setChildren(leaves.get(i), all.get(i));
+        }
+    }
+
+    /** 子の節を作る。勝ち負けが決まっている節は、proof を決めて空のリストを返す
+     * @param x 展開する節
+     * @param unknown まだ推論していない子の追加先
+     * @return 子の節
+     */
+    private List<Node> createChildren(Node x, List<Node> unknown) {
+        final List<AbstractTable> created = x.table.createChild();
+        final List<Node> list = new ArrayList<>(created.size());
+        if (created.isEmpty()) {
+            x.proof = -x.win();  // 詰んだ (手番側の負け)
+            return list;
+        }
+        if (TableDefine.checkWinTeTableList(x.table, created)) {
+            x.proof = x.win();  // 相手玉を取れる、または入玉宣言で手番側の勝ち
+            return list;
+        }
+        for (AbstractTable c : created) {
+            final Node y = new Node(c.table, 0.5f);
+            if (isBadTable(c.table)) {
+                y.proof = -x.win();  // ダメな手は、指した側の負けとみなす
+                y.staticEval = (y.proof == 1) ? 1f : 0f;
+            } else {
+                final Float cached = evalCache.get(c.table);
+                if (cached != null) {
+                    y.staticEval = cached;
+                } else {
+                    unknown.add(y);
+                }
+            }
+            list.add(y);
+        }
+        return list;
+    }
+
+    /** 静的評価値をまとめて推論する。取れない (モデルが無い) 場合は 0.5 のままにする
+     * @param list 推論する節
+     */
+    private void infer(List<Node> list) {
+        if (list.isEmpty()) {
+            return;
+        }
+        final List<Table> tables = new ArrayList<>(list.size());
+        for (Node x : list) {
+            tables.add(x.table);
+        }
+        final Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
+        for (int i = 0; i < results.length; i++) {
+            final Float result = results[i];
+            if ((result == null) || Float.isNaN(result)) {
+                continue;
+            }
+            final Node x = list.get(i);
+            x.staticEval = Math.clamp(result, 0f, 1f);
+            if (0 < maxEvalCache()) {
+                evalCache.put(x.table, x.staticEval);
+            }
+        }
+    }
+
+    /** 手番側の玉が王手されているか
+     * @param table 局面テーブル
+     * @return true: 王手されている (玉が盤上に無い場合は false)
+     */
+    private static boolean isInCheck(Table table) {
+        final int side = table.getSide();
+        final int ou = table.getMyOu(side);
+        return (0 <= ou) && (ou < TableDefine.B_MAX * TableDefine.B_MAX)
+                && AllBitboard.isAttacked(table, ou, 1 - side);
+    }
+
+    /** 読む幅に絞って、事前確率を付けて、子にする (駒を取る手と王手は、幅に関係なく必ず残す)。
+     * 王手されている局面では、受けの手を全部残す (切り捨てると、全部の受けが負けでも詰みと言い切れない)
+     * @param x 展開する節
+     * @param list 子の節
+     */
+    private void setChildren(Node x, List<Node> list) {
+        final int win = x.win();
+        list.sort((a, b) -> win * Float.compare(b.staticEval, a.staticEval));  // 手番側に良い順
+        final List<Node> keep = new ArrayList<>(list.size());
+        final boolean inCheck = isInCheck(x.table);
+        int quiet = 0;
+        for (Node y : list) {
+            if (inCheck || isTactical(x.table, y.table) || (++quiet <= maxSon())) {
+                keep.add(y);
+            }
+        }
+        x.full = keep.size() == list.size();
+        if (!keep.isEmpty()) {
+            final float top = keep.getFirst().staticEval;
+            double sum = 0;
+            for (Node y : keep) {
+                y.prior = (float) Math.exp(-Math.abs(top - y.staticEval) / PRIOR_TEMPERATURE);
+                sum += y.prior;
+            }
+            for (Node y : keep) {
+                y.prior /= (float) sum;
+            }
+        }
+        x.children = keep.toArray(new Node[0]);
+        nodes.addAndGet(x.children.length);
+    }
+
+    /** 展開した末端の値。静的評価値と、子の静的評価値の期待値の平均にする
+     * @param x 末端の節
+     * @return 先手の勝率
+     */
+    private static double leafValue(Node x) {
+        if (x.proof != 0) {
+            return (x.proof == 1) ? 1 : 0;
+        }
+        double expected = 0;
+        for (Node y : x.children) {
+            expected += y.prior * y.staticEval;
+        }
+        return (x.staticEval + expected) / 2;
+    }
+
+    /** 子の勝ち負けから、この節の勝ち負けが決まったかを調べる
+     * @param x 調べる節
+     */
+    private static void prove(Node x) {
+        if ((x.proof != 0) || (x.children == null) || (x.children.length == 0)) {
+            return;
+        }
+        final int win = x.win();
+        boolean lost = x.full;  // 切り捨てた手があるなら、負けとは言い切れない
+        for (Node y : x.children) {
+            if (y.proof == win) {
+                x.proof = win;
+                return;
+            }
+            if (y.proof == 0) {
+                lost = false;
+            }
+        }
+        if (lost) {
+            x.proof = -win;
+        }
+    }
+
+    /** ルートの手を良い順に並べる (勝ち、読んだ回数が多い、平均が良い、負けの順)
+     * @param root ルートの節
+     * @return 並べた子 (root の並びは変えない)
+     */
+    private static Node[] ranked(Node root) {
+        final int win = root.win();
+        final Node[] sorted = root.children.clone();
+        Arrays.sort(sorted, (a, b) -> {
+            if (a.proof != b.proof) {
+                return win * Integer.compare(b.proof, a.proof);
+            }
+            if (a.visits != b.visits) {
+                return Integer.compare(b.visits, a.visits);
+            }
+            return win * Float.compare(b.mean(), a.mean());
+        });
+        return sorted;
+    }
+}

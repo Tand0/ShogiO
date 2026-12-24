@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -26,11 +25,15 @@ import androidx.lifecycle.ViewModelProvider;
 import com.github.tand0.shogio.MainActivity;
 import com.github.tand0.shogio.MainViewModel;
 import com.github.tand0.shogio.R;
+import com.github.tand0.shogio.engin.EngineExplorerMinMax;
 import com.github.tand0.shogio.engin.MessageConnectRequest;
 import com.github.tand0.shogio.engin.MessageConnectCloseRequest;
 import com.github.tand0.shogio.engin.MessageRequest;
 import com.github.tand0.shogio.engin.StatusManager;
 import com.google.android.material.slider.Slider;
+
+import java.util.List;
+import java.util.Set;
 
 
 /** 設定用のフラグメント
@@ -40,6 +43,15 @@ public class AndSettingFragment extends Fragment {
      * context.getSharedPreferences()で使う
      */
     public static final String APP_SETTING = "app_settings";
+
+    /**
+     * パスワードなど、バックアップしない設定の保存先の名前 (context.getSharedPreferences() で使う)。
+     * res/xml/backup_rules.xml と data_extraction_rules.xml で、このファイル (app_secret.xml) をバックアップから外している
+     */
+    public static final String APP_SECRET = "app_secret";
+
+    /** APP_SECRET に保存する設定 (View の ID の名前) */
+    public static final Set<String> SECRET_KEYS = Set.of("setting_pass");
 
     /** ビューモデル */
     private MainViewModel viewModel;
@@ -173,10 +185,13 @@ public class AndSettingFragment extends Fragment {
                          */
                         @Override
                         public void run(StatusManager manager) {
-                            manager.explorer().maxTableFactory(maxTableFactory);
-                            manager.explorer().maxNoChange(maxNoChange);
-                            manager.explorer().maxLevel(maxLevel);
-                            manager.explorer().maxSon(minSon);
+                            // 対局と MCTS のボタンで使うエンジンと、MinMax のボタンで使うエンジンの両方に設定する
+                            for (EngineExplorerMinMax e : List.of(manager.explorer(), manager.explorerMinMax())) {
+                                e.maxTableFactory(maxTableFactory);
+                                e.maxNoChange(maxNoChange);
+                                e.maxLevel(maxLevel);
+                                e.maxSon(minSon);
+                            }
                         }
                     });
         } catch(InterruptedException e) {
@@ -262,7 +277,12 @@ public class AndSettingFragment extends Fragment {
         if (preferences == null) {
             return;
         }
-        loadApply(preferences, viewGroup);
+        final SharedPreferences secret = getSecretPreferences();
+        if (secret == null) {
+            return;
+        }
+        moveSecret(preferences, secret);
+        loadApply(preferences, secret, viewGroup);
         //
     }
 
@@ -270,20 +290,20 @@ public class AndSettingFragment extends Fragment {
      * View の ID をキーにして、保存されている値を View に設定する
      *
      * @param preferences 設定の保存先
+     * @param secret バックアップしない設定の保存先 (SECRET_KEYS の設定に使う)
      * @param view 設定する View (ViewGroup の場合は子供も再帰的に設定する)
      */
-    public void loadApply(SharedPreferences preferences, View view) {
+    public void loadApply(SharedPreferences preferences, SharedPreferences secret, View view) {
         if (view instanceof EditText editText) {
             String idString = getIdString(view);
             if (idString == null) {
                 return;
             }
             String text = editText.getText().toString();
-            int inputType = editText.getInputType();
             try {
-                text = preferences.getString(idString, text);
+                text = (isSecret(idString) ? secret : preferences).getString(idString, text);
                 editText.setText(text);
-                if ((inputType & InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0) {
+                if (isSecret(idString)) {
                     text = "***";
                 }
                 viewModel.appendLog( "load:" + idString + ": " + text);
@@ -328,7 +348,7 @@ public class AndSettingFragment extends Fragment {
             }
         } else if (view instanceof ViewGroup vg) {
             for (int i = 0 ; i < vg.getChildCount() ; i++) {
-                loadApply(preferences, vg.getChildAt(i));
+                loadApply(preferences, secret, vg.getChildAt(i));
             }
         }
     }
@@ -351,6 +371,50 @@ public class AndSettingFragment extends Fragment {
         return context.getSharedPreferences(APP_SETTING, Context.MODE_PRIVATE);
     }
 
+    /** バックアップしない設定の保存先の取得
+     * @return 保存先 (コンテキストが無い場合は null)
+     */
+    protected SharedPreferences getSecretPreferences() {
+        Context context = this.getContext();
+        if (context == null) {
+            viewModel.appendLog("context == null");
+            return null;
+        }
+        return context.getSharedPreferences(APP_SECRET, Context.MODE_PRIVATE);
+    }
+
+    /** バックアップしない設定か
+     * @param idString View の ID の名前
+     * @return SECRET_KEYS に入っていれば true
+     */
+    public static boolean isSecret(String idString) {
+        return SECRET_KEYS.contains(idString);
+    }
+
+    /** 前の版で APP_SETTING に保存したパスワードなどを APP_SECRET に移す (APP_SETTING からは消す)
+     * @param preferences 設定の保存先
+     * @param secret バックアップしない設定の保存先
+     */
+    public static void moveSecret(SharedPreferences preferences, SharedPreferences secret) {
+        final SharedPreferences.Editor from = preferences.edit();
+        final SharedPreferences.Editor to = secret.edit();
+        boolean moved = false;
+        for (String key : SECRET_KEYS) {
+            if (!preferences.contains(key)) {
+                continue;
+            }
+            if (!secret.contains(key)) {
+                to.putString(key, preferences.getString(key, ""));
+            }
+            from.remove(key);
+            moved = true;
+        }
+        if (moved) {
+            to.commit();  // 移してから消す (順番を守るため apply ではなく commit)
+            from.commit();
+        }
+    }
+
     /** 保存する
      * View の値を設定の保存先に書き込む
      */
@@ -363,8 +427,14 @@ public class AndSettingFragment extends Fragment {
         if (preferences == null) {
             return;
         }
+        final SharedPreferences secret = getSecretPreferences();
+        if (secret == null) {
+            return;
+        }
         final SharedPreferences.Editor editor = preferences.edit();
-        saveApply(editor, viewGroup);
+        final SharedPreferences.Editor secretEditor = secret.edit();
+        saveApply(editor, secretEditor, viewGroup);
+        secretEditor.apply();
         editor.apply();
     }
 
@@ -372,18 +442,23 @@ public class AndSettingFragment extends Fragment {
      * View の ID をキーにして、View の値をエディタに書き込む
      *
      * @param editor 設定の保存先のエディタ
+     * @param secretEditor バックアップしない設定の保存先のエディタ (SECRET_KEYS の設定に使う)
      * @param view 保存する View (ViewGroup の場合は子供も再帰的に保存する)
      */
-    public void saveApply(SharedPreferences.Editor editor, View view) {
+    public void saveApply(SharedPreferences.Editor editor, SharedPreferences.Editor secretEditor, View view) {
         if (view instanceof EditText editText) {
             String idString = getIdString(view);
             if (idString == null) {
                 return;
             }
-            int inputType = editText.getInputType();
             String text = editText.getText().toString();
-            editor.putString(idString, text);
-            if ((inputType & InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0) {
+            if (isSecret(idString)) {
+                secretEditor.putString(idString, text);
+                editor.remove(idString);  // バックアップされる側には残さない
+            } else {
+                editor.putString(idString, text);
+            }
+            if (isSecret(idString)) {
                 text = "***";
             }
             viewModel.appendLog( "save:" + idString + ": " + text);
@@ -408,7 +483,7 @@ public class AndSettingFragment extends Fragment {
             viewModel.appendLog("save:" + idString + ": " + item);
         } else if (view instanceof ViewGroup vg) {
             for (int i = 0 ; i < vg.getChildCount() ; i++) {
-                saveApply(editor, vg.getChildAt(i));
+                saveApply(editor, secretEditor, vg.getChildAt(i));
             }
         }
     }

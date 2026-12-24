@@ -212,7 +212,8 @@ public abstract class EnginePnDnImpl {
         PnDnTable[] cache = t.getChildCache(or);
         if (cache == null) {
             List<PnDnTable> list = t.table.createChild(
-                    (x) -> findTable(or, t, x, t.table.equals(x) ? TableDefine.WIN : TableDefine.LOS));
+                    (x) -> findTable(or, t, x, t.table.equals(x) ? TableDefine.WIN : TableDefine.LOS),
+                    or == 0); // 攻め方 (OR ノード) は王手しか使わないので、王手にならない手は作らない
             cache = list.toArray(new PnDnTable[0]);
             t.setChildCache(or, cache);
             return list;

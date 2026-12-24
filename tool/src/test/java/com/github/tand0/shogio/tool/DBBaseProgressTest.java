@@ -16,7 +16,7 @@ public class DBBaseProgressTest {
 
     /** ORDER BY がある場合だけ、ORDER BY の前に WHERE 句で関数を入れる */
     @Test
-    public void testWithProgress() {
+    public void withProgressTest() {
         Assert.assertEquals(MyTimer.SELECT_ALL_TABLE + " WHERE " + DBBase.PROGRESS_FUNCTION + "(m.key1) ORDER BY RANDOM();",
                 DBBase.withProgress(MyTimer.SELECT_ALL_TABLE + " ORDER BY RANDOM();"));
         Assert.assertEquals(A005DBWrite.SELECT_ALL_TABLE_WITH_SEARCH
@@ -55,7 +55,7 @@ public class DBBaseProgressTest {
 
     /** ORDER BY RANDOM() の結果 (全行) は変わらない */
     @Test
-    public void testExecuteQueryWithProgress() throws SQLException {
+    public void executeQueryWithProgressTest() throws SQLException {
         final DBBase db = new DBBase() {
             @Override
             public void createSaveData(com.github.tand0.shogio.util.MainDatabase base,
@@ -81,7 +81,7 @@ public class DBBaseProgressTest {
 
     /** 関数は行ごとに呼ばれ、1 行目が返る前に全行を読んでいる */
     @Test
-    public void testQueryProgressCount() throws SQLException {
+    public void queryProgressCountTest() throws SQLException {
         try (Connection conn = createDb();
              Statement st = conn.createStatement()) {
             final DBBase.QueryProgress progress = new DBBase.QueryProgress(N, "test");

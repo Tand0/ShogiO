@@ -27,6 +27,25 @@ public class A001DBCreateTest {
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
 
+    /** 棋譜の zip が DB より新しければ作り直す。元のファイルが無ければ比べない */
+    @Test
+    public void isUpToDateTest() throws IOException {
+        final File zip = tmp.newFile("a.zip");
+        final File db = new File(tmp.getRoot(), "a.db");
+        Assert.assertFalse(A001DBCreate.isUpToDate(db, List.of(zip)));  // DB が無い
+        Assert.assertTrue(db.createNewFile());
+        Assert.assertTrue(zip.setLastModified(1_000_000_000_000L));
+        Assert.assertTrue(db.setLastModified(1_000_000_100_000L));
+        Assert.assertTrue(A001DBCreate.isUpToDate(db, List.of(zip)));  // DB の方が新しい
+        Assert.assertTrue(zip.setLastModified(1_000_000_200_000L));
+        Assert.assertFalse(A001DBCreate.isUpToDate(db, List.of(zip)));  // 棋譜の方が新しい: 作り直す
+        Assert.assertTrue(A001DBCreate.isUpToDate(db, List.of(new File(tmp.getRoot(), "none.zip"))));
+        // 結合した DB は、元の DB のどれか 1 つでも新しければ作り直す
+        final File old = tmp.newFile("old.db");
+        Assert.assertTrue(old.setLastModified(1_000_000_000_000L));
+        Assert.assertFalse(A001DBCreate.isUpToDate(db, List.of(old, zip)));
+    }
+
     /** DB の 1 行 (mytable と turntable を結合したもの) */
     private record Row(long win, long los, long turn, long max) {
         @Override
@@ -144,7 +163,7 @@ public class A001DBCreateTest {
      * ここでは A001DBCreate.runFile() が DB に入れる手数を確かめる
      */
     @Test
-    public void testTurnAndMax() throws Exception {
+    public void turnAndMaxTest() throws Exception {
         List<Row> rows = writeOne("+5958OU", "-5141OU", "%TORYO");
         Assert.assertEquals(3, rows.size());
         for (int i = 0; i < rows.size(); i++) {
@@ -155,7 +174,7 @@ public class A001DBCreateTest {
 
     /** 同じ局面を通る先手勝ちの棋譜を 2 つ入れると、勝ち数だけが足される */
     @Test
-    public void testSameWinnerTwice() throws Exception {
+    public void sameWinnerTwiceTest() throws Exception {
         File file = tmp.newFile();
         String game = csa("+5958OU", "%TORYO");
         write(file, game, game);
@@ -169,7 +188,7 @@ public class A001DBCreateTest {
      * (入れる順番で勝率が変わらない)
      */
     @Test
-    public void testWinAndLoseSameCount() throws Exception {
+    public void winAndLoseSameCountTest() throws Exception {
         String senteWin = csa("+5958OU", "%TORYO");
         String goteWin = csa("+5958OU", "-5141OU", "%TORYO");
         // 両方の棋譜にある 最初の局面 と 5八玉 の局面 (turn 0, 1)
@@ -187,7 +206,7 @@ public class A001DBCreateTest {
 
     /** 詰みで勝ち確定 (1, 0) の局面に、同じ局面の後手勝ちを入れても先手勝ちのままにはならない */
     @Test
-    public void testMateThenLose() throws Exception {
+    public void mateThenLoseTest() throws Exception {
         File file = tmp.newFile();
         // 最初の局面は、先手勝ち (詰み) と後手勝ちの両方に出てくる
         write(file, csa("+0052KI", "%TORYO"), csa("+5958OU", "-5141OU", "%TORYO"));
@@ -199,7 +218,7 @@ public class A001DBCreateTest {
 
     /** 千日手 (1, 1) を入れても、先手勝ちの数は変わらない */
     @Test
-    public void testDrawDoesNotChangeWin() throws Exception {
+    public void drawDoesNotChangeWinTest() throws Exception {
         File file = tmp.newFile();
         write(file, csa("+5958OU", "%TORYO"), csa("+5958OU", "-5141OU", "%SENNICHITE"));
         Row first = read(file).getFirst();
@@ -209,7 +228,7 @@ public class A001DBCreateTest {
 
     /** 棋譜ごとの DB を attachDatabase で結合した値は、1 つの DB に全部入れた値と同じになる */
     @Test
-    public void testAttachDatabase() throws Exception {
+    public void attachDatabaseTest() throws Exception {
         String senteWin = csa("+5958OU", "%TORYO");
         String goteWin = csa("+5958OU", "-5141OU", "%TORYO");
         File folder = tmp.newFolder("db");

@@ -62,7 +62,7 @@ public class BatchMergerTest {
 
     /** 1 つのスレッドなら、そのまま計算して同じ順番で返す */
     @Test
-    public void testSingleThread() {
+    public void singleThreadTest() {
         Doubler f = new Doubler(0);
         BatchMerger<Integer, Integer> m = new BatchMerger<>(f, 100);
         assertEquals(List.of(2, 4, 6), m.run(List.of(1, 2, 3)));
@@ -72,7 +72,7 @@ public class BatchMergerTest {
 
     /** 空のリストは関数を呼ばずに空を返す */
     @Test
-    public void testEmpty() {
+    public void emptyTest() {
         Doubler f = new Doubler(0);
         BatchMerger<Integer, Integer> m = new BatchMerger<>(f, 100);
         assertTrue(m.run(List.of()).isEmpty());
@@ -81,7 +81,7 @@ public class BatchMergerTest {
 
     /** 結果の null もそのまま返す (推論に失敗した局面) */
     @Test
-    public void testNullResult() {
+    public void nullResultTest() {
         BatchMerger<Integer, Integer> m = new BatchMerger<>(new Doubler(0), 100);
         List<Integer> in = new ArrayList<>(List.of(1, 2));
         in.add(1, null);
@@ -97,7 +97,7 @@ public class BatchMergerTest {
      * @throws Exception テストの失敗
      */
     @Test
-    public void testMergeManyThreads() throws Exception {
+    public void mergeManyThreadsTest() throws Exception {
         final int threads = 8;
         final int perThread = 50;
         Doubler f = new Doubler(2);
@@ -132,7 +132,7 @@ public class BatchMergerTest {
      * @throws Exception テストの失敗
      */
     @Test
-    public void testMaxItems() throws Exception {
+    public void maxItemsTest() throws Exception {
         Doubler f = new Doubler(2);
         BatchMerger<Integer, Integer> m = new BatchMerger<>(f, 10);
         ExecutorService pool = Executors.newFixedThreadPool(8);
@@ -156,7 +156,7 @@ public class BatchMergerTest {
 
     /** 計算に失敗した場合は、呼んだスレッドに例外が返る */
     @Test
-    public void testError() {
+    public void errorTest() {
         RuntimeException boom = new IllegalStateException("boom");
         BatchMerger<Integer, Integer> m = new BatchMerger<>(items -> {
             throw boom;
@@ -171,7 +171,7 @@ public class BatchMergerTest {
 
     /** 結果の数が違う場合は例外にする */
     @Test(expected = IllegalStateException.class)
-    public void testWrongSize() {
+    public void wrongSizeTest() {
         BatchMerger<Integer, Integer> m = new BatchMerger<>(items -> List.of(1), 100);
         m.run(List.of(1, 2));
     }
@@ -182,7 +182,7 @@ public class BatchMergerTest {
      * 10 スレッドから頼んでも 1 回にほぼ 1 件しかまとまらなかった
      */
     @Test
-    public void testMergeWhileBusy() throws Exception {
+    public void mergeWhileBusyTest() throws Exception {
         final int threads = 10;
         final int perThread = 50;
         final java.util.concurrent.atomic.AtomicLong items = new java.util.concurrent.atomic.AtomicLong();

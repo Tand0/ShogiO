@@ -12,7 +12,7 @@ public class AbstractTableTest {
 
     /** display：LOS の場合は ------- が返る **/
     @Test
-    public void testDisplayLos() {
+    public void displayLosTest() {
         Table table = new Table(null, 0);
         AbstractTable tt = new AbstractTable(table);
         //
@@ -21,7 +21,7 @@ public class AbstractTableTest {
 
     /** display のテスト */
     @Test
-    public void testDisplayNormal() {
+    public void displayNormalTest() {
         Table table = new Table(null, 0);
         AbstractTable tt = new AbstractTable(table);
         //
@@ -30,7 +30,7 @@ public class AbstractTableTest {
 
     /** equals：TeTable 同士で table が同じなら true */
     @Test
-    public void testEqualsTeTable() {
+    public void equalsTeTableTest() {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(null, 0);
 
@@ -41,7 +41,7 @@ public class AbstractTableTest {
 
     /** equals：Table と比較しても table が同じなら true */
     @Test
-    public void testEqualsTable() {
+    public void equalsTableTest() {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(null, 0);
 
@@ -52,7 +52,7 @@ public class AbstractTableTest {
 
     /** equals：異なる table なら false */
     @Test
-    public void testEqualsDifferent() {
+    public void equalsDifferentTest() {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(t1, Table.changeTeStringToInt("+7776FU"));
         //
@@ -64,7 +64,7 @@ public class AbstractTableTest {
 
     /** equals：null は false */
     @Test
-    public void testEqualsInvalid() {
+    public void equalsInvalidTest() {
         Table t1 = new Table(null, 0);
         AbstractTable a = new AbstractTable(t1);
 
@@ -75,7 +75,7 @@ public class AbstractTableTest {
      * ハッシュのイコールがちゃんと動くか？
      */
     @Test
-    public void testHashEquals() {
+    public void hashEqualsTest() {
         Table table = new Table(null, 0);
         List<AbstractTable> tableList1 = table.createChild();
         List<AbstractTable> tableList2 = table.createChild();

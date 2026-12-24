@@ -32,6 +32,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- OSS ライセンス表示画面 (ボタンとメニューの「オープンソースライセンス」から開く) -->
+        <activity
+            android:name=".OssLicenseActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
     </application>
 
 </manifest>

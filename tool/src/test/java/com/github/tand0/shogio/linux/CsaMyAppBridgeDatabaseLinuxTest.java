@@ -34,7 +34,7 @@ public class CsaMyAppBridgeDatabaseLinuxTest {
 
     /** 検索するキーごとに、そのキーの値が返る (前の検索の値が返らない) */
     @Test
-    public void testGetData() throws Exception {
+    public void getDataTest() throws Exception {
         try (MainDatabaseLinux db = new MainDatabaseLinux(createDb().getAbsolutePath())) {
             Assert.assertArrayEquals(new long[]{100, 20}, db.getData(new long[]{1, 2, 3, 4}));
             Assert.assertArrayEquals(new long[]{30, 40}, db.getData(new long[]{5, 6, 7, 8}));
@@ -45,7 +45,7 @@ public class CsaMyAppBridgeDatabaseLinuxTest {
 
     /** DB のファイルが無いときは null を返し、空の DB ファイルを作らない */
     @Test
-    public void testNoFile() throws Exception {
+    public void noFileTest() throws Exception {
         File none = new File(folder.getRoot(), "none.db");
         try (MainDatabaseLinux db = new MainDatabaseLinux(none.getAbsolutePath())) {
             Assert.assertNull(db.getData(new long[]{1, 2, 3, 4}));

@@ -1,5 +1,7 @@
 package com.github.tand0.shogio.tool;
 
+import com.github.tand0.shogio.util.TableDefine;
+
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
@@ -22,7 +24,7 @@ public class A005DBWriteSearchTest {
 
     /** 探索値を混ぜる割合は、序盤ほど大きい */
     @Test
-    public void testLambda() {
+    public void lambdaTest() {
         final long max = A005DBWrite.toProgressMax(100);  // 棋譜の局面
         Assert.assertEquals(A005DBWrite.LAMBDA_OPENING, A005DBWrite.searchLambda(-1, max), 1e-6f);
         Assert.assertEquals(A005DBWrite.LAMBDA_ENDING,
@@ -33,9 +35,26 @@ public class A005DBWriteSearchTest {
                 A005DBWrite.searchLambda(0, A005DBWrite.toProgressMax(1)), 1e-6f);
     }
 
+    /** 何局も指されていて探索値と勝敗が大きく食い違う局面は、勝敗の側に寄せる */
+    @Test
+    public void disagreeTest() {
+        final long max = A005DBWrite.toProgressMax(100);
+        final float lambda = A005DBWrite.searchLambda(30, max);
+        final long win = 6 * TableDefine.ONE_WIN;  // 6 勝
+        final long los = 44 * TableDefine.ONE_LOS;  // 重み付きで、合わせて 9 局分ほど
+        // 食い違い (0.8 と 0.4): λ を半分にする
+        final float half = lambda * A005DBWrite.DISAGREE_LAMBDA_SCALE;
+        Assert.assertEquals(half * 0.8f + (1 - half) * 0.4f, A005DBWrite.mixTarget(0.4f, 0.8f, win, los, 30, max), 1e-6f);
+        // 差が小さい (0.5 と 0.4): そのまま
+        Assert.assertEquals(lambda * 0.5f + (1 - lambda) * 0.4f, A005DBWrite.mixTarget(0.4f, 0.5f, win, los, 30, max), 1e-6f);
+        // 対局数が少ない: そのまま
+        Assert.assertEquals(1.0f, A005DBWrite.disagreeScale(0.4f, 0.9f, 10, 3), 0f);
+        Assert.assertEquals(A005DBWrite.DISAGREE_LAMBDA_SCALE, A005DBWrite.disagreeScale(0.4f, 0.9f, win, los), 0f);
+    }
+
     /** 教師信号 = λ × 探索値 + (1 - λ) × 勝敗の勝率 */
     @Test
-    public void testMix() {
+    public void mixTest() {
         final long max = A005DBWrite.toProgressMax(100);
         final float lambda = A005DBWrite.searchLambda(30, max);
         Assert.assertEquals(lambda * 0.9f + (1 - lambda) * 0.4f,
@@ -53,7 +72,7 @@ public class A005DBWriteSearchTest {
 
     /** main() の select 文から探索値付きの select 文を作る */
     @Test
-    public void testSelectWithSearch() {
+    public void selectWithSearchTest() {
         String sql = A005DBWrite.toSelectWithSearch(MyTimer.SELECT_ALL_TABLE + " ORDER BY RANDOM();");
         Assert.assertTrue(sql.startsWith(A005DBWrite.SELECT_ALL_TABLE_WITH_SEARCH));
         Assert.assertTrue(sql.endsWith(" ORDER BY RANDOM();"));
@@ -61,7 +80,7 @@ public class A005DBWriteSearchTest {
 
     /** 探索値の DB をアタッチして LEFT JOIN すると、探索値の無い局面は NULL になる */
     @Test
-    public void testAttachAndJoin() throws Exception {
+    public void attachAndJoinTest() throws Exception {
         File source = tmp.newFile("mytable_total.db");
         File search = new File(A004DBSearch.toSearchDbPath(source.getAbsolutePath()));
         try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + source.getAbsolutePath());
@@ -99,17 +118,21 @@ public class A005DBWriteSearchTest {
      * @throws Exception ファイルを作れない場合
      */
     @Test
-    public void isSearchNewerTest() throws Exception {
+    public void isAnyNewerTest() throws Exception {
         File search = tmp.newFile("mytable_total_search.db");
         java.nio.file.Path bin = tmp.newFolder("bin_mytable_total").toPath();
-        Assert.assertFalse(A005DBWrite.isSearchNewer(search, bin));  // count.json が無い (どのみち作る)
+        Assert.assertFalse(A005DBWrite.isAnyNewer(java.util.List.of(search), bin));  // count.json が無い (どのみち作る)
         File count = bin.resolve(A005DBWrite.COUNT_FILE).toFile();
         Assert.assertTrue(count.createNewFile());
         Assert.assertTrue(count.setLastModified(1_000_000_000_000L));
         Assert.assertTrue(search.setLastModified(1_000_000_100_000L));
-        Assert.assertTrue(A005DBWrite.isSearchNewer(search, bin));
+        Assert.assertTrue(A005DBWrite.isAnyNewer(java.util.List.of(search), bin));
         Assert.assertTrue(count.setLastModified(1_000_000_200_000L));
-        Assert.assertFalse(A005DBWrite.isSearchNewer(search, bin));
-        Assert.assertFalse(A005DBWrite.isSearchNewer(new File(search + ".none"), bin));
+        Assert.assertFalse(A005DBWrite.isAnyNewer(java.util.List.of(search), bin));
+        Assert.assertFalse(A005DBWrite.isAnyNewer(java.util.List.of(new File(search + ".none")), bin));
+        // 読み込む DB (mytable_total.db) が新しくなった場合も作り直す
+        File total = tmp.newFile("mytable_total.db");
+        Assert.assertTrue(total.setLastModified(1_000_000_300_000L));
+        Assert.assertTrue(A005DBWrite.isAnyNewer(java.util.List.of(total, search), bin));
     }
 }

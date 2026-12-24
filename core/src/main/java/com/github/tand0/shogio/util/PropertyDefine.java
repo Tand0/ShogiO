@@ -13,6 +13,24 @@ public interface PropertyDefine {
     /** 大量の棋譜置き場 */
     String APP_LOAD_TARGET = "app.load.target";
 
+    /** 大量の棋譜置き場 (1 番目のファイル) */
+    String APP_LOAD_TARGET_01 = "app.load.target.01";
+
+    /** 大量の棋譜置き場 (2 番目のファイル) */
+    String APP_LOAD_TARGET_02 = "app.load.target.02";
+
+    /** 大量の棋譜置き場 (3 番目のファイル) */
+    String APP_LOAD_TARGET_03 = "app.load.target.03";
+
+    /** 大量の棋譜置き場 (4 番目のファイル) */
+    String APP_LOAD_TARGET_04 = "app.load.target.04";
+
+    /** 大量の棋譜置き場 (5 番目のファイル) */
+    String APP_LOAD_TARGET_05 = "app.load.target.05";
+
+    /** 大量の棋譜置き場 (6 番目のファイル) */
+    String APP_LOAD_TARGET_06 = "app.load.target.06";
+
     /** プライバシーポリシの URL */
     String URL_POLICY = "url.policy";
 
@@ -34,9 +52,19 @@ public interface PropertyDefine {
     /** 棋譜を小さくしたものの残り物 */
     String APP_DB_REMAIN = "app.db.remain";
 
+    /** 学習結果の置き場を決めるパス (Python の学習が使う) */
+    String APP_DB_EVAL = "app.db.eval";
+
+    /** model の入力のチャネル数 (Python の学習が使う。InputGen.MAX_CHANNEL と同じ値にする) */
+    String APP_CHANNEL_MAX = "app.channel.max";
+
     /** 評価用のテーブル */
     String APP_DB_ESTIMATE = "app.db.estimate";
 
     /** 学習した model の置き場 (model.keras、model_saved_model、model.tflite など) */
     String APP_MODEL_DIR = "app.model.dir";
+
+    /** 学習する model の種類 (resnet、se、se_attn。無い場合は resnet)。
+     * resnet 以外は、app.model.dir の横の「名前 + _ + 種類」のフォルダに置く */
+    String APP_MODEL_KIND = "app.model.kind";
 }

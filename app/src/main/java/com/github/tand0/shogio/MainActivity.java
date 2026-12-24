@@ -41,7 +41,6 @@ import com.github.tand0.shogio.engin.StatusManager;
 import com.github.tand0.shogio.litert.TFLiteManager;
 import com.github.tand0.shogio.tab.AndCanvasView;
 import com.github.tand0.shogio.tab.AndFragmentAdapter;
-import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
@@ -50,8 +49,6 @@ import com.github.tand0.shogio.util.AbstractTable;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.tabs.TabLayoutMediator;
 
-import java.io.InputStream;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -370,6 +367,10 @@ public class MainActivity extends AppCompatActivity {
             return jumpUrl(viewModel, PropertyDefine.URL_POLICY);
         } else if (id == R.id.action_report) {
             return jumpUrl(viewModel, PropertyDefine.URL_REPORT);
+        } else if (id == R.id.action_oss_license) {
+            // OSS ライセンス表示画面へ (ボタンとメニューの両方から来る)
+            startActivity(new Intent(this, OssLicenseActivity.class));
+            return true;
         } else if (id == R.id.action_show_thread) {
             showThreadStatus();
             viewPager.setCurrentItem(0); // logへ
@@ -483,27 +484,15 @@ public class MainActivity extends AppCompatActivity {
     protected void readFromUriAsync(String fileName, Uri uri) {
         try (ExecutorService es = Executors.newSingleThreadExecutor()) {
             es.execute(() -> {
-                // ContentResolver経由でInputStreamを取得（SAFの必須手順）
-                String extension = TableDefine.getExtension(fileName);
-                if ((!TableDefine.EXTENSION_CSA.equals(extension))
-                        && (!TableDefine.EXTENSION_DB.equals(extension))) {
-                    viewModel.appendLog("extension error uri=" + uri + " ext=" + extension);
-                    return; // 想定した拡張子ちゃうんちゃう
+                // 読み込みは core の TableDefine.loadKifu() で行う (UnitTest できるように)。
+                // ここでは ContentResolver 経由で InputStream を開く関数 (SAF の必須手順) を渡すだけ
+                final TableDefine.KifuLoadResult result = TableDefine.loadKifu(
+                        fileName, String.valueOf(uri),
+                        () -> MainActivity.this.getContentResolver().openInputStream(uri));
+                if (result.isOk()) {
+                    viewModel.updateKifuList(result.tables()); // 指し手側に出す
                 }
-                try (InputStream is = MainActivity.this.getContentResolver().openInputStream(uri)) {
-                    List<DatabaseTable> eval = new ArrayList<>();
-                    if (TableDefine.EXTENSION_CSA.equals(extension)) {
-                        TableDefine.runFileCsaStream(eval, false, is, 0);
-                    } else {
-                        TableDefine.runFileDbStream(is, eval);
-                    }
-                    //
-                    List<AbstractTable> addTable = eval.stream().map(x->(AbstractTable)x).toList();
-                    viewModel.updateKifuList(addTable); // 指し手側に出す
-                    viewModel.appendLog("Load OK size=" + addTable.size());
-                } catch (Exception e) {
-                    viewModel.appendLog("Load NG e=" +e.getMessage());
-                }
+                viewModel.appendLog(result.message());
             });
         }
     }

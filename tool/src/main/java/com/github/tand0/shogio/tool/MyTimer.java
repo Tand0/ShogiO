@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
@@ -273,6 +274,36 @@ public class MyTimer {
      */
     public boolean fileExists(String path) {
         return (new File(path)).exists();
+    }
+
+    /**
+     * 作ったファイルが、元のファイルのどれよりも新しいか (作り直さなくてよいか)
+     * @param target 作ったファイル (DB)
+     * @param sources 元のファイル (棋譜の zip や 7z、結合する元の DB。無いファイルは比べない)
+     * @return target があり、どの元のファイルよりも古くなければ true
+     */
+    public static boolean isUpToDate(File target, List<File> sources) {
+        if (!target.exists()) {
+            return false;
+        }
+        final long made = target.lastModified();
+        for (File source : sources) {
+            if (source.exists() && (made < source.lastModified())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 古くなった DB を消す
+     * @param db DB のファイル
+     * @throws IOException 消せない場合 (ほかのプログラムが開いているなど)
+     */
+    public static void deleteOldDb(File db) throws IOException {
+        if (!db.delete()) {
+            throw new IOException("古い DB を消せません (ほかのプログラムが開いていないか確かめてください): " + db);
+        }
     }
 
     /** 作りかけの DB に付ける名前の末尾 */

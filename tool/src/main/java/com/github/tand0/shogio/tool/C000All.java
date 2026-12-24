@@ -1,0 +1,187 @@
+package com.github.tand0.shogio.tool;
+
+import com.github.tand0.shogio.yane.YaneMatch;
+
+import java.io.BufferedReader;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * ShogiO 同士の自動対局を続けて指させ、エンターキーを押したら {@link SelfKifuExport} で棋譜を書き出して終わる。
+ * <p>
+ * 学習に足す棋譜 (SelfKifuExport が読む g1.csa など) を作るための道具。
+ * 対局は {@link YaneMatch} で指させる (相手は既定で、詰み確認係を止めた今の版の ShogiO)。
+ * やねうら王は相手にしない (やねうら王の対局は学習に使わない決まり)。
+ * </p>
+ * <p>
+ * TensorFlow Java には Windows 用のネイティブライブラリが無いので、WSL で、プロジェクトのルートから動かす。
+ * 先に {@code gradlew :tool:jar :tool:copyRuntimeLibs} で jar を作っておく (対局中は作り直さないこと)。
+ * </p>
+ * <pre>
+ *   wsl -e java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.tool.C000All
+ * </pre>
+ * <ul>
+ * <li>記録は tool/build/yane/self_日時 に置く (g1.csa、g2.csa、…)。SelfKifuExport は tool/build/yane の下を全部読む</li>
+ * <li>エンターキーを押すと、指している局をやめて (その局は書き出さない)、SelfKifuExport を動かして終わる</li>
+ * <li>ShogiO は、対局の後に見つけた悪手を tool/build/yane/bad_shogio.txt と bad_noprover.txt に残し、
+ *     次の局の始めに読み込む。悪手を覚えないと、開始局面が同じ局で同じ悪手を何度も指して、同じような棋譜ばかりになる。
+ *     覚えた悪手を忘れさせるときは、このファイルを消す (bad= で場所を変えられる)</li>
+ * <li>引数は YaneMatch と同じ「名前=値」 (time=、opponent=、heap= など)。ただし opponent=yane、out=、games=、from= は使えない。
+ *     port の既定は {@value #DEFAULT_PORT} (YaneMatch の既定 4091 で別の対局を動かしていても、同時に動かせる)</li>
+ * </ul>
+ */
+public final class C000All {
+    /** 将棋サーバの既定のポート */
+    static final String DEFAULT_PORT = "4092";
+
+    /** 記録を置くフォルダの親 (SelfKifuExport の既定の in と同じ) */
+    static final String OUT_PARENT = SelfKifuExport.DEFAULT_IN;
+
+    /** 1 回の YaneMatch で指す局の数 (エンターキーを押すまで続けるので、十分大きくする) */
+    static final int MANY_GAMES = 100_000;
+
+    /** 終わり方の案内 (標準出力の最後に出す) */
+    static final String GUIDE = "終わるときはエンターキーを押して";
+
+    /** 対局を止めるのを待つ時間 (ミリ秒) */
+    private static final long STOP_WAIT_MS = 60_000;
+
+    /** C000All では使えない引数 */
+    private static final List<String> FORBIDDEN = List.of("out", "games", "from");
+
+    /** 止めるように言われたら true */
+    private volatile boolean stopping;
+
+    /**
+     * YaneMatch に渡す引数を作る
+     * @param arg C000All の引数
+     * @param out 記録を置くフォルダ
+     * @param from 最初の局の番号
+     * @return YaneMatch の引数
+     */
+    static String[] matchArgs(String[] arg, Path out, int from) {
+        final Map<String, String> map = new LinkedHashMap<>();
+        map.put("opponent", YaneMatch.NO_PROVER);
+        map.put("port", DEFAULT_PORT);
+        map.put("bad", OUT_PARENT);  // 悪手を局をまたいで覚え、同じ悪手を何度も指さないようにする
+        for (String a : arg) {
+            final int eq = a.indexOf('=');
+            if (eq <= 0) {
+                throw new IllegalArgumentException("「名前=値」の形で指定してください: " + a);
+            }
+            final String name = a.substring(0, eq);
+            final String value = a.substring(eq + 1);
+            if (FORBIDDEN.contains(name)) {
+                throw new IllegalArgumentException(name + "= は C000All では使えません");
+            }
+            if (name.equals("opponent") && value.equals(YaneMatch.YANE)) {
+                throw new IllegalArgumentException("やねうら王の対局は学習に使わないので、opponent=yane は使えません");
+            }
+            map.put(name, value);
+        }
+        map.put("out", out.toString());
+        map.put("games", String.valueOf(MANY_GAMES));
+        map.put("from", String.valueOf(from));
+        final List<String> list = new ArrayList<>();
+        map.forEach((k, v) -> list.add(k + "=" + v));
+        return list.toArray(new String[0]);
+    }
+
+    /**
+     * 終わった局の数 (result.txt の行の数)
+     * @param out 記録を置くフォルダ
+     * @return 局の数
+     * @throws IOException 読めない場合
+     */
+    static int finishedGames(Path out) throws IOException {
+        final Path result = out.resolve("result.txt");
+        return Files.exists(result) ? Files.readAllLines(result, StandardCharsets.UTF_8).size() : 0;
+    }
+
+    /**
+     * エンターキーを押すまで対局を続ける
+     * @param arg 引数 (クラスの説明を参照)
+     * @param out 記録を置くフォルダ
+     */
+    private void playLoop(String[] arg, Path out) {
+        int from = 1;
+        while (!stopping) {
+            final YaneMatch match = new YaneMatch(matchArgs(arg, out, from));
+            match.setOnGameEnd(() -> System.out.println(GUIDE));
+            try {
+                match.run();
+                return;  // MANY_GAMES 局を指し終えた
+            } catch (InterruptedException e) {
+                return;  // エンターキーで止めた
+            } catch (IOException | RuntimeException e) {
+                if (stopping) {
+                    return;
+                }
+                // 1 局が終わらなかったなどの場合は、その局を飛ばして続ける
+                System.out.println("対局が止まりました。次の局から続けます: " + e.getMessage());
+                try {
+                    from = finishedGames(out) + 2;
+                } catch (IOException ex) {
+                    from++;
+                }
+                System.out.println(GUIDE);
+            }
+        }
+    }
+
+    /**
+     * エンターキーを待つ
+     * @return エンターキーを押したら true。標準入力が無い (読めない) 場合は false
+     */
+    private static boolean waitEnter() {
+        final BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        try {
+            return in.readLine() != null;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * メイン処理
+     * @param arg 引数 (クラスの説明を参照)
+     * @throws IOException 動かせない場合
+     * @throws InterruptedException 割り込まれた場合
+     */
+    static void main(String[] arg) throws IOException, InterruptedException {
+        System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
+        YaneMatch.checkEnvironment();
+        final String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
+        final Path out = Path.of(OUT_PARENT, "self_" + time);
+        matchArgs(arg, out, 1);  // 引数の誤りは対局を始める前に知らせる
+        final C000All all = new C000All();
+        final Thread player = new Thread(() -> all.playLoop(arg, out), "c000-play");
+        player.start();
+        System.out.println("ShogiO 同士の対局を続けて指します。記録: " + out.toAbsolutePath());
+        System.out.println(GUIDE);
+        if (!waitEnter()) {
+            System.out.println("標準入力がありません。対局が全部終わるまで待ちます (止めるときはプロセスを止めてください)");
+            player.join();
+        } else {
+            System.out.println("止めています (指している局は書き出しません)…");
+            all.stopping = true;
+            player.interrupt();
+            player.join(STOP_WAIT_MS);
+        }
+        System.out.println("終わった局: " + finishedGames(out) + " 局。棋譜を書き出します");
+        SelfKifuExport.main(new String[0]);
+        System.exit(0);  // 対局のスレッドが残っていても終わる
+    }
+}

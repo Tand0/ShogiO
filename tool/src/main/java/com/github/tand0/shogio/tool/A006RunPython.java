@@ -17,10 +17,10 @@ public class A006RunPython {
 
     /**
      * メイン処理 (学習率は Python の既定値)
-     * @param arg arg (使わない)
+     * @param ignoredArg arg (使わない)
      * @throws IOException IO Exception
      */
-    public static void main(String[] arg) throws IOException {
+    public static void main(String[] ignoredArg) throws IOException {
         run(null);
     }
 

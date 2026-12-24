@@ -7,7 +7,7 @@ import org.junit.Test;
 public class EvalMoveResultTest {
     /** 全件テストする */
     @Test
-    public void testFields() {
+    public void fieldsTest() {
         EvalMoveResult r = new EvalMoveResult(10L, 5L);
 
         Assert.assertEquals(10L, r.win());

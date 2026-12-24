@@ -50,7 +50,7 @@ public class EngineSimpleTest {
     // ------------------------------------------------------------------ EngineRandom
 
     @Test
-    public void testRandomInit() {
+    public void randomInitTest() {
         Table init = EngineTestUtil.initTable();
         List<AbstractTable> children = init.createChild();
         EngineRandom e = new EngineRandom();
@@ -65,7 +65,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testRandomDisplay() {
+    public void randomDisplayTest() {
         Table init = EngineTestUtil.initTable();
         EngineResponse res = EngineTestUtil.think(new EngineRandom(), EngineTestUtil.request(init, 0, true));
         assertNotNull(res.displayList());
@@ -74,7 +74,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testRandomNoMove() throws Exception {
+    public void randomNoMoveTest() throws Exception {
         // 詰んでいる局面: 合法手がないので投了
         Table t = EngineTestUtil.loadCsa("mate", "001詰み_歩ひも.csa");
         assertTrue(t.createChild().isEmpty());
@@ -86,7 +86,7 @@ public class EngineSimpleTest {
     // ------------------------------------------------------------------ EngineEval
 
     @Test
-    public void testEvalSenteChoosesMax() {
+    public void evalSenteChoosesMaxTest() {
         Table init = EngineTestUtil.initTable();
         EngineResponse res = EngineTestUtil.think(
                 new EngineEval(EngineTestUtil.HASH_TENSO, new HashSet<>()),
@@ -108,7 +108,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testEvalGoteChoosesMin() {
+    public void evalGoteChoosesMinTest() {
         Table t = EngineTestUtil.play("+7776FU");
         EngineResponse res = EngineTestUtil.think(
                 new EngineEval(EngineTestUtil.HASH_TENSO, new HashSet<>()),
@@ -122,7 +122,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testEvalBadSet() {
+    public void evalBadSetTest() {
         Table init = EngineTestUtil.initTable();
         // まず最善手を求め、それを悪手に登録すると別の手を選ぶ
         Table best = EngineTestUtil.think(
@@ -138,7 +138,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testEvalBadSetNotEvaluated() {
+    public void evalBadSetNotEvaluatedTest() {
         Table init = EngineTestUtil.initTable();
         Table best = EngineTestUtil.think(
                 new EngineEval(EngineTestUtil.HASH_TENSO, new HashSet<>()),
@@ -159,7 +159,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testEvalModelMissing() {
+    public void evalModelMissingTest() {
         // モデルが無い (評価値が null) 場合でも例外にならず、手を返さない
         Table init = EngineTestUtil.initTable();
         EngineResponse res = EngineTestUtil.think(
@@ -170,7 +170,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testExplorerModelMissing() {
+    public void explorerModelMissingTest() {
         // モデルが無い (評価値が null) 場合でも例外にならない
         EngineExplorerMinMax e = new EngineExplorerMinMax(table -> null, new HashSet<>());
         e.maxLevel(2);
@@ -182,7 +182,7 @@ public class EngineSimpleTest {
     // ------------------------------------------------------------------ EngineRecordEval
 
     @Test
-    public void testRecordEval() {
+    public void recordEvalTest() {
         EngineRecordEval e = new EngineRecordEval(EngineTestUtil.HASH_TENSO);
         // null / 空リストでは何もしない
         e.createNow(null);
@@ -217,7 +217,7 @@ public class EngineSimpleTest {
     // ------------------------------------------------------------------ EngineDatabase
 
     @Test
-    public void testDatabase() {
+    public void databaseTest() {
         Table init = EngineTestUtil.initTable();
         Table a = EngineTestUtil.play("+7776FU");
         Table b = EngineTestUtil.play("+2726FU");
@@ -250,7 +250,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testDatabaseGote() {
+    public void databaseGoteTest() {
         Table t = EngineTestUtil.play("+7776FU");
         Table a = EngineTestUtil.play("+7776FU", "-3334FU");
         Table b = EngineTestUtil.play("+7776FU", "-8384FU");
@@ -265,7 +265,7 @@ public class EngineSimpleTest {
     // ------------------------------------------------------------------ EngineDbMove
 
     @Test
-    public void testDbMoveNoData() {
+    public void dbMoveNoDataTest() {
         // DB が取れない場合は fail() の結果のまま
         EngineDbMove e = new EngineDbMove(k -> null);
         EngineResponse res = EngineTestUtil.think(e, EngineTestUtil.request(EngineTestUtil.initTable(), 0, true));
@@ -274,7 +274,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testDbMoveAllData() {
+    public void dbMoveAllDataTest() {
         // 全ての子に DB 値がある
         Table init = EngineTestUtil.initTable();
         EngineDbMove e = new EngineDbMove(k -> new long[]{1, 1});
@@ -288,7 +288,7 @@ public class EngineSimpleTest {
     // ------------------------------------------------------------------ メッセージ類
 
     @Test
-    public void testResponseTe() {
+    public void responseTeTest() {
         Table init = EngineTestUtil.initTable();
         Table next = EngineTestUtil.play("+7776FU");
         assertEquals(TableDefine.LOS, new EngineResponse(0, null, next, null, null, 0.5f).te());
@@ -299,7 +299,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testEngineStatus() {
+    public void engineStatusTest() {
         Engine engine = new EngineManual();
         EngineStatus s = new EngineStatus(engine, true);
         assertSame(engine, s.engine);
@@ -310,7 +310,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testGuiMessage() {
+    public void guiMessageTest() {
         assertEquals(new GUIMessage("a"), new GUIMessage("a"));
         assertNotEquals(new GUIMessage("a"), new GUIMessage("b"));
         assertNotEquals(new GUIMessage("a"), "a");
@@ -318,7 +318,7 @@ public class EngineSimpleTest {
     }
 
     @Test
-    public void testRecords() {
+    public void recordsTest() {
         MessageConnectRequest m = new MessageConnectRequest(
                 "127.0.0.1", 4081, "u", "p", true, false, "g", "+", true, 1, 2, 3, 4);
         assertEquals("127.0.0.1", m.ip());

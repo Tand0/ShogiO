@@ -2,7 +2,7 @@
 
 ## Python 実行環境
 
-- Python は WSL 経由で実行する。Windows 側には python が入っていない。
+- Windows 側にも Python 3.13 があるが、TensorFlow などは WSL の `.venv` にだけ入っているので、Python は WSL 経由で実行する。
 - Python 本体と依存パッケージ（TensorFlow 2.22 など）は、WSL (Ubuntu) の `.venv`（Python 3.14）にだけ入っている。
 - 実行するときは必ず `wsl -e .venv/bin/python <script>` の形にする。
   - pip / pytest / tensorboard も同じく `wsl -e .venv/bin/pip`、`wsl -e .venv/bin/pytest`、`wsl -e .venv/bin/tensorboard` で実行する。
@@ -10,3 +10,10 @@
 - WSL に渡すパスは、相対パスか `/mnt/d/AndroidStudioProjects/ShogiO/...` 形式で書く。
 - Bash ツール（Git Bash）から実行するときは、`/mnt/...` パスが書き換えられないように `MSYS_NO_PATHCONV=1` を前に付ける（settings.json の `env` で設定してあれば不要）。
 - `.venv` の中身は編集しない。
+
+## 対局（YaneMatch など）を回すとき
+
+- 対局を始める前に、Android エミュレータを止める（メモリを空けるため）。
+  - 止めるのはエミュレータ（`adb devices` で `emulator-5554` などと出るもの）だけ。`adb -s emulator-5554 emu kill` で止める。
+  - USB でつないでいる実機（`adb devices` でシリアル番号が出るもの）は止めない。切断や再起動もしない。
+- 対局中は jar（`:tool:jar`、`:tool:copyRuntimeLibs`）を作り直さない。

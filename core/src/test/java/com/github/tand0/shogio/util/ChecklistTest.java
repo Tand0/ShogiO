@@ -8,7 +8,7 @@ public class ChecklistTest {
 
     /** フィールド値が正しく保持される */
     @Test
-    public void testRecordFields() {
+    public void recordFieldsTest() {
         Checklist c = new Checklist(3, 2, true, false);
 
         Assert.assertEquals(3, c.forcedNari());
@@ -19,7 +19,7 @@ public class ChecklistTest {
 
     /** getForcedNari: 手番0（先手）の場合 */
     @Test
-    public void testGetForcedNariSente() {
+    public void getForcedNariSenteTest() {
         Checklist c = new Checklist(3, 0, false, false);
 
         Assert.assertTrue(c.getForcedNari(0, 1));  // y < 3 → true
@@ -30,7 +30,7 @@ public class ChecklistTest {
 
     /** getForcedNari: 手番1（後手）の場合 */
     @Test
-    public void testGetForcedNariGote() {
+    public void getForcedNariGoteTest() {
         Checklist c = new Checklist(3, 0, false, false);
 
         // (8 - 3) = 5 より大きいと強制
@@ -41,7 +41,7 @@ public class ChecklistTest {
 
     /** isTekijin: 敵陣判定（先手） */
     @Test
-    public void testIsTekijinSente() {
+    public void isTekijinSenteTest() {
         Checklist c = new Checklist(3, 0, false, false);
 
         Assert.assertTrue(c.isTekijin(0, 0));
@@ -51,7 +51,7 @@ public class ChecklistTest {
 
     /** sTekijin: 敵陣判定（後手）*/
     @Test
-    public void testIsTekijinGote() {
+    public void isTekijinGoteTest() {
         Checklist c = new Checklist(3, 0, false, false);
 
         Assert.assertFalse(c.isTekijin(1, 5));
@@ -61,7 +61,7 @@ public class ChecklistTest {
 
     /** getUchiKinshi: beatKinshi = 0 の場合は常に false */
     @Test
-    public void testUchiKinshiZero() {
+    public void uchiKinshiZeroTest() {
         Checklist c = new Checklist(3, 0, false, false);
 
         Assert.assertFalse(c.getUchiKinshi(0, 1));
@@ -70,7 +70,7 @@ public class ChecklistTest {
 
     /** getUchiKinshi: 手番0（先手） */
     @Test
-    public void testUchiKinshiSente() {
+    public void uchiKinshiSenteTest() {
         Checklist c = new Checklist(3, 4, false, false);
 
         Assert.assertTrue(c.getUchiKinshi(0, 1));  // y < 4 → true
@@ -80,7 +80,7 @@ public class ChecklistTest {
 
     /** getUchiKinshi: 手番1（後手）*/
     @Test
-    public void testUchiKinshiGote() {
+    public void uchiKinshiGoteTest() {
         Checklist c = new Checklist(3, 4, false, false);
 
         // (8 - 4) = 4 より大きいと禁止
@@ -91,7 +91,7 @@ public class ChecklistTest {
 
     /** narazuOK / narenai のオーバーライド確認 */
     @Test
-    public void testNarazuAndNarenai() {
+    public void narazuAndNarenaiTest() {
         Checklist c = new Checklist(3, 2, true, false);
 
         Assert.assertTrue(c.narazuOK());

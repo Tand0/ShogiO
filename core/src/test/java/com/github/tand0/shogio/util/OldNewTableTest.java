@@ -7,7 +7,7 @@ import org.junit.Test;
 public class OldNewTableTest {
     /** コンストラクタとアクセサのテスト */
     @Test
-    public void testConstructor() {
+    public void constructorTest() {
         Table oldTable = new Table(null, 0);
         Table newTable = new Table(oldTable, Table.changeTeStringToInt("+7776FU"));
         OldNewTable t = new OldNewTable(oldTable, newTable);

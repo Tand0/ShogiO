@@ -39,7 +39,7 @@ public class A004DBSearchTest {
 
     /** 保存先の DB の名前 */
     @Test
-    public void testSearchDbPath() {
+    public void searchDbPathTest() {
         Assert.assertEquals("E:/a/mytable_total_search.db",
                 A004DBSearch.toSearchDbPath("E:/a/mytable_total.db"));
         Assert.assertEquals("/x/y_search.db", A004DBSearch.toSearchDbPath("/x/y"));
@@ -49,7 +49,7 @@ public class A004DBSearchTest {
      * @throws IOException ファイルを作れない場合
      */
     @Test
-    public void testMoveToOld() throws IOException {
+    public void moveToOldTest() throws IOException {
         File dir = java.nio.file.Files.createTempDirectory("moveToOld").toFile();
         File db = new File(dir, "a.db");
         File old = new File(dir, "a.db.old");
@@ -69,7 +69,7 @@ public class A004DBSearchTest {
      * @throws IOException ファイルを作れない場合
      */
     @Test
-    public void testIsStaleTemp() throws IOException {
+    public void isStaleTempTest() throws IOException {
         File temp = File.createTempFile("search", ".db.tmp");
         File source = File.createTempFile("A004DBSearch", ".java");
         File model = File.createTempFile("saved_model", ".pb");
@@ -91,12 +91,43 @@ public class A004DBSearchTest {
         }
     }
 
+    /** 元の DB が新しくなったときは、探索値の DB を作りかけに戻して続きから探索する。
+     * 作りかけの DB は model より新しくなる (探索済みの局面を消さない)
+     * @throws IOException ファイルを作れない場合
+     */
+    @Test
+    public void reopenAsTempTest() throws IOException {
+        File dir = java.nio.file.Files.createTempDirectory("reopen").toFile();
+        File db = new File(dir, "mytable_total_search.db");
+        File temp = MyTimer.tempDbOf(db);
+        File model = new File(dir, "saved_model.pb");
+        File source = new File(dir, "A004DBSearch.java");
+        try {
+            java.nio.file.Files.writeString(db.toPath(), "searched");
+            java.nio.file.Files.writeString(temp.toPath(), "old temp");
+            java.nio.file.Files.writeString(model.toPath(), "m");
+            java.nio.file.Files.writeString(source.toPath(), "s");
+            Assert.assertTrue(db.setLastModified(1_000_000_000_000L));
+            Assert.assertTrue(model.setLastModified(1_000_000_100_000L));  // 探索した後に学習した
+            Assert.assertTrue(source.setLastModified(1_000_000_000_000L));
+            A004DBSearch.reopenAsTemp(db, temp);
+            Assert.assertFalse(db.exists());
+            Assert.assertEquals("searched", java.nio.file.Files.readString(temp.toPath()));
+            Assert.assertFalse(A004DBSearch.isStaleTemp(temp, source, model));  // 続きから探索する
+        } finally {
+            for (File f : new File[] {db, temp, model, source}) {
+                java.nio.file.Files.deleteIfExists(f.toPath());
+            }
+            Assert.assertTrue(dir.delete());
+        }
+    }
+
     /** 探索値を手番側の勝率にする (詰みの ±10 は 0.0 / 1.0 にする) */
     /** ソースが探索値の DB より新しいかの判定
      * @throws IOException ファイルを作れない場合
      */
     @Test
-    public void testIsSourceNewer() throws IOException {
+    public void isSourceNewerTest() throws IOException {
         File db = File.createTempFile("search", ".db");
         File source = File.createTempFile("A004DBSearch", ".java");
         try {
@@ -113,7 +144,7 @@ public class A004DBSearchTest {
     }
 
     @Test
-    public void testSideToMoveRate() {
+    public void sideToMoveRateTest() {
         Table sente = new Table(null, 0);
         Table gote = new Table(sente, Table.changeTeStringToInt("+7776FU"));
         Assert.assertEquals(0.7f, A004DBSearch.toSideToMoveRate(0.7f, sente), 1e-6f);
@@ -125,7 +156,7 @@ public class A004DBSearchTest {
 
     /** 駒をただで取れる局面は、探索値が静的な評価より手番側に良くなる */
     @Test
-    public void testSearchFindsCapture() {
+    public void searchFindsCaptureTest() {
         // 先手の角道に後手の飛車がただで置いてある局面 (先手番)
         Table table = new Table("sfen lnsgkgsnl/9/ppppppppp/9/9/2P6/PP1PPPPPP/1B3r1R1/LNSGKGSNL b - 1");
         float staticRate = A004DBSearch.toSideToMoveRate(MATERIAL.runCompiledModel(table), table);
@@ -137,7 +168,7 @@ public class A004DBSearchTest {
 
     /** DB に入っている形 (TableKey から作った局面) でも探索できる */
     @Test
-    public void testSearchFromKey() {
+    public void searchFromKeyTest() {
         Table init = new Table(null, 0);
         Table fromKey = new TableKey(new TableKey(init).getKey()).createTable();
         EngineExplorerMinMax engine = A004DBSearch.createEngine(MATERIAL, 1, 10, 20000);
@@ -148,7 +179,7 @@ public class A004DBSearchTest {
 
     /** Windows のパスの変換 (Linux のときだけ /mnt/x/ にする) */
     @Test
-    public void testLocalPath() {
+    public void localPathTest() {
         final boolean isLinux = System.getProperty("os.name", "").toLowerCase().contains("linux");
         Assert.assertEquals(isLinux ? "/mnt/e/assets/result/a.db" : "E:/assets/result/a.db",
                 MyPropertiesAccess.toLocalPath("E:/assets/result/a.db"));
@@ -158,13 +189,13 @@ public class A004DBSearchTest {
 
     /** 引数の解析 */
     @Test(expected = IllegalArgumentException.class)
-    public void testUnknownArg() {
+    public void unknownArgTest() {
         new A004DBSearch().parseArgs(new String[] {"foo=1"});
     }
 
     /** 探索する局面は、win と los がどちらも 0 より大きい局面だけ (詰み手順の局面は読まない) */
     @Test
-    public void testSelectTargetSql() throws Exception {
+    public void selectTargetSqlTest() throws Exception {
         try (java.sql.Connection c = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:");
              java.sql.Statement st = c.createStatement()) {
             st.execute(MyTimer.CREATE_TABLE_SQL);
@@ -185,7 +216,7 @@ public class A004DBSearchTest {
 
     /** 手番側がもう詰んでいる (指せる手が無い) 局面は、探索せずに手番側の勝率 0.0 を返す (fail にしない) */
     @Test
-    public void testSearchMated() {
+    public void searchMatedTest() {
         // 後手玉 1一、先手の金 1二 (歩 1三 が守る)。後手番で指せる手が無い
         Table table = new Table("sfen 8k/8G/8P/9/9/9/9/9/K8 w - 1");
         Assert.assertTrue(table.createChild().isEmpty());
@@ -195,7 +226,7 @@ public class A004DBSearchTest {
 
     /** 手番側がすぐ勝てる (相手の玉を取れる) 局面は、探索せずに手番側の勝率 1.0 を返す (fail にしない) */
     @Test
-    public void testSearchWin() {
+    public void searchWinTest() {
         // 先手の飛車 1八 から後手玉 1一 を取れる。先手番
         Table table = new Table("sfen 8k/9/9/9/9/9/9/8R/K8 b - 1");
         EngineExplorerMinMax engine = A004DBSearch.createEngine(MATERIAL, 2, 10, 20000);

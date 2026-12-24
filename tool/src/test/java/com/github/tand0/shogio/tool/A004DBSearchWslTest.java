@@ -17,7 +17,7 @@ public class A004DBSearchWslTest {
 
     /** wsl.exe で run_search.sh に引数をそのまま渡す */
     @Test
-    public void testWslCommand() {
+    public void wslCommandTest() {
         List<String> command = A004DBSearch.buildWslCommand(new String[] {"limit=10", "threads=4"});
         Assert.assertEquals(
                 List.of("wsl.exe", "-e", "bash", "./tool/src/run_search.sh", "limit=10", "threads=4"),
@@ -28,7 +28,7 @@ public class A004DBSearchWslTest {
 
     /** jar を作る Gradle のコマンド */
     @Test
-    public void testGradleCommand() {
+    public void gradleCommandTest() {
         File root = tmp.getRoot();
         Assert.assertEquals(List.of("cmd.exe", "/c", new File(root, "gradlew.bat").getAbsolutePath(),
                         ":tool:copyRuntimeLibs", "-q"),
@@ -37,7 +37,7 @@ public class A004DBSearchWslTest {
 
     /** モデルが無い場合は、jar も作らず WSL も呼ばずに終わる (例外にしない) */
     @Test
-    public void testSkipWithoutModel() throws Exception {
+    public void skipWithoutModelTest() throws Exception {
         File noModel = new File(tmp.getRoot(), "model_saved_model");
         A004DBSearch search = new A004DBSearch();
         search.parseArgs(new String[] {"model=" + noModel.getAbsolutePath()});
@@ -46,7 +46,7 @@ public class A004DBSearchWslTest {
 
     /** run_search.sh がある */
     @Test
-    public void testScriptExists() {
+    public void scriptExistsTest() {
         // テストはモジュール (tool) のフォルダで動く
         File script = new File("src/run_search.sh");
         Assert.assertTrue(script.getAbsolutePath(), script.exists());

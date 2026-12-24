@@ -137,6 +137,8 @@ public class StatusManagerProtocolTest {
     /** 指し手に付ける評価値: 先手が良ければ正。定跡やランダムの手には付けない */
     @Test
     public void evalCommentTest() {
+        assertEquals(",'* 659", comment(EngineExplorerPuct.class, 0.75f));
+        assertEquals(",'* -100000", comment(EngineExplorerPuct.class, EngineExplorerMinMax.MIN_VALUE));
         assertEquals(",'* 0", comment(EngineExplorerMinMax.class, 0.5f));
         assertEquals(",'* 659", comment(EngineExplorerMinMax.class, 0.75f));
         assertEquals(",'* -659", comment(EngineExplorerMinMax.class, 0.25f));
@@ -156,6 +158,24 @@ public class StatusManagerProtocolTest {
      */
     private static String comment(Class<?> cls, float eval) {
         return StatusManager.evalComment(new EngineResponse(1, null, null, cls, null, eval));
+    }
+
+    /** 手動で探索し終えたときに GUI に知らせる文: 指した手が分かる */
+    @Test
+    public void manualResultMessageTest() {
+        final Table start = new Table(null, 0);
+        final Table next = start.createChild().stream().map(t -> t.table)
+                .filter(t -> Table.changeTeIntToString(start.getNewTe(t))
+                        .equals("+7776FU"))
+                .findFirst().orElseThrow();
+        final String message = StatusManager.manualResultMessage("minmax",
+                new EngineResponse(-1, start, next, EngineExplorerMinMax.class, null, 0.5f));
+        assertTrue(message, message.startsWith("manual engine=minmax te="));
+        assertTrue(message, message.endsWith("/+7776FU eval=0.500"));
+        // 指す手が無いときも落ちない
+        final String los = StatusManager.manualResultMessage("minmax",
+                new EngineResponse(-1, null, null, EngineExplorerMinMax.class, null, 0f));
+        assertTrue(los, los.startsWith("manual engine=minmax te="));
     }
 
     /** Time_Unit の読み取り */

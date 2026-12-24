@@ -60,7 +60,7 @@ public class TFLiteManagerLinuxTest {
 
     /** まとめて推論しても 1 局面ずつ推論しても同じ値で、0.0～1.0 に入る */
     @Test
-    public void testBatchMatchesSingle() {
+    public void batchMatchesSingleTest() {
         List<Table> tables = positions();  // MAX_BATCH より多い
         Assert.assertTrue(TFLiteManagerLinux.MAX_BATCH < tables.size());
         Float[] batch = manager.runCompiledModelBatch(tables);
@@ -75,7 +75,7 @@ public class TFLiteManagerLinuxTest {
 
     /** 上下反転して手番を入れ替えた局面は、先手勝率が反対になる (後手番の反転の確認) */
     @Test
-    public void testSideFlip() {
+    public void sideFlipTest() {
         for (Table t : positions().subList(0, 40)) {
             Float a = manager.runCompiledModel(t);
             Float b = manager.runCompiledModel(t.flippingVertical());
@@ -87,7 +87,7 @@ public class TFLiteManagerLinuxTest {
 
     /** 探索エンジンと組み合わせて探索値が出る */
     @Test
-    public void testSearch() {
+    public void searchTest() {
         EngineExplorerMinMax engine = A004DBSearch.createEngine(manager, 2, 10, 20000);
         Float rate = A004DBSearch.searchOne(engine, new Table(null, 0), 0);
         Assert.assertNotNull(rate);
@@ -97,7 +97,7 @@ public class TFLiteManagerLinuxTest {
     /** GPU 版と同じく入力の Tensor を使い回しても、毎回作る場合と同じ値になる
      * (同じ大きさで局面が減ったとき、前回の局面が残っていても結果が変わらないこと) */
     @Test
-    public void testReusedInputMatchesFresh() {
+    public void reusedInputMatchesFreshTest() {
         final String dir = System.getenv("SHOGIO_TEST_SAVEDMODEL");
         final String old = System.getProperty(TFLiteManagerLinux.MERGE_PROPERTY);
         System.setProperty(TFLiteManagerLinux.MERGE_PROPERTY, "true");

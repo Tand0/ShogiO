@@ -1,6 +1,7 @@
 package com.github.tand0.shogio.util;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Assert;
@@ -10,14 +11,14 @@ import org.junit.Test;
 public class AllBitboardTest {
     /** コンストラクタのテスト */
     @Test
-    public void testConstructor() {
+    public void constructorTest() {
         Table table = new Table(null, 0);
         AllBitboard a = new AllBitboard(table);
         Assert.assertNotNull(a);
     }
     /** クリアのテスト */
     @Test
-    public void testClear() {
+    public void clearTest() {
         Table table = new Table(null, 0);
         AllBitboard a = new AllBitboard(table);
         Assert.assertNotNull(a);
@@ -26,7 +27,7 @@ public class AllBitboardTest {
     }
     /** GetBitboard のテスト */
     @Test
-    public void testGetBitboard() {
+    public void getBitboardTest() {
         Table table = new Table(null, 0);
         AllBitboard a = new AllBitboard(table);
         Assert.assertNotNull(a);
@@ -47,7 +48,7 @@ public class AllBitboardTest {
 
     /** get bitのテスト */
     @Test
-    public void testGetBit() {
+    public void getBitTest() {
         Table table = new Table(null, 0);
         AllBitboard a = new AllBitboard(table);
         long[] spaceX = a.getSpaceBitboard();
@@ -62,7 +63,7 @@ public class AllBitboardTest {
 
     /** getEffect のテスト */
     @Test
-    public void testGetEffect() {
+    public void getEffectTest() {
         Table table = new Table(null, 0);
         AllBitboard a = new AllBitboard(table);
         Assert.assertNotNull(a);
@@ -84,7 +85,7 @@ public class AllBitboardTest {
      * 王手の効きを乗せるテスト
      */
     @Test
-    public void testGetEffectOute() {
+    public void getEffectOuteTest() {
         Table table = new Table(null, 0);
         table.moveKoma(TableDefine.pB, 7,7, 2, 2); // 無理やり王手
         table.setSide(0);  // 先手番に戻す
@@ -137,7 +138,7 @@ public class AllBitboardTest {
      * ビットのテスト
      */
     @Test
-    public void testBit() {
+    public void bitTest() {
         long[] target = new long[2];
         int pos;
         //
@@ -172,7 +173,7 @@ public class AllBitboardTest {
      * shiftBit()のテスト
      */
     @Test
-    public void testShiftBit() {
+    public void shiftBitTest() {
         long[] target = new long[2];
         Table table = new Table(null, 0);
         long low = 0b1111111111111111111111111111111111111111111111111111111111111111L;
@@ -267,7 +268,7 @@ public class AllBitboardTest {
      * koma 用のbitboardを取得する
      */
     @Test
-    public void testGetKomaBitboard() {
+    public void getKomaBitboardTest() {
         Table table = new Table(null, 0);
         table.moveKoma(TableDefine.pB,7,7, 8,7);
         table.setSide(0);
@@ -365,7 +366,7 @@ public class AllBitboardTest {
      * koma 用のbitboardを取得する
      */
     @Test
-    public void testGetKomaBitboardEffect() {
+    public void getKomaBitboardEffectTest() {
         Table table = new Table(null, 0);
         AllBitboard a = new AllBitboard(table);
         long[] target;
@@ -587,7 +588,7 @@ public class AllBitboardTest {
 
     /** getBitBoardNext のテスト */
     @Test
-    public void testGetBitBoardNext() {
+    public void getBitBoardNextTest() {
         long[] b = new long[2];
         Assert.assertEquals(81, AllBitboard.getBitBoardNext(b, -1));
         Assert.assertEquals(81, AllBitboard.getBitBoardNext(b, 0));
@@ -622,7 +623,7 @@ public class AllBitboardTest {
 
     /** toString(String, long[]) のテスト */
     @Test
-    public void testToStringPart() {
+    public void toStringPartTest() {
         AllBitboard a = new AllBitboard(new Table(null, 0));
         Assert.assertEquals("", a.toString("key=", null));
         // value[1] は 17 桁、value[0] は 64 桁の2進数で、改行で終わる
@@ -634,7 +635,7 @@ public class AllBitboardTest {
 
     /** toString() のテスト */
     @Test
-    public void testToString() {
+    public void toStringTest() {
         Table table = new Table(null, 0);
         AllBitboard a = new AllBitboard(table);
         // 未生成の bitboard は表示しない
@@ -654,7 +655,7 @@ public class AllBitboardTest {
 
     /** clear() で別の局面にしたら、空白盤も作り直される */
     @Test
-    public void testClearResetsSpace() {
+    public void clearResetsSpaceTest() {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(t1, Table.changeTeStringToInt("+7776FU"));
         AllBitboard a = new AllBitboard(t1);
@@ -669,7 +670,7 @@ public class AllBitboardTest {
 
     /** isAttacked() / isKingAttacked() が全ての効きを作る checkSelfMate() と一致する */
     @Test
-    public void testIsAttackedMatchesCheckSelfMate() {
+    public void isAttackedMatchesCheckSelfMateTest() {
         int checked = 0;
         for (int seed = 0; seed < 500; seed++) {
             Table t = TableTest.randomPosition(seed, 10 + (seed % 120));
@@ -693,7 +694,7 @@ public class AllBitboardTest {
 
     /** clear() で王手のキャッシュも消える */
     @Test
-    public void testClearResetsKingAttacked() {
+    public void clearResetsKingAttackedTest() {
         // 王手が掛かっている局面を探す
         Table t1 = null;
         for (int seed = 0; t1 == null; seed++) {
@@ -712,7 +713,7 @@ public class AllBitboardTest {
 
     /** 走りの効きを、1マスずつ進める素朴な実装と比べる */
     @Test
-    public void testSlidingEffectMatchesNaive() {
+    public void slidingEffectMatchesNaiveTest() {
         final int[][] rook = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
         final int[][] bishop = {{1, -1}, {1, 1}, {-1, -1}, {-1, 1}};
         final int[][] up = {{0, -1}};
@@ -800,7 +801,7 @@ public class AllBitboardTest {
 
     /** ランダムな局面の全てのマスで、isAttacked が素朴な判定と一致する */
     @Test
-    public void testRandomEquivalence() {
+    public void randomEquivalenceTest() {
         int attacked = 0;
         int count = 0;
         for (long seed = 1; seed <= 300; seed++) {
@@ -822,33 +823,33 @@ public class AllBitboardTest {
 
     /** 香の向き、成香、竜の斜め、馬の縦横、桂の向きを確かめる */
     @Test
-    public void testPieces() {
+    public void piecesTest() {
         // 後手の香 5一: 5二～5八 に効く。先手の香 1九: 1八～1一 に効く (後ろには効かない)
         Table t = new Table("sfen 4l3k/9/9/9/9/9/9/9/K7L b - 1");
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 8), 1));
-        assertEquals(false, AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 1), 1));
+        assertFalse(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 1), 1));
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(1, 2), 0));
         // 後手の成香 5一: 金と同じ動きなので 5三には効かない
         t = new Table("sfen 4+l3k/9/9/9/9/9/9/9/K8 b - 1");
-        assertEquals(false, AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 3), 1));
+        assertFalse(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 3), 1));
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 2), 1));
         // 先手の竜 5五: 斜めは隣だけ。先手の馬 5五 (別局面): 縦横は隣だけ
         t = new Table("sfen 8k/9/9/9/4+R4/9/9/9/K8 b - 1");
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(4, 4), 0));
-        assertEquals(false, AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(3, 3), 0));
+        assertFalse(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(3, 3), 0));
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 1), 0));
         t = new Table("sfen 8k/9/9/9/4+B4/9/9/9/K8 b - 1");
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 4), 0));
-        assertEquals(false, AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 3), 0));
+        assertFalse(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(5, 3), 0));
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(1, 1), 0));
         // 先手の桂 5五: 4三と6三に効く。後手の桂 5五: 4七と6七に効く。成桂は跳べない
         t = new Table("sfen 8k/9/9/9/4N4/9/9/9/K8 b - 1");
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(4, 3), 0));
-        assertEquals(false, AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(4, 7), 0));
+        assertFalse(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(4, 7), 0));
         t = new Table("sfen 8k/9/9/9/4n4/9/9/9/K8 b - 1");
         assertTrue(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(6, 7), 1));
         t = new Table("sfen 8k/9/9/9/4+N4/9/9/9/K8 b - 1");
-        assertEquals(false, AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(4, 3), 0));
+        assertFalse(AllBitboard.isAttacked(t, AllBitboardTestUtil.pos(4, 3), 0));
     }
 
     /** テスト用の位置の変換 */
@@ -867,13 +868,13 @@ public class AllBitboardTest {
         }
     }
 
-    /** 高速化の前に記録した testRegression() の値 */
+    /** 高速化の前に記録した regressionTest() の値 */
     private static final String GOLDEN_BITBOARD =
             "eb9c7823a8c437f6a404499dc12b820f06b29d37115494ffc2f1d31e4c716bf4";
 
     /** 高速化の前後で、効き・王手・打ち込みの準備の結果が変わらないことを確かめる */
     @Test
-    public void testRegression() {
+    public void regressionTest() {
         final java.util.List<Table> tables = RegressionHelper.randomTables(40, 120);
         final String actual = RegressionHelper.digest(out -> {
             out.writeInt(tables.size());

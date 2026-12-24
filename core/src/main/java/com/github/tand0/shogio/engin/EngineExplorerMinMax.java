@@ -20,7 +20,7 @@ import java.util.Set;
 
 
 
-/** 探索エンジン */
+/** 探索エンジン (αβ 法の反復深化)。対局では、これを継承した EngineExplorerPuct を使う */
 public class EngineExplorerMinMax extends Engine {
 
     /** 先手詰み評価 */
@@ -33,10 +33,10 @@ public class EngineExplorerMinMax extends Engine {
     private long maxTableFactory = 100000;
 
     /** TensorFlow のインタフェース */
-    private final TensoInterface tensoInterface;
+    final TensoInterface tensoInterface;
 
     /** 想定する指し手 */
-    private MinMaxEvalTable bestMove = null;
+    MinMaxEvalTable bestMove = null;
 
     /** 工場 (評価済みの局面テーブルのキャッシュ) */
     private final HashMap<Table, MinMaxEvalTable> factory = new HashMap<>();
@@ -82,7 +82,7 @@ public class EngineExplorerMinMax extends Engine {
      * 静的評価値は局面だけで決まるので、残しても結果は変わらない。
      * 古く使われていないものから消す (LRU)
      */
-    private final LinkedHashMap<Table, Float> evalCache = new LinkedHashMap<>(1024, 0.75f, true) {
+    final LinkedHashMap<Table, Float> evalCache = new LinkedHashMap<>(1024, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Table, Float> eldest) {
             return maxEvalCache < size();
@@ -179,10 +179,10 @@ public class EngineExplorerMinMax extends Engine {
     private final Set<AbstractTable> topOpBadTeableSet;
 
     /** 探索中に参照するダメなテーブル (createNow のたびに topOpBadTeableSet から作り直す) */
-    private final Set<Table> badTables = new HashSet<>();
+    final Set<Table> badTables = new HashSet<>();
 
     /** ダメなテーブルを読み直す */
-    private void refreshBadTables() {
+    final void refreshBadTables() {
         badTables.clear();
         for (AbstractTable addTable : topOpBadTeableSet) {
             badTables.add(addTable.table);
@@ -214,14 +214,15 @@ public class EngineExplorerMinMax extends Engine {
     /** 静止探索 (駒の取り合い) の最大の深さ */
     public static final int MAX_QUIESCE_DEPTH = 8;
 
-    /** 前の自分の手番から評価値 (勝率) がこれ以上動いたら、考える時間を延長する */
-    static final float EXTEND_SWING = 0.15f;
+    /** 前の自分の手番から評価値 (勝率) がこれ以上動いたら、または深く読んでこれ以上悪くなったら、考える時間を延長する。
+     * 0.07 は互角の付近で約 170 点。0.15 では、やねうら王に負けた対局の悪手の前後 (最大 0.108) でも延長しなかった */
+    static final float EXTEND_SWING = 0.07f;
 
     /** 前の自分の手番の局面 (対局の探索だけ。まだ無ければ null) */
-    private Table lastRoot = null;
+    Table lastRoot = null;
 
     /** 前の自分の手番で読んだ評価値 (先手の勝率) */
-    private float lastEval = 0.5f;
+    float lastEval = 0.5f;
 
     /**
      * 前の自分の手番から評価が大きく動いたか。
@@ -230,10 +231,64 @@ public class EngineExplorerMinMax extends Engine {
      * @param prevRoot 今の対局での、1 つ前の自分の手番の局面 (無ければ null)
      * @return 大きく動いたなら true
      */
-    private boolean isEvalSwing(Table prevRoot) {
+    final boolean isEvalSwing(Table prevRoot) {
         final EngineResponse now = this.getNow();
         return (bestMove != null) && (now != null) && (prevRoot != null) && prevRoot.equals(lastRoot)
                 && (EXTEND_SWING <= Math.abs(Math.clamp(now.eval(), 0f, 1f) - Math.clamp(lastEval, 0f, 1f)));
+    }
+
+    /**
+     * 深く読んだら、1 つ前の深さより評価が大きく悪くなったか。
+     * 残りの手をまだ読み終えていないので、代わりの手を探す時間が要る
+     * @param prevScore 1 つ前の深さの評価値 (まだ無ければ NaN)
+     * @param orNode true: 先手番
+     * @return 大きく悪くなったなら true
+     */
+    private boolean isEvalDrop(float prevScore, boolean orNode) {
+        if ((rootNext == 0) || Float.isNaN(prevScore)) {
+            return false;  // この深さで読み終えた手が無い、または比べる値が無い
+        }
+        final float diff = Math.clamp(prevScore, 0f, 1f) - Math.clamp(iterationBestScore, 0f, 1f);
+        return EXTEND_SWING <= (orNode ? diff : -diff);
+    }
+
+    /** 現在の深さで読むルートの手 (読む順)。時間を延長したときに、続きから読むために残す */
+    private MinMaxEvalTable[] rootOrder = null;
+
+    /** rootOrder のうち、次に読む手の番号 (0 は、現在の深さで読み終えた手が無い) */
+    private int rootNext = 0;
+
+    /** 現在の深さで読み終えたルートの手のうち、幅に数えた手の数 */
+    private int rootQuiet = 0;
+
+    /** 時間を延長したか。延長中は、局面数の上限に達しても読みを捨てて続ける */
+    private boolean extended = false;
+
+    /** 1 手だけで局面数の上限に達して、読み切れずに飛ばしたルートの手があるか */
+    private boolean rootSkipped = false;
+
+    /** 局面数の上限に達したか */
+    private boolean isFactoryFull() {
+        return maxTableFactory() <= factory.size();
+    }
+
+    /**
+     * ルート局面とその子局面だけを残して、ほかの局面を捨てる (局面数の上限に達した後も、読みを続けるため)。
+     * 推論の結果は evalCache に残るので、同じ局面をもう一度読んでも、多くは推論し直さない
+     * @param root ルート局面の評価テーブル
+     */
+    private void releaseFactory(MinMaxEvalTable root) {
+        factory.clear();
+        pendingList.clear();
+        factory.put(root.table, root);
+        if (root.childCache == null) {
+            return;
+        }
+        for (MinMaxEvalTable child : root.childCache) {
+            child.childCache = null;
+            child.ttBest = null;
+            factory.putIfAbsent(child.table, child);
+        }
     }
 
     /** 現在の深さでの最善手 (反復深化の深さごとに作り直す) */
@@ -245,7 +300,9 @@ public class EngineExplorerMinMax extends Engine {
     /** 反復深化で αβ 探索を行い、最善手を指す
      * <ul>
      * <li>時間制限がある場合 (targetTime &gt; 0) は、時間いっぱいまで深くする (上限 MAX_DEPTH)。</li>
-     * <li>前の自分の手番から評価が大きく動いていたら、extendedTargetTime まで 1 回だけ延長する。</li>
+     * <li>前の自分の手番から評価が大きく動いていたら、または深く読んで評価が急落したら、
+     *     extendedTargetTime まで 1 回だけ延長し、まだ読んでいない手を続きから読む。
+     *     局面数の上限に達して止まったときも延長する。</li>
      * <li>時間制限がない場合は maxLevel() の深さまで読む。</li>
      * <li>最善手が maxNoChange() 回の深さ続けて変わらなかったら終了する。</li>
      * </ul>
@@ -288,37 +345,57 @@ public class EngineExplorerMinMax extends Engine {
         final int prevIndex = r.addTableList().size() - 3;  // 1 つ前の自分の手番
         final Table prevRoot = (isMatch && (0 <= prevIndex)) ? r.addTableList().get(prevIndex).table : null;
         final int lastDepth = (0 < this.targetTime()) ? MAX_DEPTH : this.maxLevel();
+        final boolean orNode = table.table.getSide() == 0;
         MinMaxEvalTable prevBest = null;
+        float prevScore = Float.NaN;  // 1 つ前の深さの評価値
+        boolean resume = false;  // true: 同じ深さの続きから読む
+        extended = false;
+        rootSkipped = false;
         for (int depth  = 1; depth <= lastDepth; depth++) {
+            if (!resume) {
+                iterationBest = null;
+                rootNext = 0;
+            }
+            resume = false;
             // 窓は毎回全開にする
             // (浅い読みの値で窓を絞ると、深く読んで悪くなったときに正しい手が選べない)
-            iterationBest = null;
             float eval = alphaBeta(root, r.turn(), depth,
                     EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE,
                     table.table, displayList);
             //
-            // 時間切れでも、評価が大きく動いていたら 1 回だけ延長して、同じ深さを読み直す
-            // (読み終えた局面は置換表に残っているので、続きから読むのに近い)
-            if (isMatch && (realTarget < r.extendedTargetTime())
-                    && this.queueIsEmpty() && this.isInterruptOrTimeout()
-                    && (factory.size() < maxTableFactory()) && isEvalSwing(prevRoot)) {
-                realTarget = r.extendedTargetTime();
-                this.targetTime(searchTarget(realTarget));
-                root.ttBest = bestMove;  // 今の最善手から読み直す
-                notifyExtend(r);
-                depth--;
-                continue;
+            // 時間切れや局面数の上限で止まっても、評価が大きく動いていたら 1 回だけ延長して、同じ深さの続きを読む
+            if (isMatch && !extended && (realTarget < r.extendedTargetTime())
+                    && this.queueIsEmpty() && this.isAborted()) {
+                final boolean drop = isEvalDrop(prevScore, orNode);
+                if (drop || isEvalSwing(prevRoot)) {
+                    extended = true;
+                    realTarget = r.extendedTargetTime();
+                    this.targetTime(searchTarget(realTarget));
+                    if (isFactoryFull()) {
+                        releaseFactory(root);
+                    }
+                    if (0 < rootNext) {
+                        resume = true;  // 読み終えた手は読み直さない
+                    } else {
+                        root.ttBest = bestMove;  // 今の最善手から読み直す
+                    }
+                    notifyExtend(r, drop ? prevScore : lastEval);
+                    depth--;
+                    continue;
+                }
             }
             //
             // 最後に走らせることで必ず１回は回す
             if (this.isInterruptOrTimeout()  // 時間切れ・割り込み (途中の深さの結果は setNow 済み)
-                    || (maxTableFactory() <= factory.size())  // これ以上深く読めない
+                    || isFactoryFull()  // これ以上深く読めない
+                    || rootSkipped  // 1 手だけで上限に達するので、これ以上深く読めない
                     || (eval <= EngineExplorerMinMax.MIN_VALUE)  // 詰みが見つかった
                     || (EngineExplorerMinMax.MAX_VALUE <= eval)) {
                 break;
             }
             nowNoChange = (bestMove == prevBest) ? (nowNoChange + 1) : 0;
             prevBest = bestMove;
+            prevScore = (iterationBest != null) ? iterationBestScore : Float.NaN;
             if (maxNoChange() <= nowNoChange) {
                 break;  // 最善手が変わらなくなった
             }
@@ -326,7 +403,7 @@ public class EngineExplorerMinMax extends Engine {
         //
         // 選んだ手を指すと相手に詰みがあるなら、詰まされない手に替える
         if (0 < realTarget) {
-            this.targetTime(realTarget);
+            this.targetTime(mateCheckTarget(realTarget, r.extendedTargetTime(), System.currentTimeMillis()));
             avoidMatedMove(root, r.turn(), table.table, displayList);
         }
         //
@@ -346,18 +423,19 @@ public class EngineExplorerMinMax extends Engine {
      * @param realTarget 思考を終える時刻
      * @return 読みを終える時刻
      */
-    private static long searchTarget(long realTarget) {
+    static long searchTarget(long realTarget) {
         final long rest = realTarget - System.currentTimeMillis();
         return realTarget - Math.clamp((long) (rest * MATE_CHECK_RATIO), 0, MATE_CHECK_MAX_MS);
     }
 
     /** 考える時間を延長したことを GUI に知らせる
      * @param r 将棋エンジンへの要求
+     * @param before 大きく動く前の評価値
      */
-    private void notifyExtend(EngineRequest r) {
+    final void notifyExtend(EngineRequest r, float before) {
         try {
             r.forResult().send(new GUIMessage(String.format(Locale.ROOT,
-                    "extend time: %.3f -> %.3f", lastEval, this.getNow().eval())));
+                    "extend time: %.3f -> %.3f", before, this.getNow().eval())));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -370,10 +448,25 @@ public class EngineExplorerMinMax extends Engine {
     private static final long MATE_CHECK_MAX_MS = 3000;
 
     /** 相手の詰みを確認する候補の手の数 (最善手を含む) */
-    private static final int MATE_CHECK_MOVES = 5;
+    static final int MATE_CHECK_MOVES = 5;
 
     /** 相手の詰みの確認で、1 手あたりに読む最大局面数 */
-    private static final int MATE_CHECK_MAX_TABLE = 50_000;
+    static final int MATE_CHECK_MAX_TABLE = 50_000;
+
+    /** 相手の詰みの確認に、最低限使う時間 (ミリ秒)。延長してよい時刻までなら、読みの時間が短くてもこれだけは確かめる */
+    static final long MATE_CHECK_MIN_MS = 1500;
+
+    /**
+     * 相手の詰みの確認を終える時刻。
+     * 読みを終えた時点で残りが MATE_CHECK_MIN_MS より短ければ、延長してよい時刻 (extendedTarget) までは延ばす
+     * @param realTarget 思考を終える時刻
+     * @param extendedTarget 延長してよい時刻 (延長しない場合は realTarget と同じ)
+     * @param nowMs 今の時刻 (ミリ秒)
+     * @return 確認を終える時刻
+     */
+    static long mateCheckTarget(long realTarget, long extendedTarget, long nowMs) {
+        return Math.max(realTarget, Math.min(extendedTarget, nowMs + MATE_CHECK_MIN_MS));
+    }
 
     /** 相手の詰みの確認に使う詰み探索 (時間切れや割り込みでやめる) */
     private final EnginePnDnImpl mateChecker = new EnginePnDnImpl() {
@@ -418,11 +511,25 @@ public class EngineExplorerMinMax extends Engine {
             return;  // 最善手のままで良い、または全部詰まされる
         }
         bestMove = chosen;
-        if (displayList != null) {
-            displayList.add(chosen);
-        }
+        changeDisplayList(displayList, chosen);
         this.setNow(new EngineResponse(
                 turn, rootTable, chosen.table, EngineExplorerMinMax.class, displayList, chosen.eval));
+    }
+
+    /** ディスプレイリストの末尾に追加する。同じ局面が既にあれば、古い方を消す (末尾が最後に選んだ手になる)。
+     * MinMaxEvalTable.equals() は評価値が同じなら違う手でも true になるので、contains() は使わず局面だけで比べる。
+     * 先頭は指す前の局面なので消さない
+     * @param displayList GUIでの表示用リスト (表示しない場合は null)
+     * @param target 追加するもの (null なら何もしない)
+     */
+    public static void changeDisplayList(List<AbstractTable> displayList, AbstractTable target) {
+        if ((displayList == null) || (target == null)) {
+            return;
+        }
+        if (!displayList.isEmpty()) {
+            displayList.subList(1, displayList.size()).removeIf(x -> x.table.equals(target.table));
+        }
+        displayList.add(target);
     }
 
     /**
@@ -433,6 +540,13 @@ public class EngineExplorerMinMax extends Engine {
      */
     MinMaxEvalTable chooseNotMated(List<MinMaxEvalTable> candidates) {
         for (MinMaxEvalTable c : candidates) {
+            final Boolean known = knownMate(c.table);
+            if (known != null) {
+                if (!known) {
+                    return c;  // ほかの係がもう確かめていて、相手の詰みは無かった
+                }
+                continue;  // ほかの係が、相手の詰みを見つけていた: 次の候補へ
+            }
             if (this.isInterruptOrTimeout()) {
                 return c;  // 時間切れ: 確かめられない
             }
@@ -445,6 +559,15 @@ public class EngineExplorerMinMax extends Engine {
         return null;
     }
 
+    /**
+     * 指した後の局面で相手に詰みがあるかを、ほかの係 (詰み確認係など) がもう確かめていれば、その結果を返す
+     * @param afterMove 指した後の局面 (相手の手番)
+     * @return true: 相手に詰みがある、false: MATE_CHECK_MAX_TABLE 局面以上読んで詰みが無かった、null: 分からない
+     */
+    Boolean knownMate(Table afterMove) {
+        return null;
+    }
+
     /** 駒を、少し前にいたマスへ戻す手 (同じ駒の往復) の罰点 (勝率で 3%) */
     static final float UNDO_PENALTY = 0.03f;
 
@@ -452,7 +575,7 @@ public class EngineExplorerMinMax extends Engine {
     static final int UNDO_WINDOW = 8;
 
     /** 往復の判定に使う、自分の手番だった局面 (2 手前、4 手前、…、UNDO_WINDOW 手分) */
-    private List<Table> pastMyTables = List.of();
+    List<Table> pastMyTables = List.of();
 
     /**
      * 対局の履歴から、自分の手番だった局面を新しい順に取り出す (2 手前から UNDO_WINDOW 手分)
@@ -559,7 +682,7 @@ public class EngineExplorerMinMax extends Engine {
             }
             return q;
         }
-        if (maxTableFactory() <= factory.size()) {  // サイズ制限
+        if (isFactoryFull()) {  // サイズ制限
             return table.staticEval;
         }
         //
@@ -600,7 +723,25 @@ public class EngineExplorerMinMax extends Engine {
         float value = lowValue;
         MinMaxEvalTable best = null;
         int quietNum = 0;
-        for (MinMaxEvalTable forTable : minMaxList) {
+        int first = 0;
+        if (isFirst != null) {
+            if (0 < rootNext) {  // 時間を延長した: 同じ深さの、まだ読んでいない手から続ける
+                minMaxList = rootOrder;
+                first = rootNext;
+                quietNum = rootQuiet;
+                best = iterationBest;
+                value = iterationBestScore;
+                if (orNode) {
+                    alpha = Math.max(alpha, value);
+                } else {
+                    beta = Math.min(beta, value);
+                }
+            } else {
+                rootOrder = minMaxList;
+            }
+        }
+        for (int i = first; i < minMaxList.length; i++) {
+            final MinMaxEvalTable forTable = minMaxList[i];
             // 幅チェック: 駒を取る手と王手は幅に関係なく必ず読む
             if (!isTactical(table.table, forTable.table)) {
                 quietNum++;
@@ -611,6 +752,19 @@ public class EngineExplorerMinMax extends Engine {
             float score = alphaBeta(
                     forTable, baseLevel + 1, depth - 1,
                     alpha, beta, null, displayList);
+            if ((isFirst != null) && extended && isFactoryFull() && !this.isInterruptOrTimeout()) {
+                // 延長中に局面数の上限に達した: ほかの手の読みを捨てて、この手を読み直す
+                releaseFactory(table);
+                score = alphaBeta(
+                        forTable, baseLevel + 1, depth - 1,
+                        alpha, beta, null, displayList);
+                if (isFactoryFull() && !this.isInterruptOrTimeout() && (0 < rootNext)) {
+                    // この手だけで上限に達する: 読み切れないので飛ばして、次の手を読む
+                    releaseFactory(table);
+                    rootSkipped = true;
+                    continue;
+                }
+            }
             if (isFirst != null) {
                 score = penalizeUndo(table.table, forTable.table, score, orNode);  // 駒の往復は少し悪く見る
             }
@@ -624,6 +778,10 @@ public class EngineExplorerMinMax extends Engine {
             }
             forTable.eval = score;  // 次の深さで良い手から読むための並び替え用
             checkNoChange(forTable, score, baseLevel, isFirst, orNode, displayList);
+            if (isFirst != null) {
+                rootNext = i + 1;
+                rootQuiet = quietNum;
+            }
             if (orNode ? (value < score) : (score < value)) {
                 best = forTable;
             }
@@ -679,7 +837,7 @@ public class EngineExplorerMinMax extends Engine {
     protected float quiesce(MinMaxEvalTable table, int baseLevel, float alpha, float beta, int qDepth) {
         final float standPat = table.staticEval;  // 何も取らない場合の評価値
         if ((qDepth <= 0)
-                || (maxTableFactory() <= factory.size())
+                || isFactoryFull()
                 || this.isInterruptOrTimeout()) {
             return standPat;
         }
@@ -732,7 +890,7 @@ public class EngineExplorerMinMax extends Engine {
      * @return true: 打ち切る
      */
     private boolean isAborted() {
-        return this.isInterruptOrTimeout() || (maxTableFactory() <= factory.size());
+        return this.isInterruptOrTimeout() || isFactoryFull();
     }
 
     /**
@@ -774,9 +932,7 @@ public class EngineExplorerMinMax extends Engine {
             iterationBestScore = score;
             bestMove = forTable; // best moveを差し替える
             //
-            if (displayList != null) {
-                displayList.add(bestMove);  // 選ばれた候補を順番に乗せる
-            }
+            changeDisplayList(displayList, bestMove);
             //
             // 候補として途中結果を入れておく
             this.setNow(new EngineResponse(
@@ -850,7 +1006,7 @@ public class EngineExplorerMinMax extends Engine {
     }
 
     /** 先読みで使う、結果を受け取らない SendListener */
-    private static final SendListener NOP_LISTENER = x -> { };
+    static final SendListener NOP_LISTENER = x -> { };
 
     /**
      * 相手の手番の間に読む (先読み)。

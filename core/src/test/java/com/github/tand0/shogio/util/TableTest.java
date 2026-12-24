@@ -3,6 +3,7 @@ package com.github.tand0.shogio.util;
 import static com.github.tand0.shogio.util.TableDefine.*;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Assert;
@@ -30,10 +31,10 @@ public class TableTest {
     }
 
     /**
-     * testEqualsTableOnly のテスト
+     * equalsTableOnlyTest のテスト
      */
     @Test
-    public void testEqualsTableOnly() {
+    public void equalsTableOnlyTest() {
         Table table = new Table(null, 0);
         //
         // おなじなのだから同じになる
@@ -63,7 +64,7 @@ public class TableTest {
      * @throws IOException exception
      */
     @Test
-    public void testRunFileDbStream() throws IOException {
+    public void runFileDbStreamTest() throws IOException {
         String baseString = """
 sfen l4g1nl/1r1sg1k2/p3sp1p1/2p1p1p1p/1p1R5/2P1PP1PP/PPN3P2/1b2G1SK1/L4G1NL b BN2Ps 41
 B*6f 5c4d 0 0 10
@@ -84,7 +85,7 @@ N*4e 8h7g+ 0 0 2
      * ｘ軸が反転している場合は、飛車角が反転するので検知できる
      */
     @Test
-    public void testP18() {
+    public void p18Test() {
         String sfen = "sfen lnsgkgsnl/1r5b1/9/9/9/9/9/1B5R1/LNSGKGSNL b 18P";
         Table table = new Table(sfen); // sfenで初期盤面を再現
         Assert.assertEquals(18, table.getTegoma(pP, 0));
@@ -139,7 +140,7 @@ N*4e 8h7g+ 0 0 2
     /** 移動のテスト。飛車先の歩を前進させて２枚の歩を取る
       */
     @Test
-    public void baseMove() {
+    public void baseMoveTest() {
         Table only = new Table(null, 0);
         int csa = Table.changeTeStringToInt("+2726FU");
         int usi = only.changeUsiTeToInt("2g2f");
@@ -485,7 +486,7 @@ N*4e 8h7g+ 0 0 2
      * @throws IOException IO Exception
      */
     @Test
-    public void testMate() throws IOException {
+    public void mateTest() throws IOException {
         File dir = new File(".").getAbsoluteFile();
         File file = new File(dir, "src/test/assets/mate_engine/test_07_tume.csa");
         Table table = getTableFromFile(file);
@@ -636,7 +637,7 @@ N*4e 8h7g+ 0 0 2
      * 手番の設定が反映されるか？
      */
     @Test
-    public void testTurnSetAndGet() {
+    public void turnSetAndGetTest() {
         Table table = new Table(null, 0);
         table.setSide(0);
         Assert.assertEquals(0, table.getSide());
@@ -649,7 +650,7 @@ N*4e 8h7g+ 0 0 2
      * コマの設定が反映されるか？
      */
     @Test
-    public void testSetKomaAndGetKoma() {
+    public void setKomaAndGetKomaTest() {
         Table table = new Table(null, 0);
 
         byte koma = pP; // 歩
@@ -662,7 +663,7 @@ N*4e 8h7g+ 0 0 2
      * クローンが生成できるか？
      */
     @Test
-    public void testCloneCreatesIndependentCopy() {
+    public void cloneCreatesIndependentCopyTest() {
         Table table = new Table(null, 0);
         table.setKoma(pP, 1 + B_MAX);
 
@@ -680,7 +681,7 @@ N*4e 8h7g+ 0 0 2
      * equals() のテスト
      */
     @Test
-    public void testEquals() {
+    public void equalsTest() {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(null, 0);
 
@@ -697,7 +698,7 @@ N*4e 8h7g+ 0 0 2
      * sfen の動作確認
      */
     @Test
-    public void testSfenConstructorBasic() {
+    public void sfenConstructorBasicTest() {
         String sfen = "sfen lnsgk1snl/1r4gb1/p1ppppppp/9/1p5P1/2P6/PP1PPPP1P/1B5R1/LNSGKGSNL b - 1";
         Table table = new Table(sfen);
 
@@ -711,7 +712,7 @@ N*4e 8h7g+ 0 0 2
 
     /** compareTo のテスト */
     @Test
-    public void testCompareTo() {
+    public void compareToTest() {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(null, 0);
         Assert.assertEquals(0,t1.compareTo(t2));
@@ -727,7 +728,7 @@ N*4e 8h7g+ 0 0 2
      * 入玉勝ちチェック
      */
     @Test
-    public void testIsKingWin() {
+    public void isKingWinTest() {
         Table t1 = new Table(null, 0);
         AllBitboard all = new AllBitboard(t1);
         Assert.assertEquals(0, t1.isKingWin(t1.getSide(), all));
@@ -764,7 +765,7 @@ N*4e 8h7g+ 0 0 2
 
     /** 24 点法: 先手も後手も 24 ～ 30 点は %HIKIWAKE、31 点以上は %KACHI。引き分けは後手の勝ちとして扱う */
     @Test
-    public void testDeclaration() {
+    public void declarationTest() {
         final int[] points = {23, 24, 30, 31};
         final String[] declarations = {null, "%HIKIWAKE", "%HIKIWAKE", "%KACHI"};
         final int[][] wins = {{0, -1, -1, 1}, {0, 1, 1, 1}};
@@ -791,7 +792,7 @@ N*4e 8h7g+ 0 0 2
     /** コマ設定のテスト
      */
     @Test
-    public void testSetKoma() {
+    public void setKomaTest() {
         //
         byte[] keys = {
                 pK,
@@ -843,7 +844,7 @@ N*4e 8h7g+ 0 0 2
     /** コマ設定のテスト
      */
     @Test
-    public void testGetOut() {
+    public void getOutTest() {
         //
         for (int side = 0; side <= 1 ; side++) {
             Table table = Table.createNullTable();
@@ -871,7 +872,7 @@ N*4e 8h7g+ 0 0 2
     /** ビットボードのテスト
      */
     @Test
-    public void testBitboard() {
+    public void bitboardTest() {
         Table table = new Table(null, 0);
         long[] bitBoard = new long[2];
         table.getBitboardWhite(bitBoard);
@@ -885,7 +886,7 @@ N*4e 8h7g+ 0 0 2
     /** 手ごまのテスト
      */
     @Test
-    public void testTegoma() {
+    public void tegomaTest() {
         Table table = new Table(null, 0);
         for (int i = 0; i <= 2; i++) {
             for (int side = 0; side <= 1; side++) {
@@ -914,7 +915,7 @@ N*4e 8h7g+ 0 0 2
      * ハッシュのイコールがちゃんと動くか？
      */
     @Test
-    public void testHashEquals() {
+    public void hashEqualsTest() {
         Table table = new Table(null, 0);
         List<AbstractTable> tableList1 = table.createChild();
         List<AbstractTable> tableList2 = table.createChild();
@@ -933,7 +934,7 @@ N*4e 8h7g+ 0 0 2
      * 打ち込みテスト
      */
     @Test
-    public void testBeat() {
+    public void beatTest() {
         Table table = new Table(null, 0);
         table.setTegoma(pP, 0,1);
         table.setTegoma(pP, 1,1);
@@ -984,7 +985,7 @@ N*4e 8h7g+ 0 0 2
     }
 
     @Test
-    public void testFu18() {
+    public void fu18Test() {
         Table table = new Table(null,0);
         table.setTegoma(pP, 0, 18);
         Assert.assertEquals(18, table.getTegoma(pP, 0));
@@ -1022,7 +1023,7 @@ N*4e 8h7g+ 0 0 2
     }
 
     @Test
-    public void testIterateTegoma() {
+    public void iterateTegomaTest() {
         Table table = new Table(null,0);
         Assert.assertEquals(pK, table.iterateTegoma(pNull, 0));
         Assert.assertEquals(pK, table.iterateTegoma(pNull, 1));
@@ -1089,7 +1090,7 @@ N*4e 8h7g+ 0 0 2
 
     /** 新しい局面から新しい手を得る */
     @Test
-    public void testGetNewTe() {
+    public void getNewTeTest() {
         int te;
         Table oldTable = new Table(null, 0);
         te = oldTable.getNewTe(oldTable);
@@ -1138,7 +1139,7 @@ N*4e 8h7g+ 0 0 2
 
     /** 王手回避で歩が最奥段に入るときは必ず成る */
     @Test
-    public void testOuteFuMustPromote() {
+    public void outeFuMustPromoteTest() {
         // 後手玉 8七, 後手歩 9八, 先手桂 9九 (8七の玉に王手), 先手玉 5九, 後手番
         Table table = new Table("sfen 9/9/9/9/9/9/1k7/p8/N3K4 w - 1");
         List<String> moves = table.createChild().stream()
@@ -1150,7 +1151,7 @@ N*4e 8h7g+ 0 0 2
 
     /** 王手回避で銀が敵陣に入るときは成り・成らずの両方を生成する */
     @Test
-    public void testOuteGinBothPromote() {
+    public void outeGinBothPromoteTest() {
         // 後手玉 8七, 後手銀 8八, 先手桂 9九 (8七の玉に王手), 先手玉 5九, 後手番
         Table table = new Table("sfen 9/9/9/9/9/9/1k7/1s7/N3K4 w - 1");
         List<String> moves = table.createChild().stream()
@@ -1203,7 +1204,7 @@ N*4e 8h7g+ 0 0 2
     }
 
     @Test
-    public void testPerftInit() {
+    public void perftInitTest() {
         Table init = new Table(null, 0);
         assertEquals(30, perft(init, 1)[0]);
         assertEquals(900, perft(init, 2)[0]);
@@ -1257,7 +1258,7 @@ N*4e 8h7g+ 0 0 2
     };
 
     @Test
-    public void testPerftRandom() {
+    public void perftRandomTest() {
         for (long[] exp : PERFT2) {
             long seed = exp[0];
             long[] p = perft(randomPosition(seed, (int) (10 + seed * 4)), 2);
@@ -1297,7 +1298,7 @@ N*4e 8h7g+ 0 0 2
      * 王手の局面を多く通るように、王手を掛ける手を選びやすくしている
      */
     @Test
-    public void testCreateChildSameAsIterate() {
+    public void createChildSameAsIterateTest() {
         int checked = 0;
         int oute = 0;
         for (long seed = 1; seed <= 80; seed++) {
@@ -1311,7 +1312,7 @@ N*4e 8h7g+ 0 0 2
                     oute++;
                 }
                 List<AbstractTable> c = t.createChild();
-                if (c.isEmpty() || c.get(0).table.equals(t)) {
+                if (c.isEmpty() || c.getFirst().table.equals(t)) {
                     break; // 詰み、または勝ち
                 }
                 Table next = c.get(rand.nextInt(c.size())).table;
@@ -1334,7 +1335,7 @@ N*4e 8h7g+ 0 0 2
      * (iterate() は玉が逃げた先のマスを覚えたままにして、この手を取りこぼしていた)
      */
     @Test
-    public void testOuteBlockAfterKingMoves() {
+    public void outeBlockAfterKingMovesTest() {
         Table t = randomPosition(32, 10 + 32 * 4);
         assertTrue(new AllBitboard(t).isKingAttacked(t.getSide()));
         assertEquals(createChildMoves(t), iterateMoves(t));
@@ -1343,7 +1344,7 @@ N*4e 8h7g+ 0 0 2
 
     /** 生成された子局面で、指した側の玉に王手が掛かっていないこと (全利き計算で確認) */
     @Test
-    public void testNoSelfCheck() {
+    public void noSelfCheckTest() {
         for (long seed = 1; seed <= 200; seed++) {
             Table t = randomPosition(seed, (int) (seed % 150));
             int side = t.getSide();
@@ -1362,7 +1363,7 @@ N*4e 8h7g+ 0 0 2
      * 王手の掛かっていない局面から、玉以外の自コマを1枚取り除いて比較する。
      */
     @Test
-    public void testDiscoveredCheckEquivalence() {
+    public void discoveredCheckEquivalenceTest() {
         int compared = 0;
         int discovered = 0;
         for (long seed = 1; seed <= 300; seed++) {
@@ -1398,12 +1399,12 @@ N*4e 8h7g+ 0 0 2
 
     /** 打ち歩詰めになる歩打ちは生成しない */
     @Test
-    public void testNoFuMateDrop() {
+    public void noFuMateDropTest() {
         // 後手玉 1一, 後手桂 2一, 後手香 2二 (玉の逃げ道なし), 先手香 1三 (1二に利く), 先手玉 5九, 先手の持ち駒 歩
         Table t = new Table("sfen 7nk/7l1/8L/9/9/9/9/9/4K4 b P 1");
         for (AbstractTable c : t.createChild()) {
             String te = Table.changeTeIntToString(t.getNewTe(c.table));
-            assertFalse("打ち歩詰め " + te, "+0012FU".equals(te));
+            assertNotEquals("打ち歩詰め " + te, "+0012FU", te);
         }
         // 玉の頭に打っても詰みでなければ打てる (香を外して 1二 の歩を玉で取れるようにする)
         Table t2 = new Table("sfen 7nk/7l1/9/9/9/9/9/9/4K4 b P 1");
@@ -1416,7 +1417,7 @@ N*4e 8h7g+ 0 0 2
 
     /** 合法手が複数ある場合に、指す前と同じ局面 (勝ち宣言) が混ざらない */
     @Test
-    public void testNoSameTableChild() {
+    public void noSameTableChildTest() {
         for (long seed = 1; seed <= 300; seed++) {
             Table t = randomPosition(seed, (int) (seed % 150));
             List<AbstractTable> children = t.createChild();
@@ -1424,7 +1425,7 @@ N*4e 8h7g+ 0 0 2
                 continue;
             }
             for (AbstractTable c : children) {
-                assertFalse("seed=" + seed + "\n" + t, c.table.equals(t));
+                assertNotEquals("seed=" + seed + "\n" + t, c.table, t);
             }
         }
     }
@@ -1457,7 +1458,7 @@ N*4e 8h7g+ 0 0 2
 
     /** createChild に 5二歩打ちが含まれる (打ち歩詰めではないので合法手) */
     @Test
-    public void testDropIsLegal() {
+    public void dropIsLegalTest() {
         Table before = new Table(SFEN);
         Table expected = dropPawn();
         boolean found = false;
@@ -1472,7 +1473,7 @@ N*4e 8h7g+ 0 0 2
 
     /** 歩を打った後の局面の undo を渡せば、打ち歩詰めではないと判定される (正しい使い方) */
     @Test
-    public void testCheckFuMateWithAfterUndo() {
+    public void checkFuMateWithAfterUndoTest() {
         Table after = dropPawn();
         long[] undo = after.createUndo();
         assertFalse(after.checkFuMate(undo, new AllBitboard(after)));
@@ -1482,14 +1483,14 @@ N*4e 8h7g+ 0 0 2
 
     /** 入力を -3333FU,T12 としたとき、12秒になる */
     @Test
-    public void testChangeTeStringToTime() {
+    public void changeTeStringToTimeTest() {
         Assert.assertEquals(
                 12, Table.changeTeStringToTime("-3333FU,T12"));
     }
 
     /** 手の変更が正しく行えたか？ */
     @Test
-    public void testChangeTe() {
+    public void changeTeTest() {
         int te = Table.changeTeToInt(TableDefine.pP, 1, 2, 3, 4);
         Assert.assertEquals(TableDefine.pP,Table.changeTeToKoma(te));
         Assert.assertEquals(1,Table.changeTeToOldX(te));
@@ -1498,7 +1499,7 @@ N*4e 8h7g+ 0 0 2
         Assert.assertEquals(4,Table.changeTeToNewY(te));
     }
 
-    /** 高速化の前に記録した testRegression() の値 */
+    /** 高速化の前に記録した regressionTest() の値 */
     private static final String GOLDEN_TABLE =
             "4c4a7922a31a222ab24d9bf48fcf6c0387b09809546e1cdf22c39fe3b5c77825";
 
@@ -1507,7 +1508,7 @@ N*4e 8h7g+ 0 0 2
      * (乱数の種を固定した対局の局面で、高速化の前の実装で記録した値と比べる)
      */
     @Test
-    public void testRegression() {
+    public void regressionTest() {
         final List<Table> tables = RegressionHelper.randomTables(40, 120);
         final String actual = RegressionHelper.digest(out -> {
             out.writeInt(tables.size());

@@ -34,7 +34,7 @@ public class A005DBWriteShuffleTest {
 
     /** 作業ファイルの数は、1 ファイルが RECORDS_PER_FILE 行くらいになる数 */
     @Test
-    public void testShardCount() {
+    public void shardCountTest() {
         Assert.assertEquals(1, A005DBWrite.toShardCount(0));
         Assert.assertEquals(1, A005DBWrite.toShardCount(1));
         Assert.assertEquals(1, A005DBWrite.toShardCount(A005DBWrite.RECORDS_PER_FILE));
@@ -44,7 +44,7 @@ public class A005DBWriteShuffleTest {
 
     /** 前に止まったときの作業ファイルが残っていても消してから始め、終わったら作業フォルダを消す */
     @Test
-    public void testShuffleDir() throws IOException {
+    public void shuffleDirTest() throws IOException {
         Path dir = tmp.getRoot().toPath().resolve("bin_x" + A005DBWrite.SHUFFLE_DIR_SUFFIX);
         Files.createDirectories(dir);
         Files.writeString(A005DBWrite.shardPath(dir, 3), "old");
@@ -58,7 +58,7 @@ public class A005DBWriteShuffleTest {
 
     /** DB の全ての局面が、学習用か推定用のどちらかに 1 回ずつ書き出される */
     @Test
-    public void testRunWritesAllRows() throws Exception {
+    public void runWritesAllRowsTest() throws Exception {
         // 初期局面から 2 手先までの局面 (先手番の局面だけ)
         Set<TableKey> keys = new LinkedHashSet<>();
         Table init = new Table(null, 0);

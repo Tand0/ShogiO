@@ -319,6 +319,24 @@ public class A004DBSearch extends MyTimer {
         return old;
     }
 
+    /** できあがった探索値の DB を、作りかけの DB に戻す (続きから探索して、足された局面だけを探索するため)。
+     * 前の作りかけの DB は消す。
+     * 作りかけの DB は model より古いと消されてしまう ({@link #isStaleTemp}) ので、日付を今にする
+     * (探索済みの局面は、探索したときの model の値のまま使う。今の model で探索し直すときは B000All を使う)
+     * @param searchDb できあがった探索値の DB
+     * @param tempDb 作りかけの DB
+     * @throws IOException 名前を変えられない場合
+     */
+    static void reopenAsTemp(File searchDb, File tempDb) throws IOException {
+        deleteTempDb(tempDb);
+        if (!searchDb.renameTo(tempDb)) {
+            throw new IOException("名前を変えられません: " + searchDb + " -> " + tempDb);
+        }
+        if (!tempDb.setLastModified(System.currentTimeMillis())) {
+            throw new IOException("日付を変えられません: " + tempDb);
+        }
+    }
+
     /** SavedModel の本体のファイル (更新時刻で model が新しくなったかを見る)
      * @param modelDir SavedModel のフォルダ
      * @return saved_model.pb
@@ -433,7 +451,20 @@ public class A004DBSearch extends MyTimer {
         final File tempDbFile = tempDbOf(searchDbFile);
         final String modelDir = (model != null) ? MyPropertiesAccess.toLocalPath(model)
                 : TFLiteManagerLinux.defaultModelDir();
-        if (searchDbFile.exists()) {
+        if ((modelDir == null) || !savedModelFile(modelDir).exists()) {
+            // app.model.kind で新しい種類の model を選んだ直後は、まだ学習していないので model が無い。
+            // 探索せずに進み、今ある探索値の DB (前の model で探索したもの) をそのまま使う
+            // (A006 で学習した後に B000All を動かすと、新しい model で探索し直す)
+            System.out.println("skip db=" + searchDb + " : model がまだありません (先に学習します): " + modelDir);
+            return;
+        }
+        if (searchDbFile.exists() && !isSourceNewer(searchDbFile, new File(SOURCE_FILE))
+                && isSourceNewer(searchDbFile, new File(sourceDb))) {
+            // 元の DB (棋譜を足して作り直した total) の方が新しい: 探索済みの局面は残し、足された局面だけを探索する
+            reopenAsTemp(searchDbFile, tempDbFile);
+            System.out.println(sourceDb + " が " + searchDb + " より新しいので、足された局面を探索します"
+                    + " (探索済みの局面はそのまま使います)");
+        } else if (searchDbFile.exists()) {
             if (!isSourceNewer(searchDbFile, new File(SOURCE_FILE))) {
                 System.out.println("skip db=" + searchDb
                         + " : 新しい model で探索し直すときは B000All を使ってね!");

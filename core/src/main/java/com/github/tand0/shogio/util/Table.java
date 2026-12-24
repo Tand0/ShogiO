@@ -15,6 +15,7 @@ import kotlin.jvm.functions.Function1;
 /**
  * 局面情報検索
  * <pre>
+ * vanmen
  * +-------------------------------+-------------------------------+-------------------------------+-------------------------------+
  * +---------------+---------------+---------------+---------------+---------------+---------------+---------------+---------------+
  * +-------+-------+-------+-------+-------+-------+-------+-------+-------+-------+-------+-------+-------+-------+-------+-------+
@@ -29,20 +30,27 @@ import kotlin.jvm.functions.Function1;
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  *4| 79koma| 78koma| 77koma| 76koma| 75koma| 74koma| 73koma| 72koma| 71koma| 70koma| 69koma| 68koma| 67koma| 66koma| 65koma| 64koma|
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- *5|                       | --- p --- |- l -|- n -|- s -|- g -|- b -|- r -| --- P --- |- L -|- N -|- S -|- G -|- B -|- R -| 80koma|
+ *5|                       |- r -|- b -|- g -|- s -|- n -|- l -| --- p --- |- R -|- B -|- G -|- S -|- N -|- L -| --- P --- | 80koma|
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  *6| sen  bit board 63--0                                                                                                          |
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- *7|t|-|senOuX |senOuX |goteOuX|goteOuY|                   | gote  bit board 80--64        | sen  bit board 80--64                 |
+ *7|t|-|     senOu     |    goteOu     |                   |-| gote bit board 80--64           |-| sen  bit board 80--64           |
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  *8| gote bit board 63--0                                                                                                          |
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  *
- * koma
+ * t       : 手番 (0:先手, 1:後手)
+ * senOu   : 先手の王の位置 (x + y * 9)。goteOu は後手の王の位置
+ * p～r    : 後手の持ちコマの数。P～R は先手の持ちコマの数 (p と P は 5 bit。上の 1 bit は使わない)
+ * bit board : コマがあるマス (bit の番号は x + y * 9)。80--64 の上の 1 bit (-) は使わない
+ * -、空白 : 使わない
+ *
+ * koma (盤面には 4 bit で置く。先手後手は bit board で分ける)
  * +-+-+-+-+ 0=pNull
- * | koma  | 1=p , 1=l , 3=n , 4=s , 5=g , 6=b , 7=r ,8=k,
+ * | koma  | 1=p , 2=l , 3=n , 4=s , 5=g , 6=b , 7=r ,8=k,
  * |       | 9=p+,10=l+,11=n+,12=s+,13=g+,14=b+,15=r+
  * +-+-+-+-+
+ * (getKoma() などが返す byte では、後手のコマは 0x20 の bit を立てる)
  *
  * te
  * +-------------------------------+-------------------------------+
@@ -50,7 +58,7 @@ import kotlin.jvm.functions.Function1;
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  * |   | ---koma-- | ---newX-- | ---newY-- | ---oldX-- | ---oldY-- |
  * +---+-----------+-----------+-----------+-----------+-----------+
- * if oldY = 9 then from tegoma.
+ * if oldX = 9 (BEAT) then from tegoma.
  *
  *
  *
@@ -299,6 +307,21 @@ public class Table implements Comparable<Table> {
                 && (((this.vanmen[6] ^ table.vanmen[6])) == 0)
                 && (((this.vanmen[7] ^ table.vanmen[7]) & 0x8000000FFFFFFFFFL) == 0)
                 && (((this.vanmen[8] ^ table.vanmen[8])) == 0);
+    }
+
+    /** 片方の側の盤上の駒の並びを取り出す (持ち駒と、もう片方の側の駒は入れない)
+     * @param side 取り出す側 (0:先手, 1:後手)
+     * @return 盤の位置 (x + y * B_MAX) ごとの駒 (手番の情報を付けたもの)。その側の駒が無い位置は pNull
+     */
+    public byte[] getSideBoard(int side) {
+        final byte[] board = new byte[B_MAX * B_MAX];
+        for (int pos = 0; pos < board.length; pos++) {
+            final byte koma = getKoma(pos);
+            if ((koma != pNull) && (isSideKoma(koma) == side)) {
+                board[pos] = koma;
+            }
+        }
+        return board;
     }
 
     /** 局面テーブルを比較する
@@ -741,14 +764,16 @@ public class Table implements Comparable<Table> {
         byte nextKoma = addSideKoma(koma, side);
         return changeTeToInt(nextKoma, oldX, oldY, newX, newY);
     }
+    /** CSA の指し手の消費時間 (,T12) */
+    private static final Pattern TE_TIME = Pattern.compile(",T(\\d+)");
+
     /** CSA 形式の文字列から消費時間を取り出す。
      * 入力を -3333FU,T12 としたとき、12秒になる。
      * @param csaTe CSA 形式の指し手の文字列 (例: +7776FU)
      * @return 経過時間 (秒)。取り出せない場合は 0
      */
     public static int changeTeStringToTime(String csaTe) {
-        final Pattern pattern = Pattern.compile(",T(\\d+)");
-        Matcher matcher = pattern.matcher(csaTe);
+        Matcher matcher = TE_TIME.matcher(csaTe);
         if (! matcher.find()) {
             return 0;
         }
@@ -1015,13 +1040,28 @@ public class Table implements Comparable<Table> {
 
     /** 合法手のリストの取得。
      * 全部の手を 1 回でまとめて作る。手の順番は iterate() を繰り返したときと同じ
-     * (TableTest.testCreateChildSameAsIterate で確かめている)。
+     * (TableTest.createChildSameAsIterateTest で確かめている)。
      * 勝ちの局面 (相手の玉を取れる、入玉宣言できる) では、元の局面を 1 つだけ返す。負けの局面では空のリストを返す
      * @param creator 合法手を指した後の局面テーブルから要素を作る関数 (null を返すと追加しない)
      * @param <T> リストの要素の型
      * @return 合法手のリスト
      */
     public  <T extends AbstractTable> List<T> createChild(Function1<Table, T> creator) {
+        return createChild(creator, false);
+    }
+
+    /** 合法手のリストの取得 (createChild(creator) と同じ。onlyCheck が true なら、相手の玉に王手を掛け得ない手を省く)。
+     * [高速化] 詰みの探索の攻め方の局面では王手しか使わないので、王手にならない手は creator を呼ばずに捨てる。
+     * 省くのは「動かしたコマ (打ったコマ) が間のコマを見なくても相手の玉に効かず、
+     * 動かす前のマスが相手の玉と同じ線の上にもない (開き王手にならない)」手だけなので、
+     * 王手になる手は必ず creator に渡す。王手かどうかの最終的な判定は creator ですること。
+     * 王手を掛けられているとき (王手を受ける手) と、勝ちの局面では省かない
+     * @param creator 合法手を指した後の局面テーブルから要素を作る関数 (null を返すと追加しない)
+     * @param onlyCheck true なら王手を掛け得ない手を省く
+     * @param <T> リストの要素の型
+     * @return 合法手のリスト
+     */
+    public  <T extends AbstractTable> List<T> createChild(Function1<Table, T> creator, boolean onlyCheck) {
         // [高速化] 合法手は数十～百数十手あるので、最初から大きめに取って配列の作り直しを避ける
         final List<T> list = new ArrayList<>(CHILD_CAPACITY);
         final long[] undo = this.createUndo(); // cloneを作って戻せるようにする
@@ -1030,7 +1070,7 @@ public class Table implements Comparable<Table> {
         final int side = target.getSide();
         //
         // [高速化] 合法手を 1 手ずつ作る iterate() を何度も呼ぶのをやめて、全部の手を 1 回でまとめて作る。
-        // 手の順番と結果は iterate() を繰り返したときと同じ (TableTest.testRegression で確かめている)。
+        // 手の順番と結果は iterate() を繰り返したときと同じ (TableTest.regressionTest で確かめている)。
         // iterate() は 1 手ごとに、前の手の続きを探し直す準備 (局面を戻す、王手の確認、移動先の計算など) を
         // していたので、それが無くなる
         if (all.isKingAttacked(1 - side)) {
@@ -1048,7 +1088,9 @@ public class Table implements Comparable<Table> {
         if (all.isKingAttacked(side)) {
             target.generateOute(side, undo, all, list, creator); // 王手を掛けられている
         } else {
-            target.generateNormal(side, undo, all, list, creator);
+            // 王手だけを作るときは、相手の玉の位置を渡す (玉が無ければ省かない)
+            final int checkKing = onlyCheck ? target.getMyOu(1 - side) : -1;
+            target.generateNormal(side, undo, all, list, creator, checkKing);
         }
         return list;
     }
@@ -1075,18 +1117,19 @@ public class Table implements Comparable<Table> {
      * @param all 元の局面のビットボード
      * @param list 子局面のリスト
      * @param creator 子局面を作る関数
+     * @param checkKing 王手だけを作るときの相手の玉の位置 (-1 なら省かない)
      * @param <T> 子局面の型
      */
     private <T extends AbstractTable> void generateNormal(
-            int side, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator) {
+            int side, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator, int checkKing) {
         all.prepareMove(this, side);
         final long[] board = all.getNotEnemyBoard();
         int pos = -1;
         while ((pos = AllBitboard.getBitBoardNext(board, pos)) < B_MAX * B_MAX) {
             if (this.getKoma(pos) == TableDefine.pNull) {
-                generateDrops(side, pos, undo, all, list, creator);
+                generateDrops(side, pos, undo, all, list, creator, checkKing);
             } else {
-                generateMoves(side, pos, undo, all, list, creator);
+                generateMoves(side, pos, undo, all, list, creator, checkKing);
             }
         }
     }
@@ -1098,10 +1141,12 @@ public class Table implements Comparable<Table> {
      * @param all 元の局面のビットボード
      * @param list 子局面のリスト
      * @param creator 子局面を作る関数
+     * @param checkKing 王手だけを作るときの相手の玉の位置 (-1 なら省かない)
      * @param <T> 子局面の型
      */
     private <T extends AbstractTable> void generateDrops(
-            int side, int pos, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator) {
+            int side, int pos, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator,
+            int checkKing) {
         final int oldX = pos % B_MAX;
         final int oldY = pos / B_MAX;
         // 打ち歩詰めの判定には相手の玉の位置を使う (打ち込みで玉の位置は変わらない)
@@ -1117,6 +1162,9 @@ public class Table implements Comparable<Table> {
             }
             if ((komaOnly == pP) && all.hasFuFile(oldX)) {
                 continue;  // 2歩なので次へ
+            }
+            if ((0 <= checkKing) && !AllBitboard.mayAttack(komaOnly, side, pos, checkKing)) {
+                continue;  // 王手だけを作るとき、打ったコマが相手の玉に効かない
             }
             // 打ち込みで新たに自分の玉に王手が掛かることはないので、自王手のチェックは不要
             final byte nextKoma = addSideKoma(komaOnly, side);  // 先手後手フラグを立てる
@@ -1144,13 +1192,17 @@ public class Table implements Comparable<Table> {
      * @param all 元の局面のビットボード
      * @param list 子局面のリスト
      * @param creator 子局面を作る関数
+     * @param checkKing 王手だけを作るときの相手の玉の位置 (-1 なら省かない)
      * @param <T> 子局面の型
      */
     private <T extends AbstractTable> void generateMoves(
-            int side, int pos, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator) {
+            int side, int pos, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator,
+            int checkKing) {
         final int oldX = pos % B_MAX;
         final int oldY = pos / B_MAX;
         final byte baseComa = this.getKoma(pos);
+        // 王手だけを作るとき、動かす前のマスが相手の玉と同じ線の上にあれば開き王手になり得るので省かない
+        final boolean mayDiscover = (checkKing < 0) || AllBitboard.onLine(pos, checkKing);
         final Checklist low = Checklist.CHECKLIST[getKomaOnly(baseComa)];
         final boolean upgrade = !low.narenai();  // 成れるコマである
         final boolean isKing = getKomaOnly(baseComa) == pK;
@@ -1187,12 +1239,19 @@ public class Table implements Comparable<Table> {
                 this.setUndo(undo); // 戻す
                 continue; // 空き王手ならばやりなおし
             }
-            emitChild(list, creator, undo);
+            if (mayDiscover || AllBitboard.mayAttack(nextKoma, side, to, checkKing)) {
+                emitChild(list, creator, undo);
+            } else {
+                this.setUndo(undo); // 王手だけを作るとき、王手にならないので戻す
+            }
             // 「成らず」を作った後で、敵陣に出入りするなら同じ移動の「成り」も作る
             // (同じマス同士の移動なので、空き王手のチェックは済んでいる)
             if (upgrade && (nextKoma == baseComa) && (!isNariKoma(baseComa)) && tekijin) {
-                this.moveKoma(addSideKoma(addNariKoma(baseComa), side), oldX, oldY, newX, newY);
-                emitChild(list, creator, undo);
+                final byte nari = addSideKoma(addNariKoma(baseComa), side);
+                if (mayDiscover || AllBitboard.mayAttack(nari, side, to, checkKing)) {
+                    this.moveKoma(nari, oldX, oldY, newX, newY);
+                    emitChild(list, creator, undo);
+                }
             }
         }
     }
@@ -1238,7 +1297,7 @@ public class Table implements Comparable<Table> {
         int oldPos = -1;
         while ((oldPos = AllBitboard.getBitBoardNext(targetBoard, oldPos)) < B_MAX * B_MAX) {
             if (AllBitboard.getBit(myBoard, oldPos) == 0L) {
-                generateDrops(side, oldPos, undo, all, list, creator); // 合い駒を打つ
+                generateDrops(side, oldPos, undo, all, list, creator, -1); // 合い駒を打つ (省かない)
                 continue;
             }
             final int oldX = oldPos % B_MAX;

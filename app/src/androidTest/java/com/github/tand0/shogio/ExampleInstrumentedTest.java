@@ -26,7 +26,7 @@ public class ExampleInstrumentedTest {
 
     /** user app context */
     @Test
-    public void testApplicationInitialization() {
+    public void applicationInitializationTest() {
         // 起動されたApplicationインスタンスを取得
         MainApplication app = ApplicationProvider.getApplicationContext();
 
@@ -34,23 +34,28 @@ public class ExampleInstrumentedTest {
         Assert.assertNotNull(app);
         //
         // レイヤ数が最大かチェック
-        int layerMax = app.getInt(PropertyDefine.APP_CHANNEL_MAX,1);
+        int layerMax = app.getInt(PropertyDefine.APP_CHANNEL_MAX, 1);
         Assert.assertEquals(InputGen.MAX_CHANNEL, layerMax);
         //
+        // config.properties にキーがあるかチェック (無い場合は null が返る)
         String[] keyword = {
-                PropertyDefine.APP_LOAD_TARGET,
                 PropertyDefine.APP_RATE_MIN,
+                PropertyDefine.APP_LOAD_TARGET_01,
+                PropertyDefine.APP_LOAD_TARGET_02,
+                PropertyDefine.APP_LOAD_TARGET_03,
+                PropertyDefine.APP_LOAD_TARGET_04,
+                PropertyDefine.APP_LOAD_TARGET_05,
+                PropertyDefine.APP_LOAD_TARGET_06,
                 PropertyDefine.APP_DB_ALL,
                 PropertyDefine.APP_DB_TOTAL,
                 PropertyDefine.APP_DB_SMALL,
                 PropertyDefine.APP_DB_EVAL,
                 PropertyDefine.APP_DB_REMAIN,
-                PropertyDefine.APP_DATASET_ALL,
-                PropertyDefine.APP_DB_ESTIMATE
+                PropertyDefine.APP_DB_ESTIMATE,
+                PropertyDefine.APP_MODEL_DIR
         };
         for (String key : keyword) {
-            String x = app.getString(key, "x");
-            Assert.assertNotNull(x);
+            Assert.assertNotNull("config.properties にありません: " + key, app.getString(key, null));
         }
     }
 

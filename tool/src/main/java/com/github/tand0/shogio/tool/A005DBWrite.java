@@ -27,6 +27,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.SplittableRandom;
 import java.util.zip.GZIPOutputStream;
@@ -342,6 +344,7 @@ public class A005DBWrite extends DBBase {
      * <ul>
      * <li>探索値が無い局面は、勝敗の勝率のまま</li>
      * <li>win か los が 0 の局面 (詰みなどで勝敗が確定している局面) は、勝敗の勝率のまま</li>
+     * <li>何局も指されていて、探索値が勝敗と大きく食い違う局面は、λ を減らす ({@link #disagreeScale})</li>
      * </ul>
      * @param result 勝敗から作った手番側の勝率
      * @param search 探索値 (手番側の勝率。無い場合は null)
@@ -355,9 +358,40 @@ public class A005DBWrite extends DBBase {
         if ((search == null) || search.isNaN() || (win <= 0) || (los <= 0)) {
             return result;
         }
-        final float lambda = searchLambda(turn, max);
         final float s = Math.clamp(search, 0.0f, 1.0f);
+        final float lambda = searchLambda(turn, max) * disagreeScale(result, s, win, los);
         return lambda * s + (1.0f - lambda) * result;
+    }
+
+    /** 探索値と勝敗の勝率が、これ以上違えば「食い違っている」とみなす (勝率の差) */
+    public static final float DISAGREE_GAP = 0.25f;
+
+    /** 食い違いを勝敗の側に寄せる、最低の対局数 (これより少ない局面は勝敗がばらつくので寄せない) */
+    public static final double DISAGREE_MIN_GAMES = 5.0;
+
+    /** 食い違っているときに、探索値を混ぜる割合 λ に掛ける値 */
+    public static final float DISAGREE_LAMBDA_SCALE = 0.5f;
+
+    /**
+     * 探索値と勝敗の勝率が大きく食い違う局面では、探索値を混ぜる割合を減らす (自分の甘さを学び直させる)。
+     * <p>
+     * 探索値は今の model で読んだ値なので、model の見落とし (端攻めや、早すぎる仕掛けの危なさなど) を
+     * そのまま引き継ぐ。何局も指されて勝敗がはっきりしている局面で、探索値がそれと大きく違うなら、
+     * 見落としている可能性が高いので、勝敗の方を信じる。
+     * やねうら王との対局で見えた「中盤で自分を甘く見る」傾向を、ShogiO 自身のデータだけで直すための補正。
+     * </p>
+     * @param result 勝敗から作った手番側の勝率
+     * @param search 探索値 (手番側の勝率。0.0～1.0 に収めたもの)
+     * @param win 勝ち数 (重み付き)
+     * @param los 負け数 (重み付き)
+     * @return λ に掛ける値 (食い違っていなければ 1.0)
+     */
+    public static float disagreeScale(float result, float search, long win, long los) {
+        final double games = (win + los) / (double) (TableDefine.ONE_WIN + TableDefine.ONE_LOS);
+        if ((games < DISAGREE_MIN_GAMES) || (Math.abs(search - result) < DISAGREE_GAP)) {
+            return 1.0f;
+        }
+        return DISAGREE_LAMBDA_SCALE;
     }
 
     /**
@@ -411,53 +445,63 @@ public class A005DBWrite extends DBBase {
 
     /**
      * メイン処理
-     * @param arg arg
+     * @param ignoredArg arg
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
-    public static void main(String[] arg) throws SQLException, IOException {
+    public static void main(String[] ignoredArg) throws SQLException, IOException {
         A005DBWrite db = new A005DBWrite();
 
         final String sourceDb = MyPropertiesAccess.toLocalPath(
                 MyPropertiesAccess.getString(A004DBSearch.READ_DB));
         final File searchDb = new File(A004DBSearch.toSearchDbPath(sourceDb));
-        db.setOverrideFlag(false);
         //
         db.setUseSearchFlag(false);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_ESTIMATE});
         db.setSelectSql(SELECT_ALL_TABLE + ";");
         db.setCountSql(COUNT_TABLE + ";");
-        db.setSaveDB(db.setTargetDb());
-        db.run();
+        runIfStale(db, List.of());
         //
+        // 探索値を使うのは total だけ。探索値の DB が total の学習データより新しい場合も作り直す
         db.setUseSearchFlag(true);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_TOTAL});
         db.setSelectSql(SELECT_ALL_TABLE + ";");
         db.setCountSql(COUNT_TABLE + ";");
-        final String totalDir = db.setTargetDb();
-        // 探索値を使うのは total だけ。探索値の DB が total の学習データより新しければ作り直す
-        db.setOverrideFlag(isSearchNewer(searchDb, Paths.get(totalDir)));
-        db.setSaveDB(totalDir);
-        db.run();
-        db.setOverrideFlag(false);
+        runIfStale(db, List.of(searchDb));
         //
         db.setUseSearchFlag(false);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_REMAIN});
         db.setSelectSql(SELECT_ALL_TABLE + ";");
         db.setCountSql(COUNT_TABLE + ";");
-        db.setSaveDB(db.setTargetDb());
-        db.run();
+        runIfStale(db, List.of());
     }
 
-    /** 探索値の DB が、学習データ (A005 が最後に書く count.json) より新しいか
-     * @param searchDb 探索値の DB (A004DBSearch が作る)
+    /**
+     * 学習データを書き出す。読み込む DB か、ほかに使うファイルが学習データより新しければ、作り直す
+     * @param db 読み込む DB などを設定した A005DBWrite
+     * @param others 読み込む DB のほかに使うファイル (探索値の DB など)
+     * @throws SQLException SQL Exception
+     * @throws IOException IO Exception
+     */
+    static void runIfStale(A005DBWrite db, List<File> others) throws SQLException, IOException {
+        final String binDir = db.setTargetDb();
+        final List<File> sources = new ArrayList<>(db.loadDbFiles());
+        sources.addAll(others);
+        db.setOverrideFlag(isAnyNewer(sources, Paths.get(binDir)));
+        db.setSaveDB(binDir);
+        db.run();
+        db.setOverrideFlag(false);
+    }
+
+    /** 元のファイルのどれかが、学習データ (A005 が最後に書く count.json) より新しいか
+     * @param sources 元のファイル (読み込む DB、探索値の DB。無いファイルは比べない)
      * @param binDir 学習データのフォルダ
-     * @return 探索値の DB の方が新しい場合は true。どちらかが無い場合は false
+     * @return 元のファイルのどれかの方が新しい場合は true。学習データが無い場合は false
      *     (学習データが無い場合は、どのみち作るので false でよい)
      */
-    static boolean isSearchNewer(File searchDb, Path binDir) {
+    static boolean isAnyNewer(List<File> sources, Path binDir) {
         final File count = binDir.resolve(COUNT_FILE).toFile();
-        return searchDb.exists() && count.exists() && (count.lastModified() < searchDb.lastModified());
+        return count.exists() && !isUpToDate(count, sources);
     }
 
     /** ターゲットDBを設定する

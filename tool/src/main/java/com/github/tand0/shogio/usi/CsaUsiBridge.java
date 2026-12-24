@@ -430,7 +430,7 @@ public final class CsaUsiBridge {
      * @param sente true: エンジンが先手 (USI の評価値はエンジンから見た値なので、後手なら符号を逆にする)
      * @return 先手が良ければ正の評価値。評価値の無い行と、2 番目以降の候補手 (multipv) の行は null
      */
-    static Integer parseScore(String line, boolean sente) {
+    public static Integer parseScore(String line, boolean sente) {
         final String[] split = line.split("\\s+");
         if (!split[0].equals("info")) {
             return null;
