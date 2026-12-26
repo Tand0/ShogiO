@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>
  * 良さそうな手ほど何度も読み、一番多く読んだ手を指す。
  * モデルは勝率だけを返す (指し手の確率は返さない) ので、手の有望さ (事前確率) は、子局面の静的評価値から作る。
+ * 駒を取った直後の静的評価値は、取り返される前なので良く見えすぎる。そこで、読んだ手の有望さは、読んだ値で付け直す。
  * 局面数の上限、読む幅、時間の延長、相手の詰みの確認、往復の罰点、ダメな手は、αβ 法の EngineExplorerMinMax と同じ。
  * maxLevel() と maxNoChange() は使わない
  * </p>
@@ -54,8 +55,10 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         final Table table;
         /** 静的評価値 */
         float staticEval;
-        /** 事前確率 */
+        /** 事前確率 (展開したときの静的評価値から作る。末端の値を求めるのに使う) */
         float prior;
+        /** 今の有望さ (読んだ値から作り直した事前確率。select() のたびに付け直す) */
+        double weight;
         /** 往復の罰点 (ルートの手だけ) */
         float penalty;
         /** 子の節 (まだ展開していなければ null) */
@@ -131,6 +134,19 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      */
     public void useMateProver(boolean use) {
         this.useMateProver = use;
+    }
+
+    /** ルートの手を読んだ回数 (テストで読みの配分を確かめるため)
+     * @param table 手を指した後の局面
+     * @return 読んだ回数 (ルートの手に無ければ -1)
+     */
+    int rootVisits(Table table) {
+        for (Node x : tree.children) {
+            if (x.table.equals(table)) {
+                return x.visits;
+            }
+        }
+        return -1;
     }
 
     /** 詰み確認係 (テストで結果を確かめるため)
@@ -600,6 +616,33 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         return false;
     }
 
+    /**
+     * 子の有望さを、今の値 (読んだ手は読んだ値の平均、まだ読んでいない手は静的評価値) から付け直す。
+     * 展開したときの事前確率のままだと、「飛車で角を取り、取り返される」ような損な手を、取った直後の評価値だけで
+     * 有望とみなして読み続け、本当に厳しい手をほとんど読まない
+     * @param x 展開済みの節
+     */
+    private static void updateWeights(Node x) {
+        final int win = x.win();
+        double top = 0;
+        for (Node y : x.children) {
+            if (y.proof == 0) {
+                top = Math.max(top, (win == 1) ? y.mean() : (1 - y.mean()));
+            }
+        }
+        double sum = 0;
+        for (Node y : x.children) {
+            if (y.proof == 0) {
+                final double mean = (win == 1) ? y.mean() : (1 - y.mean());
+                y.weight = Math.exp((mean - top) / PRIOR_TEMPERATURE);
+                sum += y.weight;
+            }
+        }
+        for (Node y : x.children) {
+            y.weight = (y.proof == 0) ? (y.weight / sum) : 0;  // 勝ち負けの決まった手は、select() が有望さを使わない
+        }
+    }
+
     /** 次に読む子を選ぶ (PUCT)
      * @param x 展開済みの節
      * @param isRoot ルートなら true (往復の罰点を付ける)
@@ -608,6 +651,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     private static Node select(Node x, boolean isRoot) {
         final int win = x.win();
         final double scale = C_PUCT * Math.sqrt(x.visits + x.virtualLoss + 1);
+        updateWeights(x);
         Node best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
         for (Node y : x.children) {
@@ -617,7 +661,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             } else {
                 final double mean = (win == 1) ? y.mean() : (1 - y.mean());
                 final int tries = 1 + y.visits + y.virtualLoss;
-                score = mean * (1 + y.visits) / tries + scale * y.prior / tries;
+                score = mean * (1 + y.visits) / tries + scale * y.weight / tries;
                 if (isRoot) {
                     score -= y.penalty;
                 }

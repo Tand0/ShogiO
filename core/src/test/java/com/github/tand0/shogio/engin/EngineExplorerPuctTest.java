@@ -110,6 +110,28 @@ public class EngineExplorerPuctTest {
         assertTrue("時間を過ぎた: " + elapsed + " ms", elapsed < 2500);
     }
 
+    /** 取った直後は良く見えても、取り返されて損をする手は、読んで損と分かったら読み続けない */
+    @Test
+    public void losingCaptureTest() {
+        // 先手の飛車は 2四の銀を取れるが、2三の歩に取り返される
+        final Table table = new Table("sfen k8/9/7p1/7s1/9/9/9/7R1/4K4 b - 1");
+        final Table capture = new Table(table, Table.changeTeStringToInt("+2824HI"));
+        // 最初の局面からの駒の損得が、勝率に大きく出るモック (銀を取ると 0.75、その後に飛車を取られると 0.25)
+        final float base = EngineTestUtil.MATERIAL_TENSO.runCompiledModel(table);
+        final EngineExplorerPuct e = engine(t -> Math.clamp(
+                0.5f + (EngineTestUtil.MATERIAL_TENSO.runCompiledModel(t) - base) * 25, 0f, 1f), 1_000_000);
+        final EngineResponse res = EngineTestUtil.think(e,
+                match(EngineTestUtil.NOP_LISTENER, one(table), 1500, 1500));
+        assertNotEquals(capture, res.newTable());
+        int total = 0;
+        for (AbstractTable x : table.createChild()) {
+            total += Math.max(0, e.rootVisits(x.table));
+        }
+        final int visits = e.rootVisits(capture);
+        assertTrue("取る手も 1 回は読む", 0 < visits);
+        assertTrue("損な手を読みすぎた: " + visits + " / " + total, visits * 50 < total);
+    }
+
     /** 対局で局面数の上限に達したら、枝を捨てて、上限を大きく超えずに時間いっぱいまで読む */
     @Test
     public void shrinkTest() {

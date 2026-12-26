@@ -106,7 +106,7 @@ cd ShogiO
 Android Studio で開いてビルドすることもできます。
 Android Gradle Plugin（`gradle/libs.versions.toml` の `agp`）は、使っている Android Studio が対応している版にしてください（alpha 版の AGP は、Canary 版の Android Studio でないと使えません）。
 
-**注意:** 定跡ファイル `app/src/main/assets/mytable_small.zip` は、大きすぎるためリポジトリに入っていません。定跡を使うには、`tool` で自分で作る必要があります。
+定跡ファイル `app/src/main/assets/mytable_small.zip`（約 6.5MB）もリポジトリに入っているので、そのままビルドすれば定跡を使えます。定跡を作り直したいときは、`tool` の `A000All`（次の節）を動かします。
 
 ### モデルを学習する
 

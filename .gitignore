@@ -21,7 +21,6 @@ local.properties
 /core/build
 /app/build
 /app/captures
-/app/src/main/assets/mytable_small.zip
 /tool/bin
 /app/bin
 /tool/release/
@@ -83,7 +82,6 @@ secrets.json
 .idea/
 
 # Mac / Windows のOS生成ファイル
-.DS_Store
 Thumbs.db
 
 # 
