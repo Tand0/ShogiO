@@ -146,4 +146,29 @@ public class A005DBWriteRecordTest {
         Assert.assertTrue(Files.exists(dir.resolve("memo.txt")));
         Assert.assertFalse(Files.exists(dir.resolve("train_0000000.gz")));
     }
+
+    /** 圧縮レベルを変えても、ふつうの gzip として元のとおりに読める。レベル 1 はレベル 6 より大きいが、圧縮はされる */
+    @Test
+    public void gzipLevelTest() throws IOException {
+        final byte[] data = new byte[200_000];
+        final Random rnd = new Random(1);
+        for (int i = 0; i < data.length; i++) {
+            data[i] = (byte) ((rnd.nextInt(8) == 0) ? rnd.nextInt(4) : 0);  // 学習データのように 0 が多い
+        }
+        final int[] sizes = new int[2];
+        final int[] levels = {java.util.zip.Deflater.BEST_SPEED, 6};
+        for (int i = 0; i < levels.length; i++) {
+            final java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            try (java.util.zip.GZIPOutputStream out = A005DBWrite.newGzip(bo, 1 << 16, levels[i])) {
+                out.write(data);
+            }
+            sizes[i] = bo.size();
+            try (InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(bo.toByteArray()))) {
+                Assert.assertArrayEquals(data, in.readAllBytes());
+            }
+        }
+        Assert.assertEquals(java.util.zip.Deflater.BEST_SPEED, A005DBWrite.GZIP_LEVEL);
+        Assert.assertTrue("level1=" + sizes[0] + " level6=" + sizes[1], sizes[1] < sizes[0]);
+        Assert.assertTrue("level1=" + sizes[0], sizes[0] < data.length / 2);
+    }
 }

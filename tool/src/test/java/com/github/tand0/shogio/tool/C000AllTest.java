@@ -45,6 +45,14 @@ public class C000AllTest {
                 () -> C000All.matchArgs(new String[] {"time"}, Path.of("o"), 1));
     }
 
+    /** Windows からは、wsl.exe で WSL の java に引数をそのまま渡す */
+    @Test
+    public void wslCommandTest() {
+        assertEquals(List.of("wsl.exe", "-e", "java", "-cp", "tool/build/libs/tool.jar:tool/build/libs/lib/*",
+                        C000All.class.getName(), "time=60"),
+                C000All.buildWslCommand(new String[] {"time=60"}));
+    }
+
     /** 記録は SelfKifuExport が読むフォルダの下に置く */
     @Test
     public void outParentTest() {

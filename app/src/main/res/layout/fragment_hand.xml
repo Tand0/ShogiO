@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 相手の指し手を人が入力する対局のタブ -->
+<ScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <LinearLayout
+        android:orientation="vertical"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingEnd="25sp"
+        android:paddingStart="0sp">
+        <TextView
+            android:id="@+id/hand_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="25sp"
+            android:accessibilityLiveRegion="polite"
+            android:textSize="28sp" />
+        <TextView
+            android:id="@+id/hand_clock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="25sp"
+            android:textSize="20sp" />
+        <Button
+            android:id="@+id/hand_reconnect"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="25sp"
+            android:text="@string/hand_reconnect"
+            android:visibility="gone"
+            android:minHeight="48dp" />
+        <Button
+            android:id="@+id/hand_end"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="25sp"
+            android:text="@string/hand_end"
+            android:visibility="gone"
+            android:minHeight="48dp" />
+        <Button
+            android:id="@+id/hand_save"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="25sp"
+            android:text="@string/hand_save"
+            android:visibility="gone"
+            android:minHeight="48dp" />
+        <LinearLayout
+            android:id="@+id/hand_setup"
+            android:orientation="vertical"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_side" />
+            <Spinner
+                android:id="@+id/hand_side"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:contentDescription="@string/hand_side"
+                android:entries="@array/hand_side_items"
+                android:minHeight="48dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_total" />
+            <EditText
+                android:id="@+id/hand_total"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:hint="600"
+                android:importantForAutofill="no"
+                android:inputType="number"
+                android:minHeight="48dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_increment" />
+            <EditText
+                android:id="@+id/hand_increment"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:hint="5"
+                android:importantForAutofill="no"
+                android:inputType="number"
+                android:minHeight="48dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_from" />
+            <Spinner
+                android:id="@+id/hand_from"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:contentDescription="@string/hand_from"
+                android:entries="@array/hand_from_items"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/hand_file"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_file"
+                android:minHeight="48dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_ply" />
+            <EditText
+                android:id="@+id/hand_ply"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:hint="@string/hand_ply_hint"
+                android:importantForAutofill="no"
+                android:inputType="number"
+                android:minHeight="48dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_used_black" />
+            <EditText
+                android:id="@+id/hand_used_black"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:hint="@string/hand_used_hint"
+                android:importantForAutofill="no"
+                android:inputType="number"
+                android:minHeight="48dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_used_white" />
+            <EditText
+                android:id="@+id/hand_used_white"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:hint="@string/hand_used_hint"
+                android:importantForAutofill="no"
+                android:inputType="number"
+                android:minHeight="48dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_name_ai" />
+            <EditText
+                android:id="@+id/hand_name_ai"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:hint="@string/hand_name_hint"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:minHeight="48dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_name_opponent" />
+            <EditText
+                android:id="@+id/hand_name_opponent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:hint="@string/hand_name_hint"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/hand_start"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="25sp"
+                android:text="@string/hand_start"
+                android:minHeight="48dp" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

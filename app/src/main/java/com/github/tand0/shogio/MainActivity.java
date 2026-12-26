@@ -12,13 +12,17 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.util.DisplayMetrics;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.WindowManager;
 
 import androidx.activity.EdgeToEdge;
+import androidx.annotation.NonNull;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.ActionBar;
@@ -33,6 +37,11 @@ import androidx.viewpager2.widget.ViewPager2;
 import com.github.tand0.shogio.engin.EngineKifuResponse;
 import com.github.tand0.shogio.engin.EngineRequest;
 import com.github.tand0.shogio.engin.EngineStop;
+import com.github.tand0.shogio.engin.GameRecordResponse;
+import com.github.tand0.shogio.engin.HandGame;
+import com.github.tand0.shogio.engin.HandServer;
+import com.github.tand0.shogio.engin.ConnectionResponse;
+import com.github.tand0.shogio.engin.MessageConnectRequest;
 import com.github.tand0.shogio.engin.MessageManualRequest;
 import com.github.tand0.shogio.engin.MessageDisplayResponse;
 import com.github.tand0.shogio.engin.MessageRequest;
@@ -49,6 +58,14 @@ import com.github.tand0.shogio.util.AbstractTable;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.tabs.TabLayoutMediator;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -89,6 +106,12 @@ public class MainActivity extends AppCompatActivity {
 
     /** CSA 取得 ボタン押した処理のランチャー */
     private ActivityResultLauncher<Intent> filePickerLauncher;
+
+    /** 自動で保存した棋譜の取り出しと削除 */
+    private KifuExporter kifuExporter;
+
+    /** 棋譜の保存先を選ぶ画面のランチャー */
+    private ActivityResultLauncher<String> csaSaveLauncher;
 
     /**
      * アクティビティの生成
@@ -136,6 +159,7 @@ public class MainActivity extends AppCompatActivity {
         if (viewModel == null) {
             viewModel = new ViewModelProvider(this).get(MainViewModel.class);
         }
+        keepScreenOn(viewModel.isKeepScreenOn());  // 対局中に画面が作り直されたとき用
         //
         if (tFLiteManager == null) {
             // 推論エンジンをロードする
@@ -178,6 +202,10 @@ public class MainActivity extends AppCompatActivity {
         int border = mainApp.getInt(PropertyDefine.APP_BORDER, 0);
         viewModel.appendLog("border=" + border);
         //
+        // 棋譜の保存先が選ばれたら書き込む
+        csaSaveLauncher = registerForActivityResult(new CreateCsaDocument(), this::writeCsa);
+        kifuExporter = new KifuExporter(this, viewModel);
+        //
         // 独自実装
         filePickerLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
@@ -187,7 +215,167 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
         );
+        //
+        // 画面が作り直されたとき (回転など) は状態管理も新しくなるので、相手の手を入力する対局につなぎ直す
+        final HandServer hand = viewModel.getHandServer();
+        if ((hand != null) && !hand.game().isFinished()) {
+            connectHand();
+        }
+        //
+        // 棋譜の共有で起動された場合 (画面の作り直しのときは、もう読んでいる)
+        if (savedInstanceState == null) {
+            receiveShare(getIntent());
+        }
     }
+
+    /** 起動した後で、ほかのアプリから棋譜を共有されたとき
+     * @param intent 共有の内容
+     */
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        receiveShare(intent);
+    }
+
+    /** ほかのアプリから共有された棋譜を読み込む (読んだ後は「CSAファイル読み込み」と同じ)
+     * @param intent 共有の内容 (共有でなければ何もしない)
+     */
+    private void receiveShare(Intent intent) {
+        if ((intent == null) || !Intent.ACTION_SEND.equals(intent.getAction())
+                || ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)) {
+            return;  // 履歴から開き直したときに、前に共有された棋譜を読み直さない
+        }
+        final Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        if (uri == null) {
+            viewModel.appendLog("share: no file");
+            return;
+        }
+        loadCsa(uri);
+    }
+
+    /** 相手の手を入力する対局を始める
+     * @param config 対局の条件
+     */
+    public void startHand(HandGame.Config config) {
+        final HandServer old = viewModel.getHandServer();
+        if (old != null) {
+            old.close();
+        }
+        // 1 手ごとに棋譜を保存する (アプリが止まっても「最後の対局の続き」から始められるように)。
+        // 画面が作り直されても使うので、アクティビティではなく ViewModel だけを渡す
+        final File dir = getExternalFilesDir("kifu");
+        final MainViewModel model = viewModel;
+        final HandServer server = new HandServer(
+                new HandGame(config, SystemClock::elapsedRealtime), game -> writeHand(dir, game, model));
+        viewModel.setHandServer(server);
+        final Handler handler = new Handler(Looper.getMainLooper());
+        server.start(port -> handler.post(this::connectHand), viewModel::appendLog);
+    }
+
+    /** 相手の手を入力する対局の棋譜を保存する
+     * @param dir 保存先のフォルダ (無ければ null)
+     * @param game 対局
+     * @param model ログの出力先
+     */
+    private static void writeHand(File dir, HandGame game, MainViewModel model) {
+        if (dir == null) {
+            model.appendLog("Save NG e=no external storage");
+            return;
+        }
+        final File file = new File(dir, game.fileName());
+        // 書いている途中で止まっても前の棋譜が残るように、別の名前で書いてから置き換える
+        final File temp = new File(dir, game.fileName() + ".tmp");
+        try {
+            synchronized (MainActivity.class) {
+                final boolean first = !file.exists();
+                writeText(temp, game.toCsa());
+                Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                if (first) {
+                    KifuFolder.trim(dir, file);  // 1 手ごとではなく、対局の始めにだけ整理する
+                }
+            }
+            if (game.isFinished()) {
+                model.appendLog("Save OK file=" + file);
+            }
+        } catch (IOException e) {
+            model.appendLog("Save NG e=" + e.getMessage());
+        }
+    }
+
+    /** 文字列をファイルに書く (UTF-8)
+     * @param file ファイル
+     * @param text 書く文字列
+     * @throws IOException 書けなかった場合
+     */
+    private static void writeText(File file, String text) throws IOException {
+        // Files.writeString() は API 36.1 からなので、minSdk の 35 (Android 15) で落ちる。置き換えないこと
+        //noinspection ReadWriteStringCanBeUsed
+        Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 状態管理 (AI) を、相手の手を入力する対局につなぐ */
+    public void connectHand() {
+        final HandServer server = viewModel.getHandServer();
+        if ((server == null) || (server.port() == 0)) {
+            return;
+        }
+        final int[] setting = viewModel.getExplorerSetting();
+        try {
+            viewModel.getStatus().send(new MessageConnectRequest(
+                    HandServer.HOST, server.port(), "shogio", "hand",
+                    false, false, "", "*", false,
+                    setting[0], setting[1], setting[2], setting[3]));
+        } catch (InterruptedException e) {
+            viewModel.appendLog(e.getMessage());
+        }
+    }
+
+    /** 自動で保存した棋譜のうち、最後のものを読む
+     * @return CSA 形式の棋譜 (無ければ null)
+     * @throws IOException 読めない場合
+     */
+    public String readLastCsa() throws IOException {
+        final File dir = getExternalFilesDir("kifu");
+        final File[] files = (dir == null) ? null : dir.listFiles((d, name) -> name.endsWith(".csa"));
+        if ((files == null) || (files.length == 0)) {
+            return null;
+        }
+        final File last = Arrays.stream(files).max(Comparator.comparingLong(File::lastModified)).get();
+        viewModel.appendLog("Load file=" + last);
+        //noinspection ReadWriteStringCanBeUsed (Files.readString() は API 36.1 から。writeText() と同じ)
+        return new String(Files.readAllBytes(last.toPath()), StandardCharsets.UTF_8);
+    }
+
+    /** 棋譜の保存先を選ぶ画面。いつも KifuExporter.startFolder() から始める */
+    private static final class CreateCsaDocument extends ActivityResultContracts.CreateDocument {
+        /** コンストラクタ */
+        CreateCsaDocument() {
+            super("application/octet-stream");
+        }
+
+        /** 保存先を選ぶ画面を開く Intent を作る
+         * @param context コンテキスト
+         * @param input ファイル名
+         * @return Intent
+         */
+        @NonNull
+        @Override
+        public Intent createIntent(@NonNull Context context, @NonNull String input) {
+            return super.createIntent(context, input)
+                    .putExtra(DocumentsContract.EXTRA_INITIAL_URI, KifuExporter.startFolder());
+        }
+    }
+
+    /** 棋譜の保存先を選んでもらって書き込む
+     * @param fileName ファイル名
+     * @param csa CSA 形式の棋譜
+     */
+    public void saveCsaAs(String fileName, String csa) {
+        viewModel.setPendingCsa(csa);
+        csaSaveLauncher.launch(fileName);
+    }
+
     /**
      * アクティビティの一時停止 (何もしない)
      */
@@ -244,7 +432,12 @@ public class MainActivity extends AppCompatActivity {
             handler.post(() -> {
                 // ここからGUIスレッドに入る
                 switch (x) {
-                    case String s -> viewModel.appendLog(s);
+                    case String s -> {
+                        viewModel.appendLog(s);
+                        if (s.equals(StatusManager.NO_GAME_RECORD)) {
+                            kifuExporter.showNone();
+                        }
+                    }
                     case Exception exception -> viewModel.appendLog(exception.getMessage());
                     case EngineRequest engineRequest ->
                             canvasView.updateEngineRequest(engineRequest);
@@ -265,6 +458,9 @@ public class MainActivity extends AppCompatActivity {
                             OldNewTable oldNewTable = new OldNewTable(
                                     oldTable.table, newTable.table);
                             viewModel.setOldNewTable(oldNewTable);
+                        } else if (!addTableList.isEmpty()) {
+                            // 対局の始め: 前の対局の最後の局面が残らないように、開始局面を表示する
+                            viewModel.setOldNewTable(new OldNewTable(null, addTableList.getFirst().table));
                         }
                         //
                         viewModel.updateKifuList(addTableList);
@@ -278,6 +474,14 @@ public class MainActivity extends AppCompatActivity {
                                     "(MessageRequest) Got a " + e.getClass().getName());
                         }
                     }
+                    case GameRecordResponse res -> {
+                        if (res.auto()) {
+                            autoSaveCsa(res);
+                        } else {
+                            saveCsaAs(res.fileName(), res.csa());
+                        }
+                    }
+                    case ConnectionResponse res -> keepScreenOn(res.connected());
                     case MessageDisplayResponse res -> {
                         viewModel.updateDisplayMessage(res.teTableList());
                         viewPager.setCurrentItem(4);
@@ -287,6 +491,20 @@ public class MainActivity extends AppCompatActivity {
             });
         }
     };
+
+    /** 画面を消さないようにする。
+     * 画面が消えると、通信や思考が止まって対局に負けることがあるので、将棋サーバ
+     * (相手の手を入力する対局では、アプリ内の代用サーバ) とつながっている間は点けたままにする
+     * @param on true なら点けたままにする、false なら端末の設定に戻す
+     */
+    private void keepScreenOn(boolean on) {
+        viewModel.setKeepScreenOn(on);
+        if (on) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
 
     /**
      * フラグメントから呼び出してページを切り替えるためのメソッド
@@ -363,6 +581,14 @@ public class MainActivity extends AppCompatActivity {
             return true;
         } else if (id == R.id.engine_read_csa) {
             return this.readCsa();
+        } else if (id == R.id.engine_save_csa) {
+            return this.saveCsa();
+        } else if (id == R.id.kifu_save_old) {
+            kifuExporter.showSave();
+            return true;
+        } else if (id == R.id.kifu_delete_all) {
+            kifuExporter.showDeleteAll();
+            return true;
         } else if (id == R.id.action_policy) {
             return jumpUrl(viewModel, PropertyDefine.URL_POLICY);
         } else if (id == R.id.action_report) {
@@ -463,6 +689,86 @@ public class MainActivity extends AppCompatActivity {
         return true;
     }
 
+    /** 棋譜の保存を頼む。状態管理のスレッドが棋譜を作り、GameRecordResponse で返す
+     * @return 頼めた場合は true
+     */
+    private boolean saveCsa() {
+        try {
+            viewModel.getStatus().send(new MessageRequest() {
+                /** 今の対局の棋譜を GUI に送らせる
+                 * @param manager 状態管理
+                 * @throws InterruptedException 割り込まれた場合
+                 */
+                @Override
+                public void run(StatusManager manager) throws InterruptedException {
+                    manager.sendGameRecord(false);
+                }
+            });
+        } catch (InterruptedException e) {
+            viewModel.appendLog("action failed e=" + e.getMessage());
+            return false;
+        }
+        return true;
+    }
+
+    /** 選ばれた保存先に棋譜を書き込む
+     * @param uri 保存先 (やめた場合は null)
+     */
+    private void writeCsa(Uri uri) {
+        final String csa = viewModel.getPendingCsa();
+        viewModel.setPendingCsa(null);
+        if ((uri == null) || (csa == null)) {
+            return;
+        }
+        try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+            if (out == null) {
+                viewModel.appendLog("Save NG e=cannot open uri=" + uri);
+                return;
+            }
+            out.write(csa.getBytes(StandardCharsets.UTF_8));
+            viewModel.appendLog("Save OK uri=" + uri);
+        } catch (IOException e) {
+            viewModel.appendLog("Save NG e=" + e.getMessage());
+        }
+    }
+
+    /** 終わった (中断した) 対局の棋譜を、アプリ用のフォルダ (Android/data/.../files/kifu) に残す。
+     * 続けて対局すると、「棋譜を保存」で取り出せるのは最後の対局だけになるため。
+     * 古い棋譜は KifuFolder.trim() で消す
+     * @param res 棋譜
+     */
+    private void autoSaveCsa(GameRecordResponse res) {
+        if (res.csa().contains("\n$EVENT:hand-")) {
+            return;  // 相手の手を入力する対局は、writeHand() で 1 手ごとに保存している
+        }
+        final File dir = getExternalFilesDir("kifu");
+        if (dir == null) {
+            viewModel.appendLog("Save NG e=no external storage");
+            return;
+        }
+        final File file = new File(dir, res.fileName());
+        try {
+            synchronized (MainActivity.class) {
+                writeText(file, res.csa());
+                KifuFolder.trim(dir, file);
+            }
+            viewModel.appendLog("Save OK file=" + file);
+        } catch (IOException e) {
+            viewModel.appendLog("Save NG e=" + e.getMessage());
+        }
+    }
+
+    /** 棋譜のファイルを選ぶときに見せるファイルの種類 (AndroidManifest.xml の共有の受け付けと合わせること)。
+     * 選択画面は拡張子では絞れず、.csa の種類は決まっていないので、付いていそうなものだけにして画像などを外す */
+    private static final String[] CSA_MIME_TYPES = {"application/octet-stream", "application/x-csa", "text/*"};
+
+    /** 棋譜のファイルを選ぶときに見せるファイルの種類の取得
+     * @return ファイルの種類
+     */
+    public static String[] csaMimeTypes() {
+        return CSA_MIME_TYPES.clone();
+    }
+
     /** CSAファイルの読み込み
      * ファイル選択画面を開く (読み込みは選択後に行う)
      * @return 常に true
@@ -471,6 +777,8 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, csaMimeTypes());  // 拡張子は loadKifu() で確かめる
+        intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, KifuExporter.startFolder());
         //
         filePickerLauncher.launch(intent);
         return true;
@@ -544,6 +852,13 @@ public class MainActivity extends AppCompatActivity {
         if (uri == null) {
             return;
         }
+        loadCsa(uri);
+    }
+
+    /** 棋譜を読み込む
+     * @param uri 棋譜のファイル
+     */
+    private void loadCsa(Uri uri) {
         String fileName = getFileNameFromUri(this, uri);
         // バックグラウンドで非同期読み込みを実行
         readFromUriAsync(fileName, uri);

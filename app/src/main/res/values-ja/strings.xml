@@ -31,18 +31,18 @@
     <string name="setting_stop_hint">停止します</string>
     <string name="setting_spinner">選択 */+/-</string>
     <string name="setting_used_csa_extension">CSA拡張モード</string>
-    <string name="setting_used_csa_extension_hint">CSA拡張モードを許可</string>
+    <string name="setting_used_csa_extension_hint">CSA拡張モードを許可（選手権に出るときはOFF）</string>
     <string name="setting_connect">接続する</string>
     <string name="setting_load">ロード</string>
     <string name="setting_save">セーブ</string>
     <string name="engine_clean">初期化</string>
-    <string name="engine_turn">棋譜の評価値確認</string>
+    <string name="engine_turn">評価 (現局面)</string>
     <string name="action_show_thread">スレッド情報表示</string>
     <string name="action_flipping_vertical">上下反転</string>
     <string name="action_flipping_horizontal">左右反転</string>
     <string name="engine_random">ランダム</string>
     <string name="engine_database">データベース</string>
-    <string name="engine_eval">評価</string>
+    <string name="engine_eval">評価 (One)</string>
     <string name="engine_db_move">DBから評価</string>
     <string name="engine_explorer">評価 (MinMax)</string>
     <string name="engine_explorer_puct">評価 (MCTS)</string>
@@ -50,6 +50,104 @@
     <string name="engine_top_of_bad">今後待ったする手</string>
     <string name="engine_read_csa">CSAファイル読み込み</string>
     <string name="engine_read_csa_hint">外部ストレージからCSAファイルを読み込みます。</string>
+    <string name="engine_save_csa">棋譜を保存</string>
+    <string name="engine_save_csa_hint">最後に対局した（対局中なら途中までの）棋譜と消費時間を、CSAファイルに保存します。過去の棋譜は、アプリに残っている新しい10局から選べます。</string>
+    <string name="kifu_save_old">過去の棋譜を保存</string>
+    <string name="kifu_delete_all">過去の棋譜を全削除</string>
+    <string name="kifu_none">残っている棋譜がありません。</string>
+    <string name="kifu_select">保存する棋譜を選ぶ（%1$d 局）</string>
+    <string name="kifu_select_all">全部選ぶ / 外す</string>
+    <string name="kifu_choose_folder">保存先を選ぶ</string>
+    <string name="kifu_not_selected">棋譜を選んでください。</string>
+    <string name="kifu_item">%1$s（%4$d 手 %5$s）\n▲%2$s △%3$s</string>
+    <string name="kifu_saved">%2$d 局のうち %1$d 局を保存しました。</string>
+    <string name="kifu_confirm_delete">アプリに自動で残した棋譜（%1$d 局）を全部消します。元に戻せません。\n指している途中の手入力の対局と、ほかのフォルダに保存した棋譜は消えません。</string>
+    <string name="kifu_delete">全部消す</string>
+    <string name="kifu_deleted">%1$d 局の棋譜を消しました。</string>
+    <string-array name="kifu_end_names">
+        <item>投了</item>
+        <item>時間切れ</item>
+        <item>入玉宣言</item>
+        <item>引き分けの宣言</item>
+        <item>持将棋</item>
+        <item>千日手</item>
+        <item>反則</item>
+        <item>先手の反則</item>
+        <item>後手の反則</item>
+        <item>中断</item>
+    </string-array>
+    <string name="hand_tab">手入力</string>
+    <string name="hand_help">対戦サーバが使えないときの対局です。相手の手を盤で入力し、AI の手をここに表示します。</string>
+    <string name="hand_side">AI の手番</string>
+    <string name="hand_black">先手</string>
+    <string name="hand_white">後手</string>
+    <string name="hand_total">持ち時間（秒）</string>
+    <string name="hand_increment">手番ごとの加算（秒）</string>
+    <string name="hand_from">開始局面</string>
+    <string name="hand_file">途中から始める CSA ファイルを選ぶ</string>
+    <string name="hand_ply">何手目まで進んだ局面から始めるか</string>
+    <string name="hand_ply_hint">空なら棋譜の最後（盤の局面は 0 手目）</string>
+    <string name="hand_used_black">先手の消費時間（秒）</string>
+    <string name="hand_used_white">後手の消費時間（秒）</string>
+    <string name="hand_used_hint">空なら棋譜の記録どおり</string>
+    <string name="hand_name_ai">AI の名前（棋譜用）</string>
+    <string name="hand_name_opponent">相手の名前（棋譜用）</string>
+    <string name="hand_name_hint">空なら自動</string>
+    <string name="hand_opponent">相手</string>
+    <string name="hand_start">対局を始める</string>
+    <string name="hand_end">終局・中断</string>
+    <string name="hand_save">棋譜を CSA ファイルに出力</string>
+    <string name="hand_reconnect">AI につなぎ直す</string>
+    <string name="hand_ok">OK</string>
+    <string name="hand_cancel">やめる</string>
+    <string name="hand_confirm">確定</string>
+    <string name="hand_no_record">棋譜がありません。</string>
+    <string name="hand_file_ok">棋譜を読みました（%1$d 手）。</string>
+    <string name="hand_confirm_start">AI: %1$s\n%2$d 手目まで進んだ局面（盤に表示中）\n次の手番: %3$s\n先手: 消費 %4$s 残り %5$s\n後手: 消費 %6$s 残り %7$s</string>
+    <string name="hand_confirm_end">「%1$s」で対局を終えます。取り消せません。</string>
+    <string name="hand_not_opponent_turn">相手の手番ではありません。</string>
+    <string name="hand_clock">%1$s 消費 %2$s 残り %3$s</string>
+    <string name="hand_thinking">（この手 %1$d 秒）</string>
+    <string name="hand_ai_move">%1$d手目 AI: %2$s</string>
+    <string name="hand_opponent_move">%1$d手目 相手: %2$s</string>
+    <string name="hand_ai_turn">AI が考えています</string>
+    <string name="hand_opponent_turn">相手の手を盤で入力してください</string>
+    <string name="hand_waiting">AI の接続を待っています。ほかのサーバにつないでいるときは、「ログイン」タブで停止してから、つなぎ直してください。</string>
+    <string name="hand_repetition">%1$d 手目で同じ局面が 4 回目です。千日手か、審判に確認してください。</string>
+    <string name="hand_result_win">AI の勝ち</string>
+    <string name="hand_result_lose">AI の負け</string>
+    <string name="hand_result_none">勝敗なし</string>
+    <string name="hand_confirm_move">相手の手: %1$s\n確定すると取り消せません。</string>
+    <string name="hand_choose_promote">成りますか？</string>
+    <string-array name="hand_side_items">
+        <item>先手</item>
+        <item>後手</item>
+    </string-array>
+    <string-array name="hand_from_items">
+        <item>平手の初期局面</item>
+        <item>最後の対局の続き</item>
+        <item>CSA ファイルの局面</item>
+        <item>盤に表示中の局面</item>
+    </string-array>
+    <string-array name="hand_end_items">
+        <item>相手の投了</item>
+        <item>相手の入玉宣言（相手の勝ち）</item>
+        <item>相手の反則</item>
+        <item>相手の時間切れ</item>
+        <item>AI の時間切れ</item>
+        <item>千日手（引き分け）</item>
+        <item>中断</item>
+    </string-array>
+    <string-array name="hand_end_reasons">
+        <item>投了</item>
+        <item>入玉宣言（勝ち）</item>
+        <item>引き分けの宣言（24点法。選手権では負け）</item>
+        <item>時間切れ</item>
+        <item>反則</item>
+        <item>千日手</item>
+        <item>最大手数</item>
+        <item>中断</item>
+    </string-array>
     <string name="select">選択</string>
     <string name="eval">評価</string>
     <string name="action_report">Issues report</string>

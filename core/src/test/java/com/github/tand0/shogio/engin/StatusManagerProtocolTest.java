@@ -2,12 +2,15 @@ package com.github.tand0.shogio.engin;
 
 import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.Table;
+import com.github.tand0.shogio.util.TableDefine;
 
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -254,7 +257,7 @@ public class StatusManagerProtocolTest {
     /** 接続を止めると、送り残したメッセージを捨てる (次の接続で送らない) */
     @Test
     public void stopSocketClearsQueueTest() {
-        manager.sendQueue.add(ByteBuffer.wrap("%TORYO\r\n".getBytes()));
+        manager.sendQueue.add(ByteBuffer.wrap("%TORYO\n".getBytes()));
         manager.receiveBuffer.append("+7776");
         manager.stopSocket();
         assertTrue(manager.sendQueue.isEmpty());
@@ -279,6 +282,75 @@ public class StatusManagerProtocolTest {
         }
         assertFalse(gui.contains("socket closed by server"));
         assertTrue(gui.stream().noneMatch("close invokeMessageConnect()"::equals));
+    }
+
+    /** 評価値のコメントは、CSA 拡張モードか、常に付ける設定 (PC 版) のときだけ付ける */
+    @Test
+    public void evalCommentModeTest() {
+        assertFalse(manager.isEvalComment());
+        manager.connectData(connect(false));
+        assertFalse(manager.isEvalComment());
+        manager.connectData(connect(true));
+        assertTrue(manager.isEvalComment());
+        manager.connectData(connect(false));
+        manager.evalCommentAlways(true);
+        assertTrue(manager.isEvalComment());
+    }
+
+    /** @return 接続の要求
+     * @param extension CSA 拡張モード
+     */
+    private static MessageConnectRequest connect(boolean extension) {
+        return new MessageConnectRequest("127.0.0.1", 1, "a", "b", false, extension,
+                "g", "*", false, 1, 1, 1, 1);
+    }
+
+    /** 1 手の消費時間と両者の累計をログに出し、棋譜を CSA 形式で残す (アプリの読み込みで読める) */
+    @Test
+    public void gameRecordTest() throws Exception {
+        manager.sendGameRecord(false);
+        assertTrue(gui.contains("no game record"));
+        summary("+", "1sec");
+        receive("START:test", "+2726FU,T5", "-8384FU,T30", "+2625FU,T7");
+        assertTrue(gui.contains("time: -8384FU 30s (total ▲5s △30s)"));
+        assertTrue(gui.contains("time: +2625FU 7s (total ▲12s △30s)"));
+        // 対局の途中でも取り出せる
+        manager.sendGameRecord(false);
+        assertTrue(record(false).csa().endsWith("+2625FU\nT7\n'used +:12 -:30\n%CHUDAN\n"));
+        //
+        receive("%TORYO,T4", "#RESIGN", "#WIN");
+        final String csa = record(true).csa();  // 終わったら自動で 1 回だけ送る
+        assertTrue(csa, csa.startsWith("V2.2\nN+a\nN-b\n$EVENT:test\n$START_TIME:"));
+        assertTrue(csa, csa.contains("'Total_Time:600\n'Increment:10\nPI\n+\n+2726FU\nT5\n-8384FU\nT30\n"));
+        assertTrue(csa, csa.endsWith("'#RESIGN\n'#WIN\n'used +:12 -:34\n%TORYO\nT4\n"));
+        assertTrue(record(true).fileName().matches("\\d{8}_\\d{6}\\.csa"));
+        final TableDefine.KifuLoadResult loaded = TableDefine.loadKifu("a.csa", "uri",
+                () -> new ByteArrayInputStream(csa.getBytes(StandardCharsets.UTF_8)));
+        assertTrue(loaded.message(), loaded.isOk());
+        assertEquals(4, loaded.tables().size());
+    }
+
+    /** 途中局面からの対局も、開始局面とそれまでの指し手を棋譜に残す。反則は負けた側に付ける */
+    @Test
+    public void gameRecordPositionTest() throws Exception {
+        receive("BEGIN Game_Summary", "Your_Turn:-", "BEGIN Position", "PI", "+", "+7776FU,T3",
+                "END Position", "END Game_Summary", "START:test",
+                "-3334FU,T2", "+2726FU,T1", "%HIKIWAKE,T9", "#ILLEGAL_MOVE", "#LOSE");
+        final String csa = record(true).csa();
+        assertTrue(csa, csa.contains("\nPI\n+\n+7776FU\nT3\n-3334FU\nT2\n+2726FU\nT1\n"));
+        assertTrue(csa, csa.endsWith("'used +:4 -:11\n'%HIKIWAKE\n%-ILLEGAL_ACTION\nT9\n"));
+    }
+
+    /** GUI に送られた棋譜 (1 つだけのはず)
+     * @param auto 自動で送ったものか
+     * @return 棋譜
+     */
+    private GameRecordResponse record(boolean auto) {
+        final List<GameRecordResponse> list = gui.stream()
+                .filter(GameRecordResponse.class::isInstance).map(GameRecordResponse.class::cast)
+                .filter(r -> r.auto() == auto).toList();
+        assertEquals(1, list.size());
+        return list.getFirst();
     }
 
     /** REJECT を受け取ったら、対局を終える */

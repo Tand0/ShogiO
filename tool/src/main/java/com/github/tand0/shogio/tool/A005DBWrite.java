@@ -2,7 +2,6 @@ package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.InputGen;
-import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.Material;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
@@ -31,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.SplittableRandom;
+import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 
 /**
@@ -106,6 +106,28 @@ public class A005DBWrite extends DBBase {
     /** 推定用 (検証用) の出力先 */
     private RecordWriter valWriter = null;
 
+    /** 学習データの gzip の圧縮レベル。
+     * 5 万局面で測ると、既定のレベル 6 は 1 局面 45 µs (A005 の書き出しの約 8 割)、レベル 1 は 13 µs だった。
+     * ファイルは約 1.9 倍になるが、圧縮しない場合の 6% ほどの大きさで済む
+     */
+    static final int GZIP_LEVEL = Deflater.BEST_SPEED;
+
+    /**
+     * 圧縮レベルを指定できる GZIPOutputStream を作る
+     * @param out 書き込む先
+     * @param size バッファの大きさ
+     * @param level 圧縮レベル
+     * @return GZIPOutputStream
+     * @throws IOException 作れない場合
+     */
+    static GZIPOutputStream newGzip(OutputStream out, int size, int level) throws IOException {
+        return new GZIPOutputStream(out, size) {
+            {
+                def.setLevel(level);
+            }
+        };
+    }
+
     /**
      * 固定長レコードを GZIP 圧縮のファイルに書く。
      * RECORDS_PER_FILE 件ごとに次のファイル (prefix + 7 桁の番号 + .gz) に切り替える。
@@ -145,7 +167,7 @@ public class A005DBWrite extends DBBase {
                 close();
                 Path file = dir.resolve(prefix + String.format(Locale.JAPANESE, "%07d", fileCount) + RECORD_SUFFIX);
                 fileCount++;
-                out = new GZIPOutputStream(new BufferedOutputStream(Files.newOutputStream(file), 1 << 20), 1 << 16);
+                out = newGzip(new BufferedOutputStream(Files.newOutputStream(file), 1 << 20), 1 << 16, GZIP_LEVEL);
             }
             out.write(record, 0, length);
             count++;
@@ -395,6 +417,15 @@ public class A005DBWrite extends DBBase {
     }
 
     /**
+     * 探索値の DB を、読み取り専用でアタッチする SQL を作る (接続は {@link DBBase#readOnlyConfig()} で開いておく)
+     * @param searchDb 探索値の DB のパス
+     * @return SQL
+     */
+    static String toAttachSql(String searchDb) {
+        return "ATTACH DATABASE '" + toReadOnlyUri(searchDb).replace("'", "''") + "' AS " + SEARCH_SCHEMA;
+    }
+
+    /**
      * 探索値の DB (A004DBSearch が作る 元の名前_search.db) があれば、アタッチする
      * @param stmtTarget 読み込む DB のステートメント
      * @return アタッチした場合は true
@@ -413,7 +444,7 @@ public class A005DBWrite extends DBBase {
             return false;
         }
         System.out.println("探索値の DB があります (教師信号としてattachします): " + searchDb);
-        final String execute = "ATTACH DATABASE '" + searchDb.replace("'", "''") + "' AS " + SEARCH_SCHEMA;
+        final String execute = toAttachSql(searchDb);
         stmtTarget.execute(execute);
         System.out.println(execute);
         return true;
@@ -713,7 +744,7 @@ public class A005DBWrite extends DBBase {
                     key[2] = row[2];
                     key[3] = row[3];
                     searchEval = Double.isNaN(eval) ? null : (float) eval;
-                    createSaveData(null, null, null,
+                    createSaveData(null, null,
                             new TableKey(key), row[4], row[5], row[6], row[7]);
                     printTimer(countNow, null, null, null, "2/2 write mixed=" + mixedCount);
                 }
@@ -849,7 +880,6 @@ public class A005DBWrite extends DBBase {
 
     @Override
     public void createSaveData(
-            MainDatabase ignore1,
             PreparedStatement ignore2,
             PreparedStatement ignore3,
             TableKey tableKey,

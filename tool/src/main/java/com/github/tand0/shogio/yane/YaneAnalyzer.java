@@ -24,9 +24,9 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * GPU は使わないが、jar を使うので、{@link YaneMatch} と同じくプロジェクトのルートから動かす。
  * </p>
- * <pre>
+ * <pre>{@code
  *   wsl -e java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.yane.YaneAnalyzer
- * </pre>
+ * }</pre>
  * 結果は out の ana.txt に書く。点数は全部、ShogiO から見た値。
  * 時間が短いと点数が外れることがあるので、気になった手は ms を増やして調べ直すこと。
  * <ul>

@@ -9,7 +9,6 @@ import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.engin.StatusManager;
 import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.MainDatabase;
-import com.github.tand0.shogio.util.TensoInterface;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -26,10 +25,13 @@ public class CsaMyAppBridge {
     private final MainDatabase helper = new MainDatabaseLinux();
 
     /** 評価値用 */
-    private final TensoInterface tFLiteManager = new TFLiteManagerLinux();
+    private final TFLiteManagerLinux tFLiteManager = new TFLiteManagerLinux();
 
     /** 悪手を残すファイル (null なら残さない。{@link BadMoveStore} を参照) */
     private Path badMoveFile;
+
+    /** プロセスを終える前に、動いている推論が終わるのを待つ時間の上限 (秒) */
+    private static final int EXIT_WAIT_SECONDS = 10;
 
     /** true: 対局の後の悪手の確認が終わったら、悪手を保存してプロセスを終える */
     private boolean exitAfterBadMoveCheck;
@@ -93,9 +95,11 @@ public class CsaMyAppBridge {
      * @param request 接続の要求 (アプリの「接続」ボタンと同じ)
      */
     public void run(MessageConnectRequest request) {
+        tFLiteManager.warmUp();  // 接続する前に済ませる (対局が始まると持ち時間を使ってしまう)
         statusManager.forGUI(forGUI);
         statusManager.setDatabase(helper);
         statusManager.setTFLiteManager(tFLiteManager);
+        statusManager.evalCommentAlways(true);  // 棋譜の分析に使うので、CSA 拡張モードでなくても付ける
         //
         // スレッドとして起動する
         Thread t1 = new Thread(statusManager, "engine_StatusManager");
@@ -129,6 +133,9 @@ public class CsaMyAppBridge {
             System.out.println("bad move save failed: " + e.getMessage());
         }
         if (finished && exitAfterBadMoveCheck) {
+            if (!tFLiteManager.stopForExit(EXIT_WAIT_SECONDS)) {
+                System.out.println("推論が止まるのを待てなかったので、そのまま終わります");
+            }
             System.exit(0);
         }
     }

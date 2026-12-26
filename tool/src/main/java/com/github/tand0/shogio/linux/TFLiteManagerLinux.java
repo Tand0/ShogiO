@@ -20,11 +20,15 @@ import org.tensorflow.types.TFloat32;
 import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.IntStream;
 
 /**
  * TensorFlow (SavedModel) で評価値を求めるクラス (PC 用)。
@@ -72,6 +76,39 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         }
         return ((count + PADDED_STEP - 1) / PADDED_STEP) * PADDED_STEP;
     }
+
+    /** 推論に渡す局面数の種類 (paddedBatch() が返す値) を、小さい順に全部求める
+     * @param max 1 回の推論に渡す局面数の上限
+     * @return 局面数のリスト
+     */
+    static List<Integer> paddedSizes(int max) {
+        return IntStream.rangeClosed(1, max).map(TFLiteManagerLinux::paddedBatch).distinct().boxed().toList();
+    }
+
+    /** GPU 版で、対局の前に全部の大きさの推論を済ませておく (CPU 版やモデルが無い場合は何もしない)。
+     * TensorFlow は、初めての大きさの推論のときに GPU の準備をするので、数秒かかることがある。
+     * 対局中に準備が始まると、その間は 1 局面も読めず、残り時間が少ないときにランダムな手を指してしまう
+     */
+    public void warmUp() {
+        if ((merger == null) || !isAvailable()) {
+            return;
+        }
+        final long start = System.nanoTime();
+        final Table table = new Table(null, 0);
+        try {
+            for (int size : paddedSizes(maxBatch)) {
+                for (int i = 0; i < WARM_UP_REPEAT; i++) {
+                    runCompiledModelBatch(Collections.nCopies(size, table));
+                }
+            }
+        } catch (RuntimeException e) {
+            System.out.println("GPU の準備に失敗しました (対局は続けます): " + e);
+        }
+        System.out.println("GPU の準備が終わりました: " + (System.nanoTime() - start) / 1_000_000 + " ms");
+    }
+
+    /** warmUp() で、1 つの大きさを推論する回数 (2 回目に XLA のコンパイルをすることがある) */
+    private static final int WARM_UP_REPEAT = 2;
 
     /** GPU 版の TensorFlow を使っているか (run_search.sh が GPU を見つけたときに付ける javacpp の設定) */
     public static final String PLATFORM_EXTENSION = "org.bytedeco.javacpp.platform.extension";
@@ -270,6 +307,24 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         return Boolean.parseBoolean(System.getProperty(MERGE_PROPERTY, String.valueOf(isGpuBuild())));
     }
 
+    /** 推論中は読み取りロックを持つ。{@link #stopForExit(int)} が書き込みロックを取ると、推論を始められなくなる */
+    private final ReentrantReadWriteLock exitLock = new ReentrantReadWriteLock(true);
+
+    /** プロセスを終える直前に呼び、動いている推論が終わるのを待って、新しい推論を始められなくする。
+     * 推論中に System.exit() を呼ぶと、GPU のライブラリの後片付けと推論がぶつかって、プロセスが異常終了する。
+     * ロックは返さないので、この後に推論を呼んだスレッドは、プロセスが終わるまで止まる
+     * @param seconds 待つ時間の上限 (秒)
+     * @return true: 推論が止まった。false: 時間内に止まらなかった
+     */
+    public boolean stopForExit(int seconds) {
+        try {
+            return exitLock.writeLock().tryLock(seconds, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     /** 複数の局面の先手勝率を、ほかのスレッドとまとめずに求める
      * @param tables 局面テーブルのリスト
      * @return 先手勝率の配列 (tables と同じ順番。モデルが無い場合や異常な出力の局面は null)
@@ -284,7 +339,13 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         for (int start = 0; start < tables.size(); start += maxBatch) {
             final int count = Math.min(maxBatch, tables.size() - start);
             final long t0 = System.nanoTime();
-            final float[] output = runModel(f, tables, start, count);
+            final float[] output;
+            exitLock.readLock().lock();
+            try {
+                output = runModel(f, tables, start, count);
+            } finally {
+                exitLock.readLock().unlock();
+            }
             evalNanos.addAndGet(System.nanoTime() - t0);
             evalCount.addAndGet(count);
             callCount.incrementAndGet();

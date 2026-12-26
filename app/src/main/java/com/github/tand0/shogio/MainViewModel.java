@@ -1,17 +1,21 @@
 package com.github.tand0.shogio;
 
+import android.annotation.SuppressLint;
 import android.os.Handler;
 import android.os.Looper;
 
+import androidx.annotation.AnyThread;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 
+import com.github.tand0.shogio.engin.HandServer;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.AbstractTable;
 
+import java.io.File;
 import java.util.List;
 
 /**
@@ -32,6 +36,117 @@ public class MainViewModel extends ViewModel {
     /** 状態管理 (StatusManager) への要求先 */
     private SendListener status;
 
+    /** 保存先を選んでもらっている間の棋譜 (無ければ null)。画面が作り直されても残すため、ここに置く */
+    private String pendingCsa;
+
+    /** 保存する棋譜の設定
+     * @param csa CSA 形式の棋譜 (null なら消す)
+     */
+    public void setPendingCsa(String csa) {
+        this.pendingCsa = csa;
+    }
+
+    /** 保存する棋譜の取得
+     * @return CSA 形式の棋譜 (無ければ null)
+     */
+    public String getPendingCsa() {
+        return this.pendingCsa;
+    }
+
+    /** コピー先のフォルダを選んでもらっている間の、選んだ棋譜 (無ければ null) */
+    private List<File> pendingKifu;
+
+    /** コピーする棋譜の設定
+     * @param files 棋譜 (null なら消す)
+     */
+    public void setPendingKifu(List<File> files) {
+        this.pendingKifu = files;
+    }
+
+    /** コピーする棋譜の取得
+     * @return 棋譜 (無ければ null)
+     */
+    public List<File> getPendingKifu() {
+        return this.pendingKifu;
+    }
+
+    /** 画面を点けたままにするか。画面が作り直されても続けられるように、ここに置く */
+    private boolean keepScreenOn;
+
+    /** 画面を点けたままにするかの設定
+     * @param keepScreenOn true なら点けたままにする
+     */
+    public void setKeepScreenOn(boolean keepScreenOn) {
+        this.keepScreenOn = keepScreenOn;
+    }
+
+    /** 画面を点けたままにするかの取得
+     * @return true なら点けたままにする
+     */
+    public boolean isKeepScreenOn() {
+        return this.keepScreenOn;
+    }
+
+    /** 相手の手を入力する対局 (無ければ null)。画面が作り直されても続けられるように、ここに置く */
+    private HandServer handServer;
+
+    /** 相手の手を入力する対局を途中から始めるための、CSA 形式の棋譜 (無ければ null) */
+    private String handCsa;
+
+    /** 探索の設定 (最大局面数、最大非変化許容、最大探索深さ、最小探索幅)。
+     * 最初の値は fragment_setting.xml のスライダーの値と同じ (設定のタブを開かずに対局したとき用) */
+    private int[] explorerSetting = {300_000, 25, 4, 20};
+
+    /** 相手の手を入力する対局の設定
+     * @param handServer 対局
+     */
+    public void setHandServer(HandServer handServer) {
+        this.handServer = handServer;
+    }
+
+    /** 相手の手を入力する対局の取得
+     * @return 対局 (無ければ null)
+     */
+    public HandServer getHandServer() {
+        return this.handServer;
+    }
+
+    /** 途中から始める棋譜の設定
+     * @param handCsa CSA 形式の棋譜
+     */
+    public void setHandCsa(String handCsa) {
+        this.handCsa = handCsa;
+    }
+
+    /** 途中から始める棋譜の取得
+     * @return CSA 形式の棋譜 (無ければ null)
+     */
+    public String getHandCsa() {
+        return this.handCsa;
+    }
+
+    /** 探索の設定を覚える
+     * @param explorerSetting 最大局面数、最大非変化許容、最大探索深さ、最小探索幅
+     */
+    public void setExplorerSetting(int... explorerSetting) {
+        this.explorerSetting = explorerSetting;
+    }
+
+    /** 探索の設定の取得
+     * @return 最大局面数、最大非変化許容、最大探索深さ、最小探索幅
+     */
+    public int[] getExplorerSetting() {
+        return this.explorerSetting;
+    }
+
+    /** アプリの画面が終わったら、相手の手を入力する対局も閉じる */
+    @Override
+    protected void onCleared() {
+        if (handServer != null) {
+            handServer.close();
+        }
+    }
+
     /**
      * コンストラクタ
      * キャンバス用の手テーブルに初期局面を設定する
@@ -43,6 +158,8 @@ public class MainViewModel extends ViewModel {
      * ログを追加する。どのスレッドから呼んでも良い (UIスレッドの外からの場合は UIスレッドに渡す)
      * @param message メッセージ
      */
+    @SuppressLint("ThreadConstraint") // UIスレッドかどうかは中で確かめているが、lint には分からない
+    @AnyThread
     public void appendLog(String message) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             // UIスレッドの内から呼ばれた場合

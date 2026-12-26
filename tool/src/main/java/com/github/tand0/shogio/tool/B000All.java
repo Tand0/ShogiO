@@ -187,11 +187,16 @@ public class B000All {
      * @throws InterruptedException 割り込まれた場合
      */
     static void main(String[] arg) throws SQLException, IOException, InterruptedException {
+        //
         System.setOut(
                 new PrintStream(
                         new FileOutputStream(FileDescriptor.out),
                         true, StandardCharsets.UTF_8));
         final Options options = parse(arg);
+        //
+        // A000All は冪等性があるので、入ってない場合はここで動かしても問題ない
+        A000All.main(new String[0]);
+        //
         final String[] searchArgs = options.searchArgs().toArray(new String[0]);
         new A004DBSearch().parseArgs(searchArgs);  // 片付ける前に、A004DBSearch の引数を確かめる
         //

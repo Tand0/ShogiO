@@ -58,8 +58,7 @@ public class DBBaseProgressTest {
     public void executeQueryWithProgressTest() throws SQLException {
         final DBBase db = new DBBase() {
             @Override
-            public void createSaveData(com.github.tand0.shogio.util.MainDatabase base,
-                                       java.sql.PreparedStatement ps1, java.sql.PreparedStatement ps2,
+            public void createSaveData(java.sql.PreparedStatement ps1, java.sql.PreparedStatement ps2,
                                        com.github.tand0.shogio.util.TableKey tableKey,
                                        long win, long los, long turn, long max) {
                 // EMPTY (テストでは使わない)

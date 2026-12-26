@@ -10,6 +10,7 @@ import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -28,9 +29,9 @@ import java.util.concurrent.TimeUnit;
  * TensorFlow Java には Windows 用のネイティブライブラリが無いので、WSL で、プロジェクトのルートから動かす。
  * 先に {@code gradlew :tool:jar :tool:copyRuntimeLibs} で jar を作っておく (対局中は作り直さないこと)。
  * </p>
- * <pre>
+ * <pre>{@code
  *   wsl -e java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.yane.YaneMatch games=5
- * </pre>
+ * }</pre>
  * 将棋サーバは、この JVM の中で {@link CsaServer} を動かす (ruby の shogi-server は使わない)。
  * サーバの通信の記録は out の server.log、サーバが書いた棋譜は out の kifu に残る。
  * 開始局面は {@link #OPENINGS} の 5 種類を順に使い、1 局ごとに先後を入れ替える
@@ -416,12 +417,17 @@ public final class YaneMatch {
         }
     }
 
+    /** ポートを確かめるときに、つながるのを待つ時間 (ミリ秒)。
+     * WSL のミラーモードでは、誰も待っていないポートにつなぐと、断られずに 2 分以上待たされることがある */
+    private static final int CONNECT_WAIT_MS = 2000;
+
     /** ポートで待っているプログラムがあるか
      * @param port ポート
      * @return あるなら true
      */
     private static boolean isListening(int port) {
-        try (Socket ignored = new Socket("localhost", port)) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("localhost", port), CONNECT_WAIT_MS);
             return true;
         } catch (IOException e) {
             return false;

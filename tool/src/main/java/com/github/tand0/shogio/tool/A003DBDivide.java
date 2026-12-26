@@ -1,7 +1,6 @@
 package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.util.InputGen;
-import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
@@ -111,7 +110,6 @@ public class A003DBDivide extends DBBase {
 
     @Override
     public void createSaveData(
-            MainDatabase base,
             PreparedStatement ps1,
             PreparedStatement ps2,
             TableKey tableKey,

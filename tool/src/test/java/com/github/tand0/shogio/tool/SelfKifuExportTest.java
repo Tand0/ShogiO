@@ -1,5 +1,8 @@
 package com.github.tand0.shogio.tool;
 
+import com.github.tand0.shogio.engin.EngineExplorerPuct;
+import com.github.tand0.shogio.engin.EngineRandom;
+
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -142,5 +145,51 @@ public class SelfKifuExportTest {
         Files.writeString(root.resolve("vs/g1.shogio.log"), "x");
         assertEquals(List.of(root.resolve("vs/g1.csa"), root.resolve("vs/g10.csa")), SelfKifuExport.findGames(root));
         assertEquals(List.of(), SelfKifuExport.findGames(root.resolve("none")));
+    }
+
+    /** 書き出す zip は、既定では app.db.tmp のフォルダに置く。設定が無ければ tool/build の下に置く */
+    @Test
+    public void defaultOutTest() {
+        final String dir = folder.getRoot().getPath();
+        assertEquals(Path.of(dir, "self_kifu.zip"), SelfKifuExport.defaultOut(dir));
+        assertEquals(Path.of("tool/build/selfkifu/self_kifu.zip"), SelfKifuExport.defaultOut(null));
+    }
+
+    /** ランダムな手を含む対局は外す。記録が無い対局は入れて、数を知らせる */
+    @Test
+    public void randomTest() throws Exception {
+        final Path in = Files.createDirectories(folder.getRoot().toPath().resolve("in"));
+        final List<String> csa = kifu("shogio", "noprover", new int[] {1, 2, 3, 4},
+                "'summary:toryo:shogio lose:noprover win");
+        for (String name : List.of("g1", "g2", "g10")) {
+            Files.write(in.resolve(name + ".csa"), csa);
+        }
+        final String puct = "engine=" + EngineExplorerPuct.class.getName() + "\n";
+        final String random = "engine=" + EngineRandom.class.getName() + "\n";
+        // g1: 相手だけがランダムに指した。UTF-8 として読めないバイトが混ざっていても読む
+        Files.writeString(in.resolve("g1.shogio.log"), puct);
+        Files.write(in.resolve("g1.noprover.log"), ("\u00ff\n" + puct + random)
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        // g2: ランダムな手は無い。g10: 記録が無い (g1 の記録と取り違えない)
+        Files.writeString(in.resolve("g2.shogio.log"), puct);
+        final Path out = folder.getRoot().toPath().resolve("out.zip");
+        final java.io.PrintStream stdout = System.out;
+        try {
+            SelfKifuExport.main(new String[] {"in=" + in, "out=" + out});
+        } finally {
+            System.setOut(stdout);
+        }
+        final List<String> names = new ArrayList<>();
+        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(out))) {
+            ZipEntry e;
+            while ((e = zip.getNextEntry()) != null) {
+                names.add(e.getName());
+            }
+        }
+        names.sort(null);
+        assertEquals(List.of("g10_0.csa", "g2_0.csa"), names);
+        final String report = Files.readString(out.resolveSibling("self_kifu_report.txt"));
+        assertTrue(report, report.contains("ランダムな手を含む 1 局"));
+        assertTrue(report, report.contains("確かめられないまま入れた対局: 1 局"));
     }
 }

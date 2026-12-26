@@ -3,13 +3,14 @@
 
 <ScrollView
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:orientation="vertical"
     android:layout_width="fill_parent"
     android:layout_height="wrap_content"
     >
     <LinearLayout
         android:orientation="vertical"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content">
         <Button
             android:id="@+id/engine_database"
@@ -18,27 +19,47 @@
             android:text="@string/engine_database"
             android:layout_marginStart="25sp"
             android:minHeight="48dp" />
-        <Button
-            android:id="@+id/engine_eval"
-            android:layout_width="wrap_content"
+        <!-- 横に並べる。幅が足りなければ次の行に折り返す -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/engine_eval"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
-        <Button
-            android:id="@+id/engine_explorer"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/engine_explorer"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
-        <Button
-            android:id="@+id/engine_explorer_puct"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/engine_explorer_puct"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
+            android:layout_marginStart="25sp">
+            <androidx.constraintlayout.helper.widget.Flow
+                android:id="@+id/flow_eval"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:constraint_referenced_ids="engine_eval,engine_explorer,engine_explorer_puct,engine_turn"
+                app:flow_horizontalBias="0"
+                app:flow_horizontalGap="8dp"
+                app:flow_horizontalStyle="packed"
+                app:flow_wrapMode="chain"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+            <Button
+                android:id="@+id/engine_eval"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/engine_eval"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/engine_explorer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/engine_explorer"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/engine_explorer_puct"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/engine_explorer_puct"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/engine_turn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/engine_turn"
+                android:minHeight="48dp" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
         <Button
             android:id="@+id/engine_mate"
             android:layout_width="wrap_content"
@@ -75,33 +96,41 @@
             android:layout_marginStart="25sp"
             android:minHeight="48dp" />
         <Button
-            android:id="@+id/engine_turn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/engine_turn"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
-        <Button
             android:id="@+id/action_show_thread"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/action_show_thread"
             android:layout_marginStart="25sp"
             android:minHeight="48dp" />
-        <Button
-            android:id="@+id/action_flipping_vertical"
-            android:layout_width="wrap_content"
+        <!-- 横に並べる。幅が足りなければ次の行に折り返す -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/action_flipping_vertical"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
-        <Button
-            android:id="@+id/action_flipping_horizontal"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/action_flipping_horizontal"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
+            android:layout_marginStart="25sp">
+            <androidx.constraintlayout.helper.widget.Flow
+                android:id="@+id/flow_flipping"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:constraint_referenced_ids="action_flipping_vertical,action_flipping_horizontal"
+                app:flow_horizontalBias="0"
+                app:flow_horizontalGap="8dp"
+                app:flow_horizontalStyle="packed"
+                app:flow_wrapMode="chain"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+            <Button
+                android:id="@+id/action_flipping_vertical"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/action_flipping_vertical"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/action_flipping_horizontal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/action_flipping_horizontal"
+                android:minHeight="48dp" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -116,6 +145,48 @@
             android:text="@string/engine_read_csa"
             android:layout_marginStart="25sp"
             android:minHeight="48dp" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/engine_save_csa_hint"
+            android:layout_marginStart="25sp"
+            android:minHeight="24dp"
+            android:layout_marginBottom="5dp"  />
+        <!-- 横に並べる。幅が足りなければ次の行に折り返す -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="25sp">
+            <androidx.constraintlayout.helper.widget.Flow
+                android:id="@+id/flow_kifu"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:constraint_referenced_ids="engine_save_csa,kifu_save_old,kifu_delete_all"
+                app:flow_horizontalBias="0"
+                app:flow_horizontalGap="8dp"
+                app:flow_horizontalStyle="packed"
+                app:flow_wrapMode="chain"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+            <Button
+                android:id="@+id/engine_save_csa"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/engine_save_csa"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/kifu_save_old"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/kifu_save_old"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/kifu_delete_all"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/kifu_delete_all"
+                android:minHeight="48dp" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

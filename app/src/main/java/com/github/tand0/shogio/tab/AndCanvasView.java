@@ -11,6 +11,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.lifecycle.ViewModelStoreOwner;
@@ -28,6 +29,9 @@ import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.engin.HandMoves;
+import com.github.tand0.shogio.engin.HandServer;
+import com.github.tand0.shogio.R;
 
 import java.util.List;
 
@@ -463,6 +467,28 @@ public class AndCanvasView extends View {
         }
         performClick();
         //
+        final HandServer hand = viewModel.getHandServer();
+        final boolean isHand = (hand != null) && !hand.game().isFinished();
+        if (isHand) {
+            // 相手の手を入力する対局: 相手の手番のときだけ、今の局面で駒を動かせる
+            // (AI の手番に触っても、AI の指し手には影響しない)
+            final Table now = hand.game().table();
+            if (!oldNewTable.newTable().equals(now)) {
+                viewModel.setOldNewTable(new OldNewTable(null, now));  // 前の局面を見ていたら、今の局面に戻す
+                clearXY();
+                invalidate();
+                return true;
+            }
+            if (!hand.game().isOpponentTurn()) {
+                clearXY();
+                invalidate();
+                return true;
+            }
+            if ((-100 < newX) && (-100 < oldX)) {
+                clearXY();  // 直前の手の色を消すだけで終わらせず、このタッチから駒を選べるようにする
+            }
+        }
+        //
         if ((-100 < newX) && (-100 < oldX)) {
             clearXY(); // 両方に値が入っていたらクリアする
         } else {
@@ -539,6 +565,14 @@ public class AndCanvasView extends View {
                             piece = oldNewTable.newTable().getKoma(targetX1 + targetY1*B_MAX);
                         }
                         //
+                        if (isHand) {
+                            askHandMove(hand, oldNewTable.newTable(), piece, targetX1, targetY1,
+                                    (int) newX, (int) newY);
+                            clearXY();
+                            invalidate();
+                            return true;
+                        }
+                        //
                         // 成りを考えないとまずい……
                         boolean promoteYes = false;
                         boolean promoteNot = false;
@@ -609,6 +643,51 @@ public class AndCanvasView extends View {
         invalidate();
         //
         return true;
+    }
+
+    /** 相手の手を入力する対局で、選ばれた手を確かめてから指す。
+     * 成りと不成の両方があれば、先に選んでもらう。確定した手は取り消せない
+     * @param hand 対局
+     * @param table 今の局面
+     * @param piece 動かす駒
+     * @param fromX 移動元の x 位置 (打つ場合は BEAT)
+     * @param fromY 移動元の y 位置 (打つ場合は BEAT)
+     * @param toX 移動先の x 位置
+     * @param toY 移動先の y 位置
+     */
+    private void askHandMove(HandServer hand, Table table, byte piece, int fromX, int fromY, int toX, int toY) {
+        final List<String> moves = HandMoves.legal(table).stream().filter(move -> {
+            final int te = Table.changeTeStringToInt(move);
+            return (Table.changeTeToOldX(te) == fromX) && (Table.changeTeToOldY(te) == fromY)
+                    && (Table.changeTeToNewX(te) == toX) && (Table.changeTeToNewY(te) == toY)
+                    && (Table.getKomaOnly(Table.changeTeToKoma(te)) == Table.getKomaOnly(piece));
+        }).toList();
+        if (moves.isEmpty()) {
+            return;  // 指せない手
+        }
+        if (moves.size() == 1) {
+            confirmHandMove(hand, table, moves.getFirst());
+            return;
+        }
+        new AlertDialog.Builder(getContext())
+                .setTitle(R.string.hand_choose_promote)
+                .setItems(moves.stream().map(m -> HandMoves.describe(table, m)).toArray(String[]::new),
+                        (dialog, which) -> confirmHandMove(hand, table, moves.get(which)))
+                .setNegativeButton(R.string.hand_cancel, null)
+                .show();
+    }
+
+    /** 相手の手を確定してもらう
+     * @param hand 対局
+     * @param table 今の局面
+     * @param move CSA 形式の指し手
+     */
+    private void confirmHandMove(HandServer hand, Table table, String move) {
+        new AlertDialog.Builder(getContext())
+                .setMessage(getContext().getString(R.string.hand_confirm_move, HandMoves.describe(table, move)))
+                .setPositiveButton(R.string.hand_confirm, (dialog, which) -> hand.opponentMove(move))
+                .setNegativeButton(R.string.hand_cancel, null)
+                .show();
     }
 
     /** クリアする (選んでいる移動元と移動先を消す) */

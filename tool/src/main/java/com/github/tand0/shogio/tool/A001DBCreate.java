@@ -8,6 +8,8 @@ import com.github.tand0.shogio.util.TableKey;
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry;
 import org.apache.commons.compress.archivers.sevenz.SevenZFile;
 
+import org.sqlite.SQLiteConfig;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -125,11 +127,6 @@ public class A001DBCreate extends MyTimer {
         return folder + "/" + name + ".db";
     }
 
-    /**
-     * skip 対象なら trueを返す
-     * @param targetDir フォルダ名情報
-     * @return true: skip対象、 false: skipしない
-     */
     /**
      * 読み込む棋譜のファイルを選ぶ (設定の app.load.target.* の値)。
      * 空・none などの値と、まだ無いファイル (C000All で後から作る自己対局の棋譜など) は、知らせるだけで飛ばす (エラーにしない)
@@ -377,36 +374,24 @@ public class A001DBCreate extends MyTimer {
         final File tempDb = tempDbOf(dbFile);
         deleteTempDb(tempDb);
         System.out.println(dbFile.getAbsoluteFile());
+        for (File source : sources) {
+            System.out.println("merge f=" + source);
+        }
         String url = "jdbc:sqlite:" + tempDb.getAbsolutePath();
-        // 並べ替えの作業データは数 GB になるので、メモリではなく一時ファイルに置く (bulkWriteConfig の既定)
-        try (Connection conn = DriverManager.getConnection(url,
-                DBBase.bulkWriteConfig().toProperties())) {
+        // [高速化] 年ごとの DB はどれも主キーの順に並んでいるので、前から一度だけ読んでまとめ (k-way マージ)、
+        // キーの順に追記する。SQL で 1 つずつ結合すると、DB ごとに並べ替え、主キーの B-tree のあちこちを読み書きして遅い。
+        // 作りかけの名前 (.tmp) に書き、失敗したら最初から作り直すので、ジャーナルは要らない
+        // (WAL だと、書いたページを WAL と本体に 2 回書く)
+        final SQLiteConfig config = DBBase.bulkWriteConfig();
+        config.setJournalMode(SQLiteConfig.JournalMode.OFF);
+        try (Connection conn = DriverManager.getConnection(url, config.toProperties())) {
             conn.setAutoCommit(false);
             try (Statement stmt = conn.createStatement()) {
                 this.createSQL(stmt);
-                super.setCountMax(list.size()); // カウント設定
-                fileCountSum = 0;
-                for (String targetZip : list) {
-                    fileCountSum++;
-                    String targetZipDB = getTargetZipDB(folder,targetZip);
-                    System.out.println("attach f=" + targetZipDB);
-                    // テーブルがなければ生成する
-                    // 統合元 DB を attach
-                    stmt.executeUpdate("ATTACH DATABASE '" + targetZipDB + "' AS a");
-                    // myTable を集約
-                    stmt.executeUpdate(ATTACH_DATABASE);
-                    // turnTable を集約
-                    stmt.executeUpdate(ATTACH_TURN_DATABASE);
-                    // 1回ごとにコミットする
-                    conn.commit();
-                    // detach
-                    stmt.executeUpdate("DETACH DATABASE a");
-                    //
-                    printTimer(fileCountSum, null, null, null, targetZip);
-                }
             }
-            // 念押しで終了コミットを打つ
             conn.commit();
+            final long[] rows = SortedDbMerge.merge(conn, sources, this);
+            System.out.println("merged mytable=" + rows[0] + " turntable=" + rows[1]);
         }
         commitTempDb(tempDb, dbFile);
     }

@@ -31,18 +31,18 @@
     <string name="setting_stop_hint">Stop Game</string>
     <string name="setting_spinner">Select */+/-</string>
     <string name="setting_used_csa_extension">CSA Extension Mode</string>
-    <string name="setting_used_csa_extension_hint">Enable CSA Extension Mode</string>
+    <string name="setting_used_csa_extension_hint">Enable CSA Extension Mode (turn off for the WCSC)</string>
     <string name="setting_connect">Connect</string>
     <string name="setting_load">Load</string>
     <string name="engine_clean">Clean</string>
-    <string name="engine_turn">Checking the evaluation value of the game record</string>
+    <string name="engine_turn">Eval (Current)</string>
     <string name="action_show_thread">Show thread</string>
     <string name="action_flipping_vertical">Flipping vertical</string>
     <string name="action_flipping_horizontal">Flipping horizontal</string>
     <string name="setting_save">Save</string>
     <string name="engine_random">Random</string>
     <string name="engine_database">Database</string>
-    <string name="engine_eval">Eval</string>
+    <string name="engine_eval">Eval (One)</string>
     <string name="engine_db_move">Eval from DB</string>
     <string name="engine_explorer">Eval (MinMax)</string>
     <string name="engine_explorer_puct">Eval (MCTS)</string>
@@ -50,6 +50,116 @@
     <string name="engine_top_of_bad">Forbidden table</string>
     <string name="engine_read_csa">Read CSA File</string>
     <string name="engine_read_csa_hint">Read CSA File from external storage</string>
+    <string name="engine_save_csa">Save game record</string>
+    <string name="engine_save_csa_hint">Save the moves and the time used in the last (or current) game to a CSA file. Past records can be chosen from the latest 10 games kept by the app.</string>
+    <string name="kifu_save_old">Save past records</string>
+    <string name="kifu_delete_all">Delete all past records</string>
+    <string name="kifu_none">No game records.</string>
+    <string name="kifu_select">Choose records to save (%1$d games)</string>
+    <string name="kifu_select_all">All / none</string>
+    <string name="kifu_choose_folder">Choose folder</string>
+    <string name="kifu_not_selected">Choose at least one record.</string>
+    <string name="kifu_item">%1$s (%4$d moves, %5$s)\n▲%2$s △%3$s</string>
+    <string name="kifu_saved">Saved %1$d of %2$d records.</string>
+    <string name="kifu_confirm_delete">Delete all records kept by the app (%1$d games). This cannot be undone.\nThe relay game in progress and records saved in other folders are kept.</string>
+    <string name="kifu_delete">Delete all</string>
+    <string name="kifu_deleted">Deleted %1$d records.</string>
+    <string-array name="kifu_end_names">
+        <item>resigned</item>
+        <item>time up</item>
+        <item>win declared</item>
+        <item>draw declared</item>
+        <item>impasse</item>
+        <item>repetition</item>
+        <item>illegal move</item>
+        <item>illegal action by Black</item>
+        <item>illegal action by White</item>
+        <item>stopped</item>
+    </string-array>
+    <string-array name="kifu_end_keys" translatable="false">
+        <item>%TORYO</item>
+        <item>%TIME_UP</item>
+        <item>%KACHI</item>
+        <item>%HIKIWAKE</item>
+        <item>%JISHOGI</item>
+        <item>%SENNICHITE</item>
+        <item>%ILLEGAL_MOVE</item>
+        <item>%+ILLEGAL_ACTION</item>
+        <item>%-ILLEGAL_ACTION</item>
+        <item>%CHUDAN</item>
+    </string-array>
+    <string name="hand_tab">Relay</string>
+    <string name="hand_help">For games without a server: enter the opponent\'s moves on the board. The AI\'s moves are shown here.</string>
+    <string name="hand_side">AI plays</string>
+    <string name="hand_black">Black</string>
+    <string name="hand_white">White</string>
+    <string name="hand_total">Main time (seconds)</string>
+    <string name="hand_increment">Increment per turn (seconds)</string>
+    <string name="hand_from">Start from</string>
+    <string name="hand_file">Choose a CSA file to resume</string>
+    <string name="hand_ply">Resume after this many moves</string>
+    <string name="hand_ply_hint">Empty: end of the record (0 for the board position)</string>
+    <string name="hand_used_black">Time used by Black (seconds)</string>
+    <string name="hand_used_white">Time used by White (seconds)</string>
+    <string name="hand_used_hint">Empty: as recorded</string>
+    <string name="hand_name_ai">AI name (for the record)</string>
+    <string name="hand_name_opponent">Opponent name (for the record)</string>
+    <string name="hand_name_hint">Empty: automatic</string>
+    <string name="hand_opponent">Opponent</string>
+    <string name="hand_start">Start game</string>
+    <string name="hand_end">End game</string>
+    <string name="hand_save">Export record as a CSA file</string>
+    <string name="hand_reconnect">Reconnect the AI</string>
+    <string name="hand_ok">OK</string>
+    <string name="hand_cancel">Cancel</string>
+    <string name="hand_confirm">Confirm</string>
+    <string name="hand_no_record">No game record.</string>
+    <string name="hand_file_ok">Record loaded (%1$d moves).</string>
+    <string name="hand_confirm_start">AI: %1$s\nPosition after %2$d moves (shown on the board)\nTo move: %3$s\nBlack: used %4$s, left %5$s\nWhite: used %6$s, left %7$s</string>
+    <string name="hand_confirm_end">End the game: %1$s. This cannot be undone.</string>
+    <string name="hand_not_opponent_turn">It is not the opponent\'s turn.</string>
+    <string name="hand_clock">%1$s used %2$s, left %3$s</string>
+    <string name="hand_thinking"> (this move %1$d s)</string>
+    <string name="hand_ai_move">Move %1$d, AI: %2$s</string>
+    <string name="hand_opponent_move">Move %1$d, opponent: %2$s</string>
+    <string name="hand_ai_turn">AI is thinking</string>
+    <string name="hand_opponent_turn">Enter the opponent\'s move on the board</string>
+    <string name="hand_waiting">Waiting for the AI. If it is connected to another server, stop it on the Login tab and reconnect.</string>
+    <string name="hand_repetition">Fourth repetition at move %1$d: ask the referee.</string>
+    <string name="hand_result_win">AI wins</string>
+    <string name="hand_result_lose">AI loses</string>
+    <string name="hand_result_none">No winner</string>
+    <string name="hand_confirm_move">Opponent: %1$s\nThis cannot be undone.</string>
+    <string name="hand_choose_promote">Promote?</string>
+    <string-array name="hand_side_items">
+        <item>Black</item>
+        <item>White</item>
+    </string-array>
+    <string-array name="hand_from_items">
+        <item>Initial position</item>
+        <item>Last game</item>
+        <item>CSA file</item>
+        <item>Position on the board</item>
+    </string-array>
+    <string-array name="hand_end_items">
+        <item>Opponent resigned</item>
+        <item>Opponent declared a win</item>
+        <item>Opponent made an illegal move</item>
+        <item>Opponent lost on time</item>
+        <item>AI lost on time</item>
+        <item>Repetition (draw)</item>
+        <item>Interrupted</item>
+    </string-array>
+    <string-array name="hand_end_reasons">
+        <item>Resigned</item>
+        <item>Entering-king declaration (win)</item>
+        <item>Draw declaration (24-point rule; a loss at the WCSC)</item>
+        <item>Time up</item>
+        <item>Illegal move</item>
+        <item>Repetition</item>
+        <item>Move limit</item>
+        <item>Interrupted</item>
+    </string-array>
     <string name="select">Select</string>
     <string name="eval">Eval</string>
     <string name="action_report">Issues report</string>

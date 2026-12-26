@@ -125,4 +125,10 @@ public class TFLiteManagerLinuxModelDirTest {
             }
         }
     }
+
+    /** 対局の前に準備する大きさ: 推論に渡すことがある局面数が全部入っている */
+    @Test
+    public void paddedSizesTest() {
+        org.junit.Assert.assertEquals(java.util.List.of(16, 32, 64, 128, 256, 384, 512), TFLiteManagerLinux.paddedSizes(512));
+    }
 }

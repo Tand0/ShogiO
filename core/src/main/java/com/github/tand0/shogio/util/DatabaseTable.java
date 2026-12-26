@@ -1,6 +1,8 @@
 package com.github.tand0.shogio.util;
 
 
+import org.jetbrains.annotations.NotNull;
+
 import java.util.Locale;
 
 /** 勝ち負け 手テーブル */
@@ -158,11 +160,11 @@ public class DatabaseTable extends AbstractTable implements Comparable<DatabaseT
      * @return 小さい場合は負、同じ場合は 0、大きい場合は正
      */
     @Override
-    public int compareTo(DatabaseTable o) {
+    public int compareTo(@NotNull DatabaseTable o) {
         if (super.equals(o)) {
             return 0; // 局面が同じなら同じになる
         }
-        final float diff = (o != null) ? (o.rate - this.rate) : 0.5f;
+        final float diff = o.rate - this.rate;
         //
         if (diff == 0f) {
             return this.table.compareTo(o.table);

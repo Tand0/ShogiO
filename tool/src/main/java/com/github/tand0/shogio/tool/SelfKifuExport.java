@@ -1,5 +1,6 @@
 package com.github.tand0.shogio.tool;
 
+import com.github.tand0.shogio.engin.EngineRandom;
 import com.github.tand0.shogio.server.CsaServer;
 
 import java.io.FileDescriptor;
@@ -33,17 +34,23 @@ import java.util.zip.ZipOutputStream;
  * 棋譜のコメント (評価値) も書き出さない。
  * </p>
  * <p>
+ * <b>ランダムな手を含む対局も入れない</b>。持ち時間が無くなると、ShogiO は読まずにランダムな手を指すので、
+ * 勝ち負けが局面の良し悪しを表さない。棋譜と同じフォルダの動作の記録 (g1.shogio.log など) で見分けるので、
+ * 記録は棋譜と一緒に残しておくこと (記録が無い対局は、確かめられないまま入れて、局の数を表示する)。
+ * </p>
+ * <p>
  * 使い方 (Windows でも WSL でも動く。A001 を動かす前に実行する):
  * </p>
- * <pre>
+ * <pre>{@code
  *   java -cp "tool/build/libs/tool.jar;tool/build/libs/lib/*" com.github.tand0.shogio.tool.SelfKifuExport
- * </pre>
+ * }</pre>
  * 書き出した zip を config.properties の app.load.target に足すと、A001DBCreate が読み込む。
  * A001DBCreate は、DB (zip と同じ名前の .db) がもうあれば読み直さないので、
  * 棋譜を増やして書き出し直したときは、その .db を消してから A001 を動かす。
  * <ul>
  * <li>in=棋譜を探すフォルダ (コンマ区切り。下のフォルダの g1.csa、g2.csa、… を全部読む。既定 {@value #DEFAULT_IN})</li>
- * <li>out=書き出す zip (既定 {@value #DEFAULT_OUT})。表は同じフォルダの self_kifu_report.txt にも書く</li>
+ * <li>out=書き出す zip (既定は、config.properties の app.db.tmp のフォルダの {@value #OUT_NAME}。
+ *     app.db.tmp が無ければ {@value #FALLBACK_OUT})。表は同じフォルダの self_kifu_report.txt にも書く</li>
  * <li>repeat=甘く見て負けた対局を入れる回数 (既定 3)</li>
  * <li>optimism=甘く見たとみなす評価値 (負けた側から見た値。既定 500。詰みの値は数えない)</li>
  * </ul>
@@ -52,11 +59,17 @@ public final class SelfKifuExport {
     /** 既定の、棋譜を探すフォルダ */
     static final String DEFAULT_IN = "tool/build/yane";
 
-    /** 既定の、書き出す zip */
-    static final String DEFAULT_OUT = "tool/build/selfkifu/self_kifu.zip";
+    /** 既定の、書き出す zip のファイル名 (app.db.tmp のフォルダに置く) */
+    static final String OUT_NAME = "self_kifu.zip";
+
+    /** app.db.tmp が設定されていない場合に書き出す zip */
+    static final String FALLBACK_OUT = "tool/build/selfkifu/" + OUT_NAME;
 
     /** やねうら王のログイン名 (この名前が入った対局は書き出さない) */
     static final String YANE = "yane";
+
+    /** ランダムな手を指したときに、ShogiO の動作の記録に残る行 (StatusManager が書く) */
+    static final String RANDOM_LINE = "engine=" + EngineRandom.class.getName();
 
     /** 書き出す棋譜に付けるレート (A001DBCreate の app.rate.min で読み飛ばされないように、高めにする) */
     static final float RATE = 3000.0f;
@@ -282,6 +295,47 @@ public final class SelfKifuExport {
     }
 
     /**
+     * 棋譜と同じフォルダにある、その局の動作の記録 (g1.csa なら g1.shogio.log、g1.noprover.log など) を探す
+     * @param csa 棋譜のファイル
+     * @return 動作の記録のファイル
+     * @throws IOException フォルダを読めない場合
+     */
+    static List<Path> findLogs(Path csa) throws IOException {
+        final String prefix = csa.getFileName().toString().replaceAll("csa$", "");
+        try (Stream<Path> files = Files.list(csa.toAbsolutePath().getParent())) {
+            return files.filter(p -> p.getFileName().toString().startsWith(prefix)
+                    && p.getFileName().toString().endsWith(".log")).sorted().toList();
+        }
+    }
+
+    /**
+     * どちらかの ShogiO が、読む時間が無くてランダムな手を指したか
+     * @param logs その局の動作の記録
+     * @return ランダムな手が 1 手でもあれば true
+     * @throws IOException 読めない場合
+     */
+    static boolean usesRandom(List<Path> logs) throws IOException {
+        for (Path log : logs) {
+            // TensorFlow などの出力も混ざるので、UTF-8 として読めないバイトがあっても止まらない文字コードで読む
+            try (Stream<String> lines = Files.lines(log, StandardCharsets.ISO_8859_1)) {
+                if (lines.anyMatch(l -> l.strip().equals(RANDOM_LINE))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 既定の、書き出す zip の場所を決める
+     * @param dir 書き出すフォルダ (設定の app.db.tmp。設定されていなければ null)
+     * @return 書き出す zip
+     */
+    static Path defaultOut(String dir) {
+        return (dir == null) ? Path.of(FALLBACK_OUT) : Path.of(dir, OUT_NAME);
+    }
+
+    /**
      * メイン処理
      * @param arg 「名前=値」の形の引数 (クラスの説明を参照)
      * @throws IOException 読み書きできない場合
@@ -289,7 +343,7 @@ public final class SelfKifuExport {
     public static void main(String[] arg) throws IOException {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
         final Map<String, String> args = new HashMap<>(Map.of(
-                "in", DEFAULT_IN, "out", DEFAULT_OUT, "repeat", "3", "optimism", "500"));
+                "in", DEFAULT_IN, "out", "", "repeat", "3", "optimism", "500"));
         for (String a : arg) {
             final int eq = a.indexOf('=');
             if ((eq <= 0) || !args.containsKey(a.substring(0, eq))) {
@@ -303,22 +357,34 @@ public final class SelfKifuExport {
         final List<String> names = new ArrayList<>();
         int yane = 0;
         int unusable = 0;
+        int random = 0;
+        int noLog = 0;
         for (String dir : args.get("in").split(",")) {
             final Path root = Path.of(dir.strip());
             for (Path file : findGames(root)) {
                 final Game g = parse(Files.readAllLines(file, StandardCharsets.UTF_8));
                 if (g.usesYane()) {
                     yane++;
-                } else if (!g.isLearnable()) {
+                    continue;
+                }
+                if (!g.isLearnable()) {
                     unusable++;
+                    continue;
+                }
+                final List<Path> logs = findLogs(file);
+                if (usesRandom(logs)) {
+                    random++;
                 } else {
+                    if (logs.isEmpty()) {
+                        noLog++;
+                    }
                     games.add(g);
                     names.add(root.relativize(file).toString().replace('\\', '_').replace('/', '_')
                             .replaceAll("\\.csa$", ""));
                 }
             }
         }
-        final Path out = Path.of(args.get("out"));
+        final Path out = args.get("out").isBlank() ? defaultOut(DBBase.tempDir()) : Path.of(args.get("out"));
         if (out.getParent() != null) {
             Files.createDirectories(out.getParent());
         }
@@ -330,7 +396,11 @@ public final class SelfKifuExport {
         final List<String> report = new ArrayList<>();
         report.add("ShogiO 同士の対局: " + games.size() + " 局 (甘く見て負けた対局 " + optimistic + " 局を "
                 + repeat + " 回ずつ入れて、" + written + " ファイル)");
-        report.add("飛ばした対局: やねうら王 " + yane + " 局、勝ち負けが付いていない " + unusable + " 局");
+        report.add("飛ばした対局: やねうら王 " + yane + " 局、勝ち負けが付いていない " + unusable + " 局、ランダムな手を含む "
+                + random + " 局");
+        if (0 < noLog) {
+            report.add("動作の記録 (g1.*.log など) が無く、ランダムな手を確かめられないまま入れた対局: " + noLog + " 局");
+        }
         report.add("書き出し先: " + out.toAbsolutePath());
         report.add("");
         report.addAll(calibration(games));

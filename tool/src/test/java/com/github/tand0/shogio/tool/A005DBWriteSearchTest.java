@@ -114,6 +114,42 @@ public class A005DBWriteSearchTest {
         Assert.assertNull(result.get(5L));
     }
 
+    /** WAL モードの DB を読み取り専用で開き、探索値の DB をアタッチしても、-wal と -shm を作らない */
+    @Test
+    public void readOnlyAttachTest() throws Exception {
+        final File dir = tmp.newFolder("it's 100%25");
+        final File source = new File(dir, "mytable_total.db");
+        final File search = new File(A004DBSearch.toSearchDbPath(source.getAbsolutePath()));
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + source.getAbsolutePath(),
+                DBBase.bulkWriteConfig(null).toProperties());
+             Statement st = c.createStatement()) {
+            st.execute(MyTimer.CREATE_TABLE_SQL);
+            st.execute(MyTimer.CREATE_TURN_TABLE_SQL);
+            st.execute("INSERT INTO mytable VALUES (1, 2, 3, 4, 20, 2)");
+            st.execute("INSERT INTO turntable VALUES (1, 2, 3, 4, 10, 80)");
+        }
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + search.getAbsolutePath(),
+                DBBase.bulkWriteConfig(null).toProperties());
+             Statement st = c.createStatement()) {
+            st.execute(A004DBSearch.CREATE_SEARCH_TABLE_SQL);
+            st.execute("INSERT INTO searchtable VALUES (1, 2, 3, 4, 0.25, 1)");
+        }
+        try (Connection c = DriverManager.getConnection(DBBase.toReadOnlyUrl(source.getPath()),
+                DBBase.readOnlyConfig().toProperties());
+             Statement st = c.createStatement()) {
+            st.execute(A005DBWrite.toAttachSql(search.getPath()));
+            try (ResultSet rs = st.executeQuery(
+                    A005DBWrite.toSelectWithSearch(MyTimer.SELECT_ALL_TABLE + ";"))) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(0.25, rs.getDouble("seval"), 1e-9);
+            }
+        }
+        final String[] names = dir.list();
+        Assert.assertNotNull(names);
+        java.util.Arrays.sort(names);
+        Assert.assertArrayEquals(new String[] {"mytable_total.db", "mytable_total_search.db"}, names);
+    }
+
     /** 探索値の DB が total の学習データ (count.json) より新しい場合だけ作り直す
      * @throws Exception ファイルを作れない場合
      */

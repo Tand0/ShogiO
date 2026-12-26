@@ -87,7 +87,14 @@ public class StatusManagerReconnectTest {
         socket.setSoTimeout(WAIT_MS);
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-        return reader.readLine();
+        // 行の終わりは LF だけ (CSA サーバプロトコル)。CR が混ざっていないことを見るため、1 文字ずつ読む
+        final StringBuilder line = new StringBuilder();
+        int ch;
+        while (((ch = reader.read()) != -1) && (ch != '\n')) {
+            line.append((char) ch);
+        }
+        assertEquals(-1, line.indexOf("\r"));
+        return line.toString();
     }
 
     /** サーバ側から切断されたあとも、もう一度接続できること
@@ -113,6 +120,52 @@ public class StatusManagerReconnectTest {
         manager.send(request());
         try (Socket second = server.accept()) {
             assertTrue(readLogin(second).startsWith("LOGIN test test"));
+        }
+    }
+
+    /** 対局を待っている間は空の行を送り、対局が始まったら送らないこと
+     * @throws Exception 例外
+     */
+    @Test
+    public void keepAliveTest() throws Exception {
+        assertTrue("30 秒以内に送ると反則になりうる", 30_000L < StatusManager.KEEP_ALIVE_MS);
+        manager.keepAliveMs(200);
+        manager.send(request());
+        try (Socket socket = server.accept()) {
+            socket.setSoTimeout(WAIT_MS);
+            final BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            final OutputStream out = socket.getOutputStream();
+            assertTrue(reader.readLine().startsWith("LOGIN "));
+            Thread.sleep(500);
+            assertFalse("ログインが済む前に送っている", reader.ready());
+            out.write("LOGIN:test OK\n".getBytes(StandardCharsets.UTF_8));
+            assertTrue(reader.readLine().startsWith("%%GAME "));
+            final long start = System.nanoTime();
+            for (int i = 0; i < 3; i++) {
+                assertEquals("", reader.readLine());
+                out.write('\n');  // サーバも空の行を返す
+            }
+            assertTrue("間隔が短い", 500_000_000L < System.nanoTime() - start);
+            assertFalse(gui.contains(">"));  // ログには出さない
+            assertFalse(gui.contains("<"));
+            //
+            // 自分は後手。始まったら、相手が指すまで何も送らない
+            out.write(("BEGIN Game_Summary\nGame_ID:k\nName+:a\nName-:test\nYour_Turn:-\n"
+                    + "BEGIN Time\nTotal_Time:600\nEND Time\nEND Game_Summary\n").getBytes(StandardCharsets.UTF_8));
+            String line = reader.readLine();
+            while (line.isEmpty()) {
+                line = reader.readLine();
+            }
+            assertEquals("AGREE", line);
+            out.write("START:k\n".getBytes(StandardCharsets.UTF_8));
+            waitGui("<START:k");
+            Thread.sleep(100);
+            while (reader.ready()) {
+                assertEquals("", reader.readLine());  // 始まる前に送った分
+            }
+            Thread.sleep(700);
+            assertFalse("対局中に空の行を送っている", reader.ready());
         }
     }
 
@@ -142,7 +195,7 @@ public class StatusManagerReconnectTest {
             manager.send(new MessageRequest() {
                 @Override
                 public void run(StatusManager m) throws InterruptedException {
-                    m.sendSocket("TEST\r\n");
+                    m.sendSocket("TEST\n");
                     for (SelectionKey key : m.selector.keys()) {
                         if (key.channel() instanceof SocketChannel) {
                             ops[0] = key.interestOps();

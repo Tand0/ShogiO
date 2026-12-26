@@ -1,6 +1,5 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.TableKey;
 
@@ -105,7 +104,6 @@ public class A002DBSmall extends DBBase {
 
     @Override
     public void createSaveData(
-            MainDatabase base,
             PreparedStatement ps1,
             PreparedStatement ps2,
             TableKey tableKey,

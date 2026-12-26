@@ -177,6 +177,7 @@ public class AndSettingFragment extends Fragment {
         int maxNoChange = (int) this.explorerMaxNoChange.getValue();
         int maxLevel = (int) this.explorerMaxLevel.getValue();
         int minSon = (int) this.explorerMinSon.getValue();
+        viewModel.setExplorerSetting(maxTableFactory, maxNoChange, maxLevel, minSon);
         try {
             viewModel.getStatus().send(
                     new MessageRequest() {

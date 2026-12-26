@@ -43,6 +43,21 @@ public class CsaMyAppBridgeDatabaseLinuxTest {
         }
     }
 
+    /** WAL モードの DB を開いても -wal と -shm を作らない (閉じずに終わっても残らない) */
+    @Test
+    public void noWalFilesTest() throws Exception {
+        final File file = createDb();
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
+             Statement st = c.createStatement()) {
+            st.execute("PRAGMA journal_mode=WAL");
+        }
+        try (MainDatabaseLinux db = new MainDatabaseLinux(file.getAbsolutePath())) {
+            Assert.assertArrayEquals(new long[]{30, 40}, db.getData(new long[]{5, 6, 7, 8}));
+            // まだ閉じていない
+            Assert.assertArrayEquals(new String[]{"small.db"}, folder.getRoot().list());
+        }
+    }
+
     /** DB のファイルが無いときは null を返し、空の DB ファイルを作らない */
     @Test
     public void noFileTest() throws Exception {

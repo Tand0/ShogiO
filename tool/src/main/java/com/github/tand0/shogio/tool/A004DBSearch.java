@@ -11,7 +11,6 @@ import com.github.tand0.shogio.util.TableKey;
 import com.github.tand0.shogio.util.TensoInterface;
 
 import org.sqlite.SQLiteConfig;
-import org.sqlite.SQLiteOpenMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -110,7 +109,7 @@ public class A004DBSearch extends MyTimer {
 
     /** 探索値の DB に入れる局面数の上限 (0 は全部)。
      * 作りかけの DB の続きから探索する場合は、保存済みの局面も含めた数 */
-    private long limit = 3000000;
+    private long limit = 1000000;
 
     /** 読みの深さ */
     private int depth = 1;
@@ -252,7 +251,7 @@ public class A004DBSearch extends MyTimer {
      * @throws IOException 起動できなかった場合
      * @throws InterruptedException 割り込まれた場合
      */
-    private static int runProcess(List<String> command, File dir) throws IOException, InterruptedException {
+    static int runProcess(List<String> command, File dir) throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
         pb.redirectErrorStream(true);  // 標準エラーを標準出力に合流させる
         pb.inheritIO();                // 標準出力をそのまま表示する
@@ -421,16 +420,6 @@ public class A004DBSearch extends MyTimer {
         return toSideToMoveRate(res.eval(), table);
     }
 
-    /** 読み取り専用の DB の URL を作る
-     * (immutable=1 にして、WSL から Windows のドライブの DB を読むときにロックを使わないようにする。
-     * そのため、読んでいる間は元の DB を他のプログラムで書き換えないこと)
-     * @param path DB のパス
-     * @return URL
-     */
-    private static String toReadOnlyUrl(String path) {
-        return "jdbc:sqlite:file:" + new File(path).getAbsolutePath() + "?immutable=1";
-    }
-
     /**
      * 探索して保存する
      * @throws SQLException SQL の例外
@@ -497,15 +486,13 @@ public class A004DBSearch extends MyTimer {
             if (!tenso.isAvailable()) {
                 throw new IOException("モデルを読み込めません: " + modelDir);
             }
-            SQLiteConfig readConfig = new SQLiteConfig();
-            readConfig.setReadOnly(true);
-            readConfig.setOpenMode(SQLiteOpenMode.OPEN_URI);
+            SQLiteConfig readConfig = DBBase.readOnlyConfig();
             // ORDER BY RANDOM() の並べ替えの一時ファイルも、app.db.tmp のフォルダに置く
             final String tempDir = DBBase.tempDir();
             if (tempDir != null) {
                 readConfig.setTempStoreDirectory(tempDir);
             }
-            try (Connection connRead = DriverManager.getConnection(toReadOnlyUrl(sourceDb),
+            try (Connection connRead = DriverManager.getConnection(DBBase.toReadOnlyUrl(sourceDb),
                     readConfig.toProperties());
                  Connection save = DriverManager.getConnection("jdbc:sqlite:" + tempDbFile.getAbsolutePath(),
                          DBBase.bulkWriteConfig().toProperties())) {

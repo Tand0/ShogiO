@@ -137,7 +137,7 @@
             android:autofillHints="@string/setting_used_csa_extension_hint"
             android:layout_marginStart="100sp"
             android:minHeight="48dp"
-            android:checked="true"/>
+            android:checked="false"/>
 
         <TextView
             android:layout_width="wrap_content"

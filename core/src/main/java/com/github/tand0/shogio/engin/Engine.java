@@ -17,7 +17,7 @@ public abstract class Engine implements Runnable, SendListener {
     private final BlockingQueue<Object> queue = new ArrayBlockingQueue<>(100);
 
     /** 最善手情報 */
-    private EngineResponse now;
+    private volatile EngineResponse now;
 
     /** engine 名を取得する
      * @return engine 名

@@ -1062,6 +1062,26 @@ public class Table implements Comparable<Table> {
      * @return 合法手のリスト
      */
     public  <T extends AbstractTable> List<T> createChild(Function1<Table, T> creator, boolean onlyCheck) {
+        return createChild(creator, onlyCheck, true);
+    }
+
+    /** 入玉宣言できる局面でも、宣言せずに指し続けるときの合法手のリストの取得
+     * (createChild() は、入玉宣言できる局面では指し手を返さない)
+     * @return 合法手のリスト
+     */
+    public List<AbstractTable> createChildWithoutDeclare() {
+        return createChild(table -> new AbstractTable(table.clone()), false, false);
+    }
+
+    /** 合法手のリストの取得
+     * @param creator 合法手を指した後の局面テーブルから要素を作る関数 (null を返すと追加しない)
+     * @param onlyCheck true なら王手を掛け得ない手を省く
+     * @param declare true なら入玉宣言できる局面を勝ち負けの決まった局面として扱う
+     * @param <T> リストの要素の型
+     * @return 合法手のリスト
+     */
+    private <T extends AbstractTable> List<T> createChild(
+            Function1<Table, T> creator, boolean onlyCheck, boolean declare) {
         // [高速化] 合法手は数十～百数十手あるので、最初から大きめに取って配列の作り直しを避ける
         final List<T> list = new ArrayList<>(CHILD_CAPACITY);
         final long[] undo = this.createUndo(); // cloneを作って戻せるようにする
@@ -1077,7 +1097,7 @@ public class Table implements Comparable<Table> {
             target.emitChild(list, creator, undo); // すでに詰ましている (勝ち: 元の局面を 1 つだけ返す)
             return list;
         }
-        final int ans = target.isKingWin(side, all);
+        final int ans = declare ? target.isKingWin(side, all) : 0;
         if (0 < ans) {
             target.emitChild(list, creator, undo); // 入玉で勝った
             return list;

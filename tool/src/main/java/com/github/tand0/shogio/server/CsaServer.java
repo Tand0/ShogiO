@@ -59,9 +59,9 @@ import java.util.regex.Pattern;
  * <p>
  * 単独でも動かせる (ShogiO のアプリをつないで試すときなど):
  * </p>
- * <pre>
+ * <pre>{@code
  *   java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.server.CsaServer port=4081 out=tool/build/csa-server
- * </pre>
+ * }</pre>
  */
 public final class CsaServer implements Closeable {
     /** 最大手数 (開始局面までの指し手も数える。ruby の shogi-server と同じ) */

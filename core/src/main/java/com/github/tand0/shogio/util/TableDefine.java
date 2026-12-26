@@ -663,7 +663,8 @@ public interface TableDefine {
                     }
                     //
                     // 定跡は勝ち負けありの５割とする
-                    eval.add(new DatabaseTable(table,1000L,1000L));
+                    // (合計 52。app.border = 50 を超えないと、A002DBSmall でアプリの定跡から外れる)
+                    eval.add(new DatabaseTable(table,ONE_LOS*26,ONE_LOS*26));
                     //
                 } else {
                     // 指し手チェック

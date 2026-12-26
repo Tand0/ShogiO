@@ -24,7 +24,7 @@ public class AndFragmentAdapter extends FragmentStateAdapter {
     }
     /**
      * タブの位置に合わせたフラグメントを作る
-     * (0:ログ, 1:設定, 2:指し手, 3:選択, 4:評価)
+     * (0:ログ, 1:設定, 2:指し手, 3:選択, 4:評価, 5:手入力)
      * @param position タブの位置
      * @return フラグメント
      * @throws UnsupportedOperationException タブの位置が範囲外の場合
@@ -42,6 +42,8 @@ public class AndFragmentAdapter extends FragmentStateAdapter {
             return new AndButtonFragment();
         } else if (position == 4) {
             return new AndEvalListFragment();
+        } else if (position == 5) {
+            return new AndHandFragment();
         }
         throw new java.lang.UnsupportedOperationException("createFragment");
     }
@@ -60,8 +62,10 @@ public class AndFragmentAdapter extends FragmentStateAdapter {
             return R.string.setting_turn;
         } else if (position == 3) {
             return R.string.select;
-        } else {
+        } else if (position == 4) {
             return R.string.eval;
+        } else {
+            return R.string.hand_tab;
         }
     }
     /**
@@ -70,7 +74,7 @@ public class AndFragmentAdapter extends FragmentStateAdapter {
      */
     @Override
     public int getItemCount() {
-        return 5;
+        return 6;
     }
 
 }

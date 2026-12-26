@@ -1,6 +1,5 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.TableKey;
 
@@ -134,14 +133,10 @@ public abstract class DBBase extends MyTimer {
             String targetDB = MyPropertiesAccess.getString(targetDBString);
             System.out.println("run start! load=" + targetDB + " save=" + saveDb);
             //
-            SQLiteConfig config = new SQLiteConfig();
-            // WAL モードにする // ディスクへの書き込みを高速化
-            config.setJournalMode(SQLiteConfig.JournalMode.WAL);
-            // OSのディスク書き込み完了を待たずに、次の処理へ進む
-            config.setSynchronous(SQLiteConfig.SynchronousMode.OFF);
+            SQLiteConfig config = readOnlyConfig();
             // 一時的な作業データを、ディスクではなくメモリ（RAM）上で処理する
             config.setTempStore(SQLiteConfig.TempStore.MEMORY);
-            try (Connection connTarget = DriverManager.getConnection(fToU(targetDB),
+            try (Connection connTarget = DriverManager.getConnection(toReadOnlyUrl(targetDB),
                     config.toProperties());
                  Statement stmtTarget = connTarget.createStatement(
                          ResultSet.TYPE_FORWARD_ONLY,
@@ -249,6 +244,49 @@ public abstract class DBBase extends MyTimer {
             throw new java.io.UncheckedIOException("app.db.tmp のフォルダを作れません: " + dir, e);
         }
         return dir.toAbsolutePath().toString();
+    }
+
+    /**
+     * 読み取り専用の接続の設定 ({@link #toReadOnlyUrl(String)} の URL と一緒に使う)。
+     * {@link #toReadOnlyUri(String)} を ATTACH することもできる
+     * @return 設定 (DriverManager.getConnection(url, config.toProperties()) で使う)
+     */
+    public static SQLiteConfig readOnlyConfig() {
+        final SQLiteConfig config = new SQLiteConfig();
+        config.setReadOnly(true);
+        config.setOpenMode(org.sqlite.SQLiteOpenMode.OPEN_URI);
+        return config;
+    }
+
+    /**
+     * 読み取り専用の DB の URL を作る ({@link #readOnlyConfig()} の設定で開くこと)。
+     * 注意は {@link #toReadOnlyUri(String)} を参照
+     * @param path DB のパス
+     * @return URL
+     */
+    public static String toReadOnlyUrl(String path) {
+        return "jdbc:sqlite:" + toReadOnlyUri(path);
+    }
+
+    /**
+     * 読み取り専用の DB の URI (file:...) を作る。ATTACH DATABASE にも使える。
+     * immutable=1 にするので、
+     * <ul>
+     * <li>WAL モードの DB を読んでも、-wal と -shm のファイルを作らない
+     *     (immutable=1 が無いと、読み取り専用の接続は、閉じてもこの 2 つを消せずに残す)</li>
+     * <li>WSL から Windows のドライブの DB を読むときに、ロックを使わない</li>
+     * </ul>
+     * そのため、読んでいる間は元の DB を他のプログラムで書き換えないこと。
+     * また、-wal に残っている (DB 本体に書き戻していない) データは読まない
+     * @param path DB のパス
+     * @return URI
+     */
+    static String toReadOnlyUri(String path) {
+        // URI で特別な意味を持つ文字を置き換える (% を最初に置き換える)
+        final String file = new java.io.File(path).getAbsolutePath().replace('\\', '/')
+                .replace("%", "%25").replace("?", "%3f").replace("#", "%23");
+        // Windows の C:/xxx は /C:/xxx にする
+        return "file:" + (file.startsWith("/") ? "" : "/") + file + "?immutable=1";
     }
 
     /** 書き込み用の接続のキャッシュの大きさ (KiB。負の値は KiB 単位の指定) */
@@ -454,9 +492,7 @@ public abstract class DBBase extends MyTimer {
      */
     public void runSearch(Statement stmtTarget, long countMax) throws IOException,SQLException {
         String saveDb = getWriteDb();
-        String allDb = MyPropertiesAccess.getString(PropertyDefine.APP_DB_ALL);
-        try (MainDatabaseImpl allMainDataBase = new MainDatabaseImpl(fToU(allDb));
-             Connection connSave = DriverManager.getConnection(fToU(saveDb),
+        try (Connection connSave = DriverManager.getConnection(fToU(saveDb),
                      bulkWriteConfig().toProperties())) {
             //
             // 保存一括用セッションの作成
@@ -510,7 +546,7 @@ public abstract class DBBase extends MyTimer {
                         }
                         TableKey tableKey = new TableKey(key);
                         //
-                        createSaveData(allMainDataBase, ps1, ps2, tableKey, win, los, turn, max);
+                        createSaveData(ps1, ps2, tableKey, win, los, turn, max);
                         //
                         printTimer(countNow, connSave, ps1, ps2, getSaveDb());
                     }
@@ -576,7 +612,6 @@ public abstract class DBBase extends MyTimer {
     }
 
     /** 元データから何かを作って保存する
-     * @param base データ取得用全データベース
      * @param ps1 保存用のデータベース
      * @param ps2 保存用のデータベース
      * @param tableKey テーブルキー
@@ -587,7 +622,6 @@ public abstract class DBBase extends MyTimer {
      * @throws SQLException SQL Exception
      */
     public abstract void createSaveData(
-            MainDatabase base,
             PreparedStatement ps1,
             PreparedStatement ps2,
             TableKey tableKey,

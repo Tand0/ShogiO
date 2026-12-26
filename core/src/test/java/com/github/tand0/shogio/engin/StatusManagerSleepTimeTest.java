@@ -142,4 +142,17 @@ public class StatusManagerSleepTimeTest {
     public void timeUnitTest() {
         assertEquals(57, StatusManager.computeSleepTime(1_500_000, 0, 0, 0, 0, 0, 1L));
     }
+
+    /** 持ち時間がほとんど無くても、考える時間を 0 にしない (0 にするとランダムな手を指してしまう) */
+    @Test
+    public void thinkTimeTest() {
+        assertEquals(9000, StatusManager.computeThinkMs(10, 600_000, 1000L));  // ふだんは 1 秒早く指す
+        assertEquals(1000, StatusManager.computeThinkMs(2, 60_000, 1000L));
+        // 1 秒未満は切り捨てられるので、残り 1 秒でも考える
+        assertEquals(StatusManager.SHORT_THINK_MS, StatusManager.computeThinkMs(1, 1000, 1000L));
+        assertEquals(StatusManager.SHORT_THINK_MS, StatusManager.computeThinkMs(1, 60_000, 60_000L));
+        // ミリ秒で数える対局では、残りに合わせて短くする
+        assertEquals(150, StatusManager.computeThinkMs(1, 3000, 1L));
+        assertEquals(0, StatusManager.computeThinkMs(1, -5, 1L));
+    }
 }

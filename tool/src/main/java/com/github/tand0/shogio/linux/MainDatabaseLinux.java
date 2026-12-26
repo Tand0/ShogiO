@@ -1,5 +1,6 @@
 package com.github.tand0.shogio.linux;
 
+import com.github.tand0.shogio.tool.DBBase;
 import com.github.tand0.shogio.tool.MyPropertiesAccess;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.PropertyDefine;
@@ -36,8 +37,10 @@ public class MainDatabaseLinux implements AutoCloseable, MainDatabase {
             return;
         }
         try {
-            String url = "jdbc:sqlite:" + (new File(dbPath)).getAbsolutePath();
-            connSecondSelect = DriverManager.getConnection(url);
+            // 対局のプロセスは DB を閉じずに終わる (System.exit() や強制終了) ので、
+            // -wal と -shm を作らない読み取り専用で開く。対局中は DB を作り直さないこと
+            connSecondSelect = DriverManager.getConnection(
+                    DBBase.toReadOnlyUrl(dbPath), DBBase.readOnlyConfig().toProperties());
             final String selectSql = "SELECT win,los FROM mytable " +
                     "WHERE key1=? and key2=? and key3=? and key4=?;";
             preparedStatement = connSecondSelect.prepareStatement(selectSql);
