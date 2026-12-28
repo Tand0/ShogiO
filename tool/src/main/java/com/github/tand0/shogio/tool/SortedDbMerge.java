@@ -22,7 +22,8 @@ import java.util.PriorityQueue;
  * <ul>
  * <li>mytable: 同じ局面の win と los は、{@link MyTimer#INSERT_SQL} と同じ規則で、DB の順に足す
  *     (値が 1 は「回数なし」の印なので足さない。今の値が 1 なら、入れる値で置き換える)。</li>
- * <li>turntable: 同じ局面では、手数 (turn) が一番小さい行を残す。手数が同じなら、先の DB の行を残す。</li>
+ * <li>turntable: 同じ局面では、手数 (turn) が一番小さい行を残す。手数が同じなら、先の DB の行を残す。
+ *     ただし、手数が分からない行 (棋譜ではない定跡) よりも、棋譜の行を優先する ({@link #isBetterTurn})。</li>
  * </ul>
  * SQL で結合すると、DB ごとに数 GB を並べ替え、同じ局面があるたびに主キーの B-tree のあちこちを読み書きする。
  * ここでは、どの DB も主キーの順に読み (並べ替えは要らない)、まとめた行をキーの順に追記するだけにする。
@@ -57,9 +58,24 @@ public final class SortedDbMerge {
         current[1] = add(current[1], next[1]);
     };
 
-    /** 手数が小さい方を残す (同じなら先の値のまま) */
+    /**
+     * 手数の行を、次の行で置き換えるか ({@link MyTimer#TURN_UPDATE_WHERE} と同じ条件)
+     * @param current 今の行 (手数、総手数)
+     * @param next 次の行 (手数、総手数)
+     * @return 置き換えるなら true
+     */
+    static boolean isBetterTurn(long[] current, long[] next) {
+        final boolean currentUnknown = current[1] <= MyTimer.UNKNOWN_TURN_MAX;
+        final boolean nextUnknown = next[1] <= MyTimer.UNKNOWN_TURN_MAX;
+        if (currentUnknown != nextUnknown) {
+            return currentUnknown;  // 手数が分かる方 (棋譜) を残す
+        }
+        return next[0] < current[0];
+    }
+
+    /** 手数が小さい方を残す (同じなら先の値のまま)。手数が分からない行よりも、棋譜の行を優先する */
     private static final Combiner MIN_TURN = (current, next) -> {
-        if (next[0] < current[0]) {
+        if (isBetterTurn(current, next)) {
             current[0] = next[0];
             current[1] = next[1];
         }

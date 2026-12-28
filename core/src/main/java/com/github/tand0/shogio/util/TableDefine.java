@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.util;
 
-import com.github.tand0.shogio.engin.EnginePnDnImpl;
+import com.github.tand0.shogio.engin.PnDnSearch;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -24,6 +24,13 @@ public interface TableDefine {
 
     /** 引き分けの文字列 */
     String STRING_DRAW = "%HIKIWAKE";
+
+    /** 千日手の文字列 */
+    String STRING_REPETITION = "%SENNICHITE";
+
+    /** 連続王手の千日手 (王手をかけた側の反則負け) の結果の行の先頭。
+     * 棋譜に % の行は無く、この後ろに「先手の名前 win:後手の名前 lose」のように書いてある */
+    String SUMMARY_CHECK_REPETITION = "'summary:oute_sennichite:";
 
     /** 入玉宣言で勝ち (%KACHI) になる点数 (24 点法。先手も後手も同じ) */
     int DECLARE_WIN_POINT = 31;
@@ -340,7 +347,26 @@ public interface TableDefine {
     }
 
     /**
-     * ファイルストリーム全体の処理 (CSA 形式の棋譜)
+     * 棋譜の結果の行 ('summary:終わり方:先手の名前 win:後手の名前 lose) から、勝った側を読む
+     * @param line 結果の行
+     * @return -1:勝敗が書いていない、0:先手の勝ち、1:後手の勝ち
+     */
+    private static int summaryWinner(String line) {
+        final String[] split = line.trim().split(":");
+        if (split.length < 4) {
+            return -1;
+        }
+        final String black = split[split.length - 2];
+        final String white = split[split.length - 1];
+        if (black.endsWith(" win") && white.endsWith(" lose")) {
+            return 0;
+        }
+        return (black.endsWith(" lose") && white.endsWith(" win")) ? 1 : -1;
+    }
+
+    /**
+     * ファイルストリーム全体の処理 (CSA 形式の棋譜)。
+     * 引き分け (%HIKIWAKE) と千日手 (%SENNICHITE) は、後手の勝ちとして読み込む
      * @param eval 読み込んだ手テーブルの追加先
      * @param learn true:学習用にデータを読み込む場合 (時間切れ・反則 (STRING_NOT_LEARN) で終わった棋譜は読み込まない。
      *              勝敗が分からない棋譜は引き分けとして読み込む)、
@@ -370,6 +396,8 @@ public interface TableDefine {
         ArrayDeque<Table> nextList = new ArrayDeque<>();
         // 棋譜の終わり方 (%TORYO など。無い場合は null)
         String endCommand = null;
+        // 連続王手の千日手で勝った側 (-1:連続王手の千日手ではない、0:先手、1:後手)
+        int checkRepetitionWinner = -1;
         try (BufferedReader br = new BufferedReader(
                 new InputStreamReader(is, StandardCharsets.UTF_8))) {
             String str;
@@ -404,6 +432,8 @@ public interface TableDefine {
                             blackRate = getRate(str);
                         } else if (str.startsWith("'white_rate:")) {
                             whiteRate = getRate(str);
+                        } else if (str.startsWith(SUMMARY_CHECK_REPETITION)) {
+                            checkRepetitionWinner = summaryWinner(str);
                         }
                         // 他はコメントになります
                         break;
@@ -451,6 +481,7 @@ public interface TableDefine {
         //
         // 勝敗判定：
         int winLos = -1; // -1:引き分け、0先手勝ち、1:後手勝ち
+        final boolean repetition = (endCommand != null) && endCommand.startsWith(STRING_REPETITION);
         // 入玉と勝ち負けチェック
         Table last = nextList.getLast();
         int side = last.getSide();
@@ -470,11 +501,33 @@ public interface TableDefine {
             winLos = side;      // 手番側が入玉宣言した (%KACHI) ので、手番側の勝ち
         } else if ((endCommand != null) && endCommand.startsWith(STRING_DRAW)) {
             winLos = 1;         // 引き分けを宣言した (%HIKIWAKE)。引き分けは後手の勝ちとして扱う
+        } else if (repetition) {
+            winLos = 1;         // 千日手 (%SENNICHITE)。引き分けと同じく、後手の勝ちとして扱う
+        } else if (checkRepetitionWinner != -1) {
+            winLos = checkRepetitionWinner;  // 連続王手の千日手は、棋譜に書いてある勝敗にする
         } else {
             if ((!learn) && (rate != 0)) {
                 // 学習モードでない、かつ、rateも0でない
                 // 学習せず skip
                 return;
+            }
+        }
+        // 棋譜には 27 点法などで指した対局もあるので、終局の時点で 24 点法の宣言ができるなら、
+        // さかのぼって、宣言できるようになった局面を探す (無ければ局面の数)
+        final List<Table> tables = new ArrayList<>(nextList);
+        final int lastIndex = tables.size() - 1;
+        int declareFrom = tables.size();
+        final int lastWinner = declarationWinner(last);  // 最後の局面の手番側が宣言できるときの勝者
+        if (lastWinner != -1) {
+            declareFrom = declarationStart(tables, lastIndex, lastWinner);
+        } else if (0 < lastIndex) {
+            // 最後に指した側が、指す前に宣言できた場合。実際の勝敗と違うときは、実際の勝敗を優先する
+            // (先手の 24 ～ 30 点は引き分けなので、宣言せずに指し続けて勝つことがある)。
+            // 千日手は、宣言していればその前に終わっていたので、宣言できた側の勝ちを優先する
+            final int winner = declarationWinner(tables.get(lastIndex - 1));
+            if ((winner != -1) && ((winLos == -1) || (winLos == winner) || repetition)) {
+                winLos = winner;
+                declareFrom = declarationStart(tables, lastIndex - 1, winner);
             }
         }
         long winRemain = (winLos == -1) ? ONE_LOS : (winLos == 0) ? ONE_WIN : ONE_LOS;
@@ -490,12 +543,13 @@ public interface TableDefine {
         // 引き分けのときは詰みを読みに行かなくて良い。
         // 投了 (%TORYO) や入玉宣言 (%KACHI) で終わった対局も読まない
         // (最後の局面が詰んでいるとは限らず、打ち切りの無い詰み探索がとても長くかかるため)。
-        // 詰みを読むのは、盤面で勝敗が決まった (詰んでいる、玉を取れる、入玉宣言できる) 対局だけ
-        final boolean endedByBoard = (te == LOS) || (te == WIN);
+        // 詰みを読むのは、盤面で勝敗が決まった (詰んでいる、玉を取れる) 対局だけ。
+        // 最後の局面で入玉宣言できる対局は、宣言できるようになった局面から後ろだけを消し、その手前の詰みは読まない
+        final boolean endedByBoard = ((te == LOS) || (te == WIN)) && (lastWinner == -1);
         boolean notMate = (winLos == -1) || !endedByBoard;
         int max = 0;
 
-        EnginePnDnImpl EMI = new EnginePnDnImpl() {
+        PnDnSearch EMI = new PnDnSearch() {
             /** 探索を終了するべきか？
              * @return 常に false (最後まで探索する)
              */
@@ -507,7 +561,10 @@ public interface TableDefine {
         for (Iterator<Table> it = nextList.descendingIterator();
              it.hasNext(); max++) {
             Table now = it.next();
-            if (notMate) {
+            if (declareFrom <= lastIndex - max) {
+                // 24 点法なら対局が終わっていた局面: 詰みと同じ扱いにする
+                front.addFirst(new DatabaseTable(now, winMate, losMate));
+            } else if (notMate) {
                 front.addFirst(new DatabaseTable(now, winRemain, losRemain));
             } else if (pre == null) {  // 1手前は詰みにならないはず
                 PnDnTable target = EMI.createNow(now);
@@ -541,8 +598,8 @@ public interface TableDefine {
         }
         eval.addAll(front);
         //
-        if ((winLos == -1) || ((endCommand != null) && endCommand.startsWith(STRING_DRAW))) {
-            return; // 引き分け (%HIKIWAKE を含む) の場合、以降のチェックはしない
+        if ((winLos == -1) || repetition || ((endCommand != null) && endCommand.startsWith(STRING_DRAW))) {
+            return; // 引き分け (%HIKIWAKE と %SENNICHITE を含む) の場合、以降のチェックはしない
         }
         //
         // 打開を促すため、勝った側の駒の並びが前と同じに戻った場合、その間の局面の勝ち数を下げる。
@@ -597,6 +654,36 @@ public interface TableDefine {
         }
     }
 
+
+    /**
+     * 手番側が 24 点法の入玉宣言をできるときの勝者
+     * @param table 局面
+     * @return -1:宣言できない、0:先手の勝ち、1:後手の勝ち (引き分けを含む)
+     */
+    static int declarationWinner(Table table) {
+        final int side = table.getSide();
+        final AllBitboard all = new AllBitboard(table);
+        if (all.isKingAttacked(1 - side)) {
+            return -1;  // 相手の玉を取れる局面は、入玉宣言では決まらない
+        }
+        final int result = table.isKingWin(side, all);
+        return (result == 0) ? -1 : (0 < result) ? side : (1 - side);
+    }
+
+    /**
+     * 24 点法の宣言が続けてできる局面を、同じ手番の局面だけをたどってさかのぼる
+     * @param tables 対局の局面 (指した順)
+     * @param index 宣言できる局面の番号
+     * @param winner index の局面で宣言したときの勝者 (declarationWinner() の値)
+     * @return 続けて宣言できる局面のうち、一番前の番号
+     */
+    static int declarationStart(List<Table> tables, int index, int winner) {
+        int from = index;
+        while ((2 <= from) && (declarationWinner(tables.get(from - 2)) == winner)) {
+            from -= 2;
+        }
+        return from;
+    }
 
     /**
      * レートの文字列を数値に変更する

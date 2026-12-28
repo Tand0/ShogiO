@@ -22,7 +22,7 @@ public class A003DBDivideTest {
     private static final long L = TableDefine.ONE_LOS;
 
     /** 局面 (key1 で区別する) と、その win, los, turn
-     * key1: 1=先手勝ち 1 局、2=後手勝ち 1 局、3=千日手 1 局、4=詰み (勝ち確定)、
+     * key1: 1=先手勝ち 1 局、2=後手勝ち 1 局、3=引き分け 1 局、4=詰み (勝ち確定)、
      * 5=先手勝ち 2 局、6=1 勝 1 敗、7=初期局面 (turn=0) の 1 局、8=初期局面の 2 局
      */
     private static final long[][] ROWS = {
@@ -70,5 +70,32 @@ public class A003DBDivideTest {
     @Test
     public void remainTest() throws SQLException {
         Assert.assertEquals(Set.of(1L, 2L, 3L, 4L, 7L), select(A003DBDivide.remainWhere()));
+    }
+
+    /** 中盤の局面は、手数の範囲だけで選ぶ (勝った側か負けた側かでは選ばない)。勝敗が確定している局面 (4) は入れない */
+    @Test
+    public void middleTest() throws SQLException {
+        Assert.assertEquals(Set.of(1L, 2L, 3L, 5L, 6L), select(A003DBDivide.middleWhere(5, 5)));
+        Assert.assertEquals(Set.of(7L, 8L), select(A003DBDivide.middleWhere(0, 4)));
+        Assert.assertEquals(Set.of(), select(A003DBDivide.middleWhere(6, 60)));
+    }
+
+    /** 間引きは、同じ局面なら必ず同じ結果になり、およそ 1/16 を選ぶ。推定用の局面の割合 (約 5%) も変わらない */
+    @Test
+    public void pickedTest() {
+        int picked = 0;
+        int validation = 0;
+        final int all = 160_000;
+        for (long i = 0; i < all; i++) {
+            final long[] key = {i, i * 31, 7, i << 20};
+            Assert.assertTrue(A003DBDivide.isPicked(key, 1));
+            Assert.assertEquals(A003DBDivide.isPicked(key, 16), A003DBDivide.isPicked(key.clone(), 16));
+            if (A003DBDivide.isPicked(key, 16)) {
+                picked++;
+                validation += A005DBWrite.isValidation(key) ? 1 : 0;
+            }
+        }
+        Assert.assertEquals(all / 16.0, picked, all / 16.0 * 0.05);
+        Assert.assertEquals(0.05, validation / (double) picked, 0.01);
     }
 }

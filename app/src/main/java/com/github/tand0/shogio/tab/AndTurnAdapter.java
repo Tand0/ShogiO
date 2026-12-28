@@ -112,6 +112,7 @@ public class AndTurnAdapter extends ArrayAdapter<AbstractTable> {
             fileView.setCompoundDrawablesWithIntrinsicBounds(id, 0, 0, 0);
             fileView.setOnClickListener(
                     (v) -> {
+                        onRowClicked(position, item.table);
                         try {
                             // 指していたら止める
                             OldNewTable oldNewTable = new OldNewTable(oldTable, item.table);
@@ -125,6 +126,15 @@ public class AndTurnAdapter extends ArrayAdapter<AbstractTable> {
         //
         //
         return view;
+    }
+
+    /**
+     * 行がクリックされた時の追加の処理 (盤に局面を表示する前に呼ばれる)。ふだんは何もしない
+     * @param position 行の位置
+     * @param table 行の局面
+     */
+    protected void onRowClicked(int position, Table table) {
+        // EMPTY
     }
 
     /**

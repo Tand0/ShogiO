@@ -18,15 +18,15 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.List;
 
-/** EnginePnDnImpl の部品のテスト */
-public class EnginePnDnImplTest {
+/** PnDnSearch の部品のテスト */
+public class PnDnSearchTest {
 
     /** 中断しない実装 */
-    private EnginePnDnImpl impl;
+    private PnDnSearch impl;
 
     @Before
     public void setUp() {
-        impl = new EnginePnDnImpl() {
+        impl = new PnDnSearch() {
             @Override
             public boolean isEnd() {
                 return false;

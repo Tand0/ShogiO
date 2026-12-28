@@ -7,7 +7,7 @@
 #   gradlew :tool:copyRuntimeLibs     (tool/build/libs に tool.jar と lib/ を作る)
 #
 # 実行 (WSL で):
-#   ./tool/src/run_search.sh                          (app.db.total を 100000 局面、深さ 1)
+#   ./tool/src/run_search.sh                          (app.db.total と app.db.middle を 100 万局面ずつ、深さ 1)
 #   ./tool/src/run_search.sh limit=1000 threads=8     (引数は 名前=値)
 #   ./tool/src/run_search.sh db=app.db.remain limit=500000
 #

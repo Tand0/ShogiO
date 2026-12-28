@@ -79,7 +79,7 @@ def build_datasets(channel_max: int):
     train = base.training_dataset(
         ["app.db.total", "app.db.remain"], [rate, 1 - rate],
         record_bytes, BATCH_SIZE, SHUFFLE_BUFFER, parse_batch, chunk=TRAIN_CHUNK)
-    print(f"推定用: total={VAL_TOTAL:,}, remain={val_remain:,} (total の割合 {rate:.3f})")
+    print(f"Validation: total={VAL_TOTAL:,}, remain={val_remain:,} (total ratio {rate:.3f})")
     return train, val
 
 
@@ -202,7 +202,7 @@ def main():
     out = os.path.join(out_dir, "latency.json" if args.latency_only else "compare.json")
     with open(out, "w") as f:
         json.dump(results, f, indent=1, ensure_ascii=False)
-    print(f"結果を {out} に保存しました")
+    print(f"Saved results to {out}")
     #
     # 表にまとめる
     print()

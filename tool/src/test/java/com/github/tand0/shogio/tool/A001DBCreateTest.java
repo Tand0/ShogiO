@@ -216,11 +216,21 @@ public class A001DBCreateTest {
         Assert.assertTrue("最初の局面: " + first, (0 < first.win) && (0 < first.los));
     }
 
-    /** 千日手 (1, 1) を入れても、先手勝ちの数は変わらない */
+    /** 千日手は後手の勝ちとして数える。先手勝ちと 1 局ずつなら、勝ち数と負け数が同じになる */
+    @Test
+    public void repetitionIsGoteWinTest() throws Exception {
+        File file = tmp.newFile();
+        write(file, csa("+5958OU", "%TORYO"), csa("+5958OU", "-5141OU", "%SENNICHITE"));
+        Row first = read(file).getFirst();
+        Assert.assertEquals(TableDefine.ONE_WIN, first.win);
+        Assert.assertEquals(TableDefine.ONE_WIN, first.los);
+    }
+
+    /** 勝敗が分からない棋譜 (1, 1) を入れても、先手勝ちの数は変わらない */
     @Test
     public void drawDoesNotChangeWinTest() throws Exception {
         File file = tmp.newFile();
-        write(file, csa("+5958OU", "%TORYO"), csa("+5958OU", "-5141OU", "%SENNICHITE"));
+        write(file, csa("+5958OU", "%TORYO"), csa("+5958OU", "-5141OU"));
         Row first = read(file).getFirst();
         Assert.assertEquals(TableDefine.ONE_WIN, first.win);
         Assert.assertEquals(TableDefine.ONE_LOS, first.los);

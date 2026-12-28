@@ -62,6 +62,8 @@ public class AndEvalListFragment extends AndListFragment {
     @Override
     public AndTurnAdapter createAndTurnAdapter() {
         Context context = requireContext();
-        return new AndEvalAdapter(context, R.layout.item_turn);
+        MainViewModel viewModel =
+                new ViewModelProvider(requireActivity()).get(MainViewModel.class);
+        return new AndEvalAdapter(context, R.layout.item_turn, viewModel::selectEvalTeTable);
     }
 }

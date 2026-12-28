@@ -22,7 +22,7 @@ public class C000AllTest {
         final List<String> args = List.of(C000All.matchArgs(new String[0], Path.of("o"), 3));
         assertTrue(args.contains("opponent=noprover"));
         assertTrue(args.contains("port=4092"));
-        assertTrue(args.contains("bad=" + C000All.OUT_PARENT));  // 悪手を局をまたいで覚える
+        assertTrue(args.contains("bad=" + C000All.outParent()));  // 悪手を局をまたいで覚える
         assertTrue(args.contains("out=o"));
         assertTrue(args.contains("from=3"));
         assertTrue(args.contains("games=" + C000All.MANY_GAMES));
@@ -56,7 +56,7 @@ public class C000AllTest {
     /** 記録は SelfKifuExport が読むフォルダの下に置く */
     @Test
     public void outParentTest() {
-        assertEquals(SelfKifuExport.DEFAULT_IN, C000All.OUT_PARENT);
+        assertEquals(SelfKifuExport.defaultIn(DBBase.tempDir()), C000All.outParent());
     }
 
     /** 終わった局の数は result.txt の行の数 */

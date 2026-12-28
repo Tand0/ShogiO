@@ -49,8 +49,17 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     /** 詰み確認係が読み直すときの局面数 */
     static final int MATE_DEEP_BUDGET = 50_000;
 
+    /** 節の値に、最善の応手の値を混ぜる割合 (残りは読んだ値の平均。平均だけだと、1 手だけある厳しい応手の値が薄まる) */
+    static final double BEST_REPLY_RATE = 0.8;
+
+    /** 最善の応手とみなすのに要る、読んだ回数の割合 (親の回数に対する %) */
+    static final int BEST_REPLY_PERCENT = 10;
+
+    /** 最善の応手とみなすのに要る、読んだ回数の下限 */
+    static final int BEST_REPLY_VISITS = 4;
+
     /** 探索木の節。値は全部、先手の勝率 */
-    private static final class Node {
+    static final class Node {
         /** 局面 */
         final Table table;
         /** 静的評価値 */
@@ -73,6 +82,8 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         int virtualLoss;
         /** 読んだ値の合計 */
         double valueSum;
+        /** 最善の応手の値を混ぜた値 (混ぜられる応手がまだ無ければ NaN) */
+        float blended = Float.NaN;
         /** 決まった勝ち負け (1: 先手の勝ち、-1: 後手の勝ち、0: 決まっていない) */
         int proof;
 
@@ -95,8 +106,37 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         /** 読んだ値の平均 (静的評価値も 1 回分に数える)
          * @return 先手の勝率
          */
-        float mean() {
+        private float average() {
             return (float) ((staticEval + valueSum) / (1 + visits));
+        }
+
+        /** 節の値 (読んだ値の平均に、最善の応手の値を混ぜたもの)
+         * @return 先手の勝率
+         */
+        float mean() {
+            return Float.isNaN(blended) ? average() : blended;
+        }
+
+        /** 十分に読んだ子の中で手番側に一番良い値を、読んだ値の平均に混ぜる (葉から根へ順に呼ぶ) */
+        void blend() {
+            blended = Float.NaN;
+            if ((children == null) || (proof != 0)) {
+                return;
+            }
+            final int min = Math.max(BEST_REPLY_VISITS, visits * BEST_REPLY_PERCENT / 100);
+            float best = Float.NaN;
+            for (Node y : children) {
+                if ((y.proof != 0) || (y.visits < min)) {
+                    continue;
+                }
+                final float value = y.mean();
+                if (Float.isNaN(best) || (win() * (value - best) > 0)) {
+                    best = value;
+                }
+            }
+            if (!Float.isNaN(best)) {
+                blended = (float) ((1 - BEST_REPLY_RATE) * average() + BEST_REPLY_RATE * best);
+            }
         }
 
         /** GUI や将棋サーバに渡す評価値
@@ -564,6 +604,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 x.virtualLoss--;
                 x.valueSum += value;
                 prove(x);
+                x.blend();
                 if (x != root) {
                     offerMate(x);
                 }

@@ -48,8 +48,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * </p>
  * 引数は「名前=値」の形で指定する (省略した場合は標準値)。
  * <ul>
- * <li>db=読み込む DB (プロパティ名かパス。標準: app.db.total)</li>
- * <li>limit=新しく読む局面数の上限 (0 は全部。標準: 1000000)</li>
+ * <li>db=読み込む DB (プロパティ名かパス。標準: app.db.total と、中盤の局面の app.db.middle の両方)</li>
+ * <li>limit=新しく読む局面数の上限 (DB ごとの数。0 は全部。標準: 1000000)</li>
  * <li>depth=読みの深さ (標準: 1。この先は静止探索で駒の取り合いだけ読む。
  *     CPU 16 スレッドで 深さ 1 は約 6 局面/秒、深さ 2 は約 0.9 局面/秒)</li>
  * <li>son=静かな手 (駒を取らない・王手でない手) を読む数 (標準: 10)</li>
@@ -106,6 +106,25 @@ public class A004DBSearch extends MyTimer {
 
     /** 読み込む DB (プロパティ名かパス) */
     public final static String READ_DB = PropertyDefine.APP_DB_TOTAL;
+
+    /** 読み込む DB (引数 db=。プロパティ名かパス。null は {@link #defaultDbs()} の全部) */
+    private String readDb = null;
+
+    /** 標準で読み込む DB (total と、設定があれば中盤の局面)
+     * @return プロパティ名の一覧
+     * @throws IOException 設定を読めない場合
+     */
+    static List<String> defaultDbs() throws IOException {
+        return defaultDbs(A003DBDivide.isMiddleEnabled());
+    }
+
+    /** 標準で読み込む DB
+     * @param middle true: 中盤の局面も読む
+     * @return プロパティ名の一覧 (total が先)
+     */
+    static List<String> defaultDbs(boolean middle) {
+        return middle ? List.of(READ_DB, PropertyDefine.APP_DB_MIDDLE) : List.of(READ_DB);
+    }
 
     /** 探索値の DB に入れる局面数の上限 (0 は全部)。
      * 作りかけの DB の続きから探索する場合は、保存済みの局面も含めた数 */
@@ -174,7 +193,16 @@ public class A004DBSearch extends MyTimer {
             search.runOnWsl(arg);
             return;
         }
-        search.run();
+        if (search.readDb != null) {
+            search.run();
+            return;
+        }
+        for (String db : defaultDbs()) {
+            final A004DBSearch one = new A004DBSearch();  // 件数などを引き継がないように、DB ごとに作り直す
+            one.parseArgs(arg);
+            one.readDb = db;
+            one.run();
+        }
     }
 
     /** WSL で実行するスクリプト (プロジェクトのルートからの相対パス) */
@@ -274,6 +302,7 @@ public class A004DBSearch extends MyTimer {
         for (Map.Entry<String, String> e : map.entrySet()) {
             final String v = e.getValue();
             switch (e.getKey()) {
+                case "db" -> readDb = v;
                 case "limit" -> limit = Long.parseLong(v);
                 case "depth" -> depth = Math.max(1, Integer.parseInt(v));
                 case "son" -> son = Math.max(1, Integer.parseInt(v));
@@ -428,7 +457,7 @@ public class A004DBSearch extends MyTimer {
      */
     public void run() throws SQLException, IOException, InterruptedException {
         final String sourceDb = MyPropertiesAccess.toLocalPath(
-                MyPropertiesAccess.getString(READ_DB));
+                MyPropertiesAccess.getString((readDb != null) ? readDb : READ_DB));
         if (!(new File(sourceDb)).exists()) {
             System.out.println("skip db=" + sourceDb + " : DB not found!");
             return;

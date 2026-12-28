@@ -11,8 +11,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 
-/** 詰みエンジン */
-public abstract class EnginePnDnImpl {
+/**
+ * 詰みを探す計算 (PnDn 探索)。対局用の詰みエンジン (EnginePnDn) のほか、
+ * 指す手が詰まされないかの確認 (EngineExplorerMinMax)、探索中の詰みの確認係 (MateProver)、棋譜の読み込み (TableDefine) が使う。
+ * いつやめるかは、使う側が isEnd() で決める
+ */
+public abstract class PnDnSearch {
     /** 学習する最大局面数 (ふだんの探索の上限) */
     static final int MAX_TABLE = 100000;
 

@@ -452,16 +452,8 @@ public class MainActivity extends AppCompatActivity {
                         List<AbstractTable> addTableList =
                                 res.displayList().stream().map(y->(AbstractTable)y).toList();
                         //
-                        if (2 <= res.displayList().size()) {
-                            AbstractTable oldTable = addTableList.get(addTableList.size()-2);
-                            AbstractTable newTable = addTableList.getLast();
-                            OldNewTable oldNewTable = new OldNewTable(
-                                    oldTable.table, newTable.table);
-                            viewModel.setOldNewTable(oldNewTable);
-                        } else if (!addTableList.isEmpty()) {
-                            // 対局の始め: 前の対局の最後の局面が残らないように、開始局面を表示する
-                            viewModel.setOldNewTable(new OldNewTable(null, addTableList.getFirst().table));
-                        }
+                        // 対局の始め (1 局面だけ) も、前の対局の最後の局面が残らないように、開始局面を表示する
+                        viewModel.showLastTable(addTableList);
                         //
                         viewModel.updateKifuList(addTableList);
                         //
@@ -785,7 +777,7 @@ public class MainActivity extends AppCompatActivity {
     }
     /**
      * 別スレッドでUriからデータを読み込む
-     * 読み込んだ棋譜は指し手の一覧に表示する
+     * 読み込んだ棋譜は指し手の一覧に表示し、盤は最後の局面にする
      * @param fileName ファイル名 (拡張子で csa か db かを判断する)
      * @param uri 対象のファイルURI (content://...)
      */
@@ -799,6 +791,10 @@ public class MainActivity extends AppCompatActivity {
                         () -> MainActivity.this.getContentResolver().openInputStream(uri));
                 if (result.isOk()) {
                     viewModel.updateKifuList(result.tables()); // 指し手側に出す
+                    if (TableDefine.EXTENSION_CSA.equals(TableDefine.getExtension(fileName))) {
+                        // 定跡 (db) は対局の順に並んでいないので、棋譜のときだけ盤を最後の局面にする
+                        viewModel.showLastTable(result.tables());
+                    }
                 }
                 viewModel.appendLog(result.message());
             });

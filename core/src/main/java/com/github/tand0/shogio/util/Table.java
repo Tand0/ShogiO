@@ -631,9 +631,9 @@ public class Table implements Comparable<Table> {
             case pR -> "飛";// 飛
             case pK -> "王";// 玉
             case (pK + pP) -> "と";// と
-            case (pK + pL) -> "香成";// 香成
-            case (pK + pN) -> "桂成";// 桂成
-            case (pK + pS) -> "銀成";// 銀成
+            case (pK + pL) -> "成香";// 成香
+            case (pK + pN) -> "成桂";// 成桂
+            case (pK + pS) -> "成銀";// 成銀
             case (pK + pB) -> "馬";// 馬
             case (pK + pR) -> "竜";// 竜
             case pNull -> "＊";  // 空白
@@ -705,12 +705,25 @@ public class Table implements Comparable<Table> {
         return buff.toString();
     }
 
-    /** 指し手を漢字の文字列に変換する (例: 先手▲７六歩＿)
+    /** 指し手を漢字の文字列に変換する (例: 先手▲７六歩＿)。
+     * 指し手だけでは、成った手か、成っている駒を動かした手かが分からないので、駒はどちらも「成桂」のように書く。
+     * 指す前の局面があるときは {@link #changeTeIntToKangiString(Table, int)} を使う
      *
      * @param te 指し手
      * @return 漢字の文字列 (LOS / WIN の場合は STRING_LOS / STRING_WIN)
      */
     public static String changeTeIntToKangiString(int te) {
+        return changeTeIntToKangiString(null, te);
+    }
+
+    /** 指し手を漢字の文字列に変換する。
+     * 成った手は「桂成」「角成」、成っている駒を動かした手は「成桂」「馬」と書き分ける
+     *
+     * @param oldTable 指す前の局面 (分からない場合は null)
+     * @param te 指し手
+     * @return 漢字の文字列 (LOS / WIN の場合は STRING_LOS / STRING_WIN)
+     */
+    public static String changeTeIntToKangiString(Table oldTable, int te) {
         if (te == TableDefine.LOS) { // 次に指す手がない
             return STRING_LOS;
         } else if (te == TableDefine.WIN) { // 入玉勝ち
@@ -729,7 +742,13 @@ public class Table implements Comparable<Table> {
         final String[] newYString = {"一","二","三","四","五","六","七","八","九","Ⅹ"};
         index = Math.min(newY, newYString.length - 1);
         buff.append(newYString[index]);
-        buff.append(Table.getKomaToKanji(koma));
+        final byte oldKoma = ((oldTable == null) || (oldY == BEAT))
+                ? koma : oldTable.getKoma(changeTeToOldX(te) + oldY * B_MAX);
+        if (isNariKoma(koma) && (oldKoma != pNull) && !isNariKoma(oldKoma)) {
+            buff.append(Table.getKomaToKanji(oldKoma)).append("成"); // 成った手
+        } else {
+            buff.append(Table.getKomaToKanji(koma));
+        }
         if (oldY == BEAT) { // 打った
             buff.append("打");
         } else {
@@ -2156,7 +2175,7 @@ public class Table implements Comparable<Table> {
         } else if (te == TableDefine.WIN) { // 次に指す手がない
             return WIN_STRING; // 定跡エンジンだと指し手がでないのでバーにする
         }
-        return Table.changeTeIntToKangiString(te)
+        return Table.changeTeIntToKangiString(oldTable, te)
                 + "/" + Table.changeTeIntToString(te);
     }
 

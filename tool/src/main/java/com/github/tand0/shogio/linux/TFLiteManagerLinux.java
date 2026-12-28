@@ -224,14 +224,6 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         return local.replaceAll("[/\\\\]+$", "") + "_" + k;
     }
 
-    /** app.model.dir の値から、SavedModel のフォルダを求める
-     * @param modelDir app.model.dir の値 (Windows のパスでもよい)
-     * @return SavedModel のフォルダ (実行している OS で使えるパス)
-     */
-    static String modelDirOf(String modelDir) {
-        return new File(MyPropertiesAccess.toLocalPath(modelDir), SAVED_MODEL_NAME).toString();
-    }
-
     /** SavedModel を読み込み、入出力の名前を決める
      * @param modelDir SavedModel のフォルダ
      */

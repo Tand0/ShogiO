@@ -9,7 +9,7 @@ import java.util.List;
 /** createChild(creator, true) (王手を掛け得ない手を省く) のテスト */
 public class CreateChildOnlyCheckTest {
 
-    /** 子局面で、指した側が相手の玉に王手を掛けているか (EnginePnDnImpl.findTable と同じ判定)
+    /** 子局面で、指した側が相手の玉に王手を掛けているか (PnDnSearch.findTable と同じ判定)
      * @param x 指した後の局面
      * @return 王手なら true
      */

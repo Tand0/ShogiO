@@ -330,7 +330,7 @@ public abstract class DBBase extends MyTimer {
      * <p>
      * ORDER BY がある select 文は、SQLite が全行を読んで並べ替えるまで 1 行目を返さないので、
      * その間は Java 側で途中経過を出せない。そこで、WHERE 句に「常に真を返す関数」を入れ、
-     * SQLite が 1 行読むたびに呼ばれるようにする (結果は変わらない)。
+     * SQLiteで1行を読む毎に呼ばれるようにする (結果は変わらない)。
      * </p>
      * ORDER BY が無い場合 (1 行ずつ返ってくるので printTimer で途中経過が出る) と、
      * WHERE が既にある場合 (入れる場所を間違えないように) は、そのまま返す。

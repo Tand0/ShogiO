@@ -50,6 +50,31 @@ public class A003DBDivide extends DBBase {
         return " WHERE " + MULTI_GAME_CONDITION + ";";
     }
 
+    /** 中盤の局面を選ぶ where 句 (REMAIN の DB に使う)。
+     * どちらが勝ったかでは選ばない (負けた側の局面だけを選ぶと、どの局面も悪いと覚えてしまう)。
+     * win か los が 0 の局面 (勝敗が確定している局面) は、A004DBSearch が探索しないので入れない
+     * @param turnMin 手数の下限
+     * @param turnMax 手数の上限
+     * @return where 句
+     */
+    static String middleWhere(int turnMin, int turnMax) {
+        return " WHERE (t.turn BETWEEN " + turnMin + " AND " + turnMax + ") AND (0 < m.win) AND (0 < m.los);";
+    }
+
+    /** 間引くときに選ぶ局面か。局面のキーのハッシュ値だけで決めるので、棋譜を足して DB を作り直しても、
+     * 同じ局面は同じように選ばれ、探索済みの値を使い回せる
+     * @param key 局面のキー (4 つ)
+     * @param divide 間引く割合の分母 (1 以下なら全部選ぶ)
+     * @return 選ぶ場合は true
+     */
+    static boolean isPicked(long[] key, int divide) {
+        // 推定用を決める isValidation() と同じハッシュ値なので、上位のビットを使って、推定用の割合が偏らないようにする
+        return (divide <= 1) || (Long.remainderUnsigned(A005DBWrite.hash(key) >>> 32, divide) == 0);
+    }
+
+    /** 中盤の局面を間引く割合の分母 (0 は、中盤の局面を選ぶ処理ではない) */
+    private int middleDivide = 0;
+
     /**
      * メイン処理
      * @param ignoredArg arg
@@ -78,6 +103,8 @@ public class A003DBDivide extends DBBase {
         db.setSaveDB(PropertyDefine.APP_DB_TOTAL);
         db.run();
         //
+        // 1 局だけの局面から、中盤の局面を選んで保存する (A004DBSearch が読み直し、学習に多めに混ぜる)
+        createMiddle();
         //
         // 推論用に２個抽出する
         Table table = new Table(null,0);
@@ -100,6 +127,36 @@ public class A003DBDivide extends DBBase {
     }
 
     /**
+     * 中盤の局面の DB (app.db.middle) を作る。設定に app.db.middle が無ければ何もしない
+     * @throws SQLException SQL Exception
+     * @throws IOException IO Exception
+     */
+    private static void createMiddle() throws SQLException, IOException {
+        if (!isMiddleEnabled()) {
+            return;
+        }
+        final A003DBDivide db = new A003DBDivide();
+        db.middleDivide = Math.max(1, MyPropertiesAccess.getInt(PropertyDefine.APP_DB_MIDDLE_DIVIDE));
+        final String where = middleWhere(
+                MyPropertiesAccess.getInt(PropertyDefine.APP_DB_MIDDLE_TURN_MIN),
+                MyPropertiesAccess.getInt(PropertyDefine.APP_DB_MIDDLE_TURN_MAX));
+        db.setLoadDB(new String[]{PropertyDefine.APP_DB_REMAIN});
+        db.setSelectSql(SELECT_ALL_TABLE + where);
+        db.setCountSql(COUNT_TABLE + where);
+        db.setSaveDB(PropertyDefine.APP_DB_MIDDLE);
+        db.run();
+    }
+
+    /** 中盤の局面を読み直して学習に混ぜるか (設定に app.db.middle があるか)
+     * @return 設定があれば true
+     * @throws IOException 設定を読めない場合
+     */
+    static boolean isMiddleEnabled() throws IOException {
+        // getString は、キーが無いとキーの名前をそのまま返す
+        return !PropertyDefine.APP_DB_MIDDLE.equals(MyPropertiesAccess.getString(PropertyDefine.APP_DB_MIDDLE));
+    }
+
+    /**
      * 盤面を先手番にそろえるとキーが変わり、書き込む順番がばらばらになるので、並べ替えてから書き込む。
      * @return true
      */
@@ -115,6 +172,13 @@ public class A003DBDivide extends DBBase {
             TableKey tableKey,
             long win, long los,
             long turn, long max) throws SQLException {
+        if (0 < middleDivide) {
+            // REMAIN の DB は、もう先手番にそろえてある
+            if (isPicked(tableKey.getKey(), middleDivide)) {
+                setSQL(tableKey.getKey(), ps1, ps2, win, los, turn, max);
+            }
+            return;
+        }
         // 保存する
         TableKey inputKey = inputGen.createInputGenKey(tableKey);
         if (tableKey.getSide() == 0) {

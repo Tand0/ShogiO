@@ -589,6 +589,13 @@ public class StatusManager implements SendListener, Runnable {
         this.keepAliveMs = keepAliveMs;
     }
 
+    /** 空の行を送る間隔の取得 (テスト用)
+     * @return keepAliveMs 間隔 (ミリ秒)
+     */
+    long keepAliveMs() {
+        return this.keepAliveMs;
+    }
+
     /** 対局を待っている間、前の送信から keepAliveMs たっていたら、接続を保つための空の行を送る
      * @return 次に送るまでの時間 (ミリ秒)。送らないときは 0
      * @throws InterruptedException 割り込まれた場合
@@ -1518,7 +1525,7 @@ public class StatusManager implements SendListener, Runnable {
     static String manualResultMessage(String engineId, EngineResponse result) {
         final int te = result.te();
         return String.format(Locale.ROOT, "manual engine=%s te=%s/%s eval=%.3f",
-                engineId, Table.changeTeIntToKangiString(te), Table.changeTeIntToString(te), result.eval());
+                engineId, Table.changeTeIntToKangiString(result.oldTable(), te), Table.changeTeIntToString(te), result.eval());
     }
 
     /**

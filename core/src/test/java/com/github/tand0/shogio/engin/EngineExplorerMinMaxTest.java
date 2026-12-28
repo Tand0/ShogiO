@@ -207,7 +207,7 @@ public class EngineExplorerMinMaxTest {
      * @return 相手に詰みがあれば true
      */
     private static boolean opponentHasMate(Table table) {
-        EnginePnDnImpl checker = new EnginePnDnImpl() {
+        PnDnSearch checker = new PnDnSearch() {
             @Override
             public boolean isEnd() {
                 return false;

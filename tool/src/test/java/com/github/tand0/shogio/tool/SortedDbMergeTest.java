@@ -56,7 +56,8 @@ public class SortedDbMergeTest {
                     my.addBatch();
                     // 手数は同じ値がよく重なるようにする (同じなら先の DB の行が残ること)
                     turn.setLong(5, rnd.nextInt(3));
-                    turn.setLong(6, rnd.nextInt(1000));
+                    // 総手数 1 以下は「手数が分からない」印なので、よく出す
+                    turn.setLong(6, rnd.nextInt(3) == 0 ? rnd.nextInt(2) : rnd.nextInt(1000));
                     turn.addBatch();
                 }
                 my.executeBatch();
@@ -120,6 +121,65 @@ public class SortedDbMergeTest {
             }
         }
         return rows;
+    }
+
+    /** 1 つの局面の手数だけを入れた DB を作る
+     * @param row 手数と総手数
+     * @return DB
+     */
+    private File turnSource(long[] row) throws Exception {
+        final File f = tmp.newFile();
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + f.getAbsolutePath());
+             Statement stmt = conn.createStatement()) {
+            new MyTimer().createSQL(stmt);
+            stmt.executeUpdate("INSERT INTO mytable VALUES (1, 2, 3, 4, 10, 1)");
+            stmt.executeUpdate("INSERT INTO turntable VALUES (1, 2, 3, 4, " + row[0] + ", " + row[1] + ")");
+        }
+        return f;
+    }
+
+    /** 3 つの行をどの順番で入れても、SQL (INSERT と ATTACH) でも Java でも、同じ行が残る
+     * @param expected 残る行
+     * @param rows 入れる行 (手数と総手数)
+     */
+    private void assertTurn(String expected, long[]... rows) throws Exception {
+        final int[][] orders = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+        for (int[] order : orders) {
+            final List<File> sources = new ArrayList<>();
+            final File byInsert = tmp.newFile();
+            try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + byInsert.getAbsolutePath());
+                 Statement stmt = conn.createStatement()) {
+                new MyTimer().createSQL(stmt);
+                try (PreparedStatement ps = conn.prepareStatement(MyTimer.INSERT_TURN_SQL)) {
+                    for (int i : order) {
+                        sources.add(turnSource(rows[i]));
+                        final long[] values = {1, 2, 3, 4, rows[i][0], rows[i][1]};
+                        for (int k = 0; k < values.length; k++) {
+                            ps.setLong(k + 1, values[k]);
+                        }
+                        ps.executeUpdate();
+                    }
+                }
+            }
+            final File bySql = tmp.newFile();
+            attachBySql(bySql, sources);
+            final File byJava = tmp.newFile();
+            mergeByJava(byJava, sources);
+            for (File f : List.of(byInsert, bySql, byJava)) {
+                Assert.assertEquals(java.util.Arrays.toString(order), List.of("1,2,3,4=" + expected), dump(f, "turntable"));
+            }
+        }
+    }
+
+    /** 定跡 (手数 0、総手数 1) よりも棋譜の手数を優先する。棋譜どうしは小さい方を残す */
+    @Test
+    public void knownTurnFirstTest() throws Exception {
+        final long[] book = {0, 1};
+        assertTurn("18,90", book, new long[] {20, 100}, new long[] {18, 90});
+        // 棋譜の初期局面 (0 手目) は、手数が分からない印ではない
+        assertTurn("0,120", book, new long[] {0, 120}, new long[] {4, 80});
+        // 定跡にしか無い
+        assertTurn("0,1", book, book, book);
     }
 
     /** 前のやり方 (SQL の ATTACH) と同じ中身になる */

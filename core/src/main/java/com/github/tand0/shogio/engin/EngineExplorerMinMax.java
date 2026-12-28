@@ -469,7 +469,7 @@ public class EngineExplorerMinMax extends Engine {
     }
 
     /** 相手の詰みの確認に使う詰み探索 (時間切れや割り込みでやめる) */
-    private final EnginePnDnImpl mateChecker = new EnginePnDnImpl() {
+    private final PnDnSearch mateChecker = new PnDnSearch() {
         @Override
         public boolean isEnd() {
             return EngineExplorerMinMax.this.isInterruptOrTimeout();

@@ -30,6 +30,7 @@ import java.util.Set;
  *     (A004DBSearch が今の model で探索し直す)。今の model より新しければ、今の model で探索済みなので残す。</li>
  * <li>total の学習データのフォルダ (bin_mytable_total): 1 で探索し直す場合は消す
  *     (A005DBWrite が新しい探索値で作り直す)。</li>
+ * <li>中盤の局面 (app.db.middle) の探索値の DB と学習データも、1、2 と同じように片付ける。</li>
  * <li>model.keras: 引数 {@code scratch=true} の場合だけ、名前を .old に変えて残す (最初から学習し直す)。
  *     ふだんは残して、続きから学習する。</li>
  * </ol>
@@ -134,7 +135,7 @@ public class B000All {
      * 学習を進めるために、ファイルを片付ける
      * @param searchDb 探索値の DB
      * @param savedModel 探索に使う model (SavedModel の saved_model.pb)
-     * @param totalBinDir total の学習データのフォルダ
+     * @param totalBinDir その探索値を使う学習データのフォルダ (total か、中盤の局面)
      * @param modelKeras 学習の続きに使う model.keras
      * @param scratch true: model.keras も片付ける (最初から学習し直す)
      * @param dryRun true: 片付けるものを返すだけで、何も変えない
@@ -148,7 +149,7 @@ public class B000All {
             // 探索値は古い model で探索したもの: 今の model で探索し直す
             actions.add("探索値の DB を .old にする: " + searchDb);
             if (Files.isDirectory(totalBinDir)) {
-                actions.add("total の学習データを消す: " + totalBinDir);
+                actions.add("学習データを消す: " + totalBinDir);
             }
             if (!dryRun) {
                 A004DBSearch.moveToOld(searchDb);
@@ -169,14 +170,15 @@ public class B000All {
     }
 
     /**
-     * total の学習データのフォルダを求める (A005DBWrite と同じ決め方)
-     * @return total の学習データのフォルダ
+     * 学習データのフォルダを求める (A005DBWrite と同じ決め方)
+     * @param db 学習データの元の DB のプロパティ名
+     * @return 学習データのフォルダ
      * @throws IOException 設定を読めない場合
      */
-    static Path totalBinDir() throws IOException {
-        final A005DBWrite db = new A005DBWrite();
-        db.setLoadDB(new String[] {PropertyDefine.APP_DB_TOTAL});
-        return Paths.get(db.setTargetDb());
+    static Path binDir(String db) throws IOException {
+        final A005DBWrite write = new A005DBWrite();
+        write.setLoadDB(new String[] {db});
+        return Paths.get(write.setTargetDb());
     }
 
     /**
@@ -202,7 +204,6 @@ public class B000All {
         //
         final File sourceDb = new File(MyPropertiesAccess.toLocalPath(
                 MyPropertiesAccess.getString(A004DBSearch.READ_DB)));
-        final File searchDb = new File(A004DBSearch.toSearchDbPath(sourceDb.getPath()));
         final String modelDir = (options.model() != null) ? MyPropertiesAccess.toLocalPath(options.model())
                 : TFLiteManagerLinux.defaultModelDir();
         final File savedModel = A004DBSearch.savedModelFile(modelDir);
@@ -217,9 +218,14 @@ public class B000All {
         System.out.println("A004DBSearch の引数: " + String.join(" ", searchArgs));
         System.out.println("学習率: " + ((options.learningRate() != null) ? options.learningRate() : "Python の既定値")
                 + (options.scratch() ? " (最初から学習し直す)" : " (続きから学習する)"));
-        for (String action : prepare(searchDb, savedModel, totalBinDir(), modelKeras,
-                options.scratch(), options.dryRun())) {
-            System.out.println(action);
+        for (String db : A004DBSearch.defaultDbs()) {
+            final File searchDb = new File(A004DBSearch.toSearchDbPath(
+                    MyPropertiesAccess.toLocalPath(MyPropertiesAccess.getString(db))));
+            // model.keras を片付けるのは 1 回だけ
+            final boolean scratch = options.scratch() && db.equals(A004DBSearch.READ_DB);
+            for (String action : prepare(searchDb, savedModel, binDir(db), modelKeras, scratch, options.dryRun())) {
+                System.out.println(action);
+            }
         }
         if (options.dryRun()) {
             return;

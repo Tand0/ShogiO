@@ -14,14 +14,6 @@ import java.util.Properties;
 /** TFLiteManagerLinux の SavedModel の場所のテスト (model が無くても動く) */
 public class TFLiteManagerLinuxModelDirTest {
 
-    /** SavedModel のフォルダは、app.model.dir の下の model_saved_model */
-    @Test
-    public void modelDirOfTest() {
-        final String expected = new File(MyPropertiesAccess.toLocalPath("E:/assets/result/resnet"),
-                "model_saved_model").toString();
-        Assert.assertEquals(expected, TFLiteManagerLinux.modelDirOf("E:/assets/result/resnet"));
-    }
-
     /** model の種類ごとの置き場。resnet (と、指定なし) は app.model.dir そのもの、ほかは横の「名前 + _ + 種類」
      * (Python の A001_create.model_dir_of() と同じ決まり) */
     @Test

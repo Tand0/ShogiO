@@ -126,21 +126,21 @@ def test_load_count_all(bin_dir):
 def test_load_count_channel(bin_dir):
     """チャネル数が app.channel.max と違うときは、分かるメッセージで例外にする。"""
     write_count(bin_dir)
-    with pytest.raises(ValueError, match="チャネル数"):
+    with pytest.raises(ValueError, match="Channel count"):
         A001_create.load_count("app.db.test", CHANNEL + 1)
 
 
 def test_load_count_record_bytes(bin_dir):
     """input_dtype が正しくても、レコードの大きさが違えば例外にする。"""
     write_count(bin_dir, record_bytes=RECORD_BYTES + 4)
-    with pytest.raises(ValueError, match="レコードの形式"):
+    with pytest.raises(ValueError, match="Record format"):
         A001_create.load_count("app.db.test", CHANNEL)
 
 
 def test_load_count_dtype(bin_dir):
     """レコードの大きさが合っていても、input_dtype が違えば例外にする。"""
     write_count(bin_dir, input_dtype="float32")
-    with pytest.raises(ValueError, match="レコードの形式"):
+    with pytest.raises(ValueError, match="Record format"):
         A001_create.load_count("app.db.test", CHANNEL)
 
 
@@ -258,3 +258,33 @@ def test_training_dataset_bad_batch(bin_dir):
     with pytest.raises(ValueError):
         A001_create.training_dataset(["app.db.test"], [1.0], RECORD_BYTES, batch_size=30,
                            buffer_size=64, parse_batch=A001_create.make_parse_batch(CHANNEL), chunk=8)
+
+
+def test_training_mix_without_middle():
+    """中盤の局面が無ければ、これまでと同じ割合と局面数になる。"""
+    weights, size = A001_create.training_mix(300, 1000, 0, remain_rate=0.2, middle_rate=0.1)
+    np.testing.assert_allclose(weights, [0.6, 0.4, 0.0])
+    assert size == 500
+
+
+def test_training_mix_with_middle():
+    """中盤の局面は全体の middle_rate になり、total と remain の割合の比と、使う数は変わらない。"""
+    weights, size = A001_create.training_mix(300, 1000, 50, remain_rate=0.2, middle_rate=0.1)
+    np.testing.assert_allclose(weights, [0.54, 0.36, 0.1])
+    assert size == 555  # total 300 + remain 200 + 中盤 55
+    np.testing.assert_allclose(size * weights[0], 300, atol=1)
+
+
+def test_training_mix_bad_rate():
+    """割合が 1 以上なら例外にする。"""
+    with pytest.raises(ValueError, match="middle_rate"):
+        A001_create.training_mix(300, 1000, 50, middle_rate=1.0)
+
+
+def test_load_count_optional(bin_dir, monkeypatch):
+    """学習データや設定が無ければ 0 件、あれば load_count() と同じ。"""
+    monkeypatch.setattr(A001_create, "get_prop", {"app.db.test": "test.db"}.get)
+    assert A001_create.load_count_optional("app.db.test", CHANNEL)["train"] == 0
+    count = write_count(bin_dir, train=9)
+    assert A001_create.load_count_optional("app.db.test", CHANNEL) == count
+    assert A001_create.load_count_optional("app.db.nothing", CHANNEL)["train"] == 0

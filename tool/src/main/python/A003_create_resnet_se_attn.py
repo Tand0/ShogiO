@@ -252,7 +252,7 @@ def parse_kind(argv: list[str]) -> str:
     """
     kind = argv[1] if len(argv) > 1 else KIND_SE_ATTN
     if kind not in KINDS:
-        raise ValueError(f"model の種類は {KINDS} のどれか: {kind}")
+        raise ValueError(f"model kind must be one of {KINDS}: {kind}")
     return kind
 
 
@@ -285,8 +285,8 @@ def main(kind: str | None = None):
     build_fn = build_se_regression if kind == KIND_SE else build_se_attn_regression
     result_dir = result_dir_of(base.to_wsl_path(RESULT_DIR_PROP), kind)
     print(f"ResNet + {kind}: blocks={RESNET_BLOCKS}, filters={RESNET_FILTERS}, "
-          f"attn_layers={ATTN_LAYERS if kind == KIND_SE_ATTN else 0}, 結果のフォルダ={result_dir}, "
-          f"assets にコピー={copy_assets}")
+          f"attn_layers={ATTN_LAYERS if kind == KIND_SE_ATTN else 0}, result dir={result_dir}, "
+          f"copy to assets={copy_assets}")
     base.main(build_fn=build_fn, result_dir=result_dir, copy_assets=copy_assets)
 
 

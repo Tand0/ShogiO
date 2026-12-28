@@ -76,6 +76,44 @@ public class EngineExplorerPuctTest {
         };
     }
 
+    /** 節の値に混ぜる値の確認用に、読んだ値を決めた節を作る
+     * @param table 局面
+     * @param value 先手の勝率
+     * @param visits 読んだ回数
+     * @return 節
+     */
+    private static EngineExplorerPuct.Node node(Table table, float value, int visits) {
+        final EngineExplorerPuct.Node x = new EngineExplorerPuct.Node(table, value);
+        x.visits = visits;
+        x.valueSum = (double) value * visits;
+        return x;
+    }
+
+    /** 十分に読んだ応手の中で手番側に一番良い値を、節の値に混ぜる。読みの少ない応手と、勝ち負けが決まった応手は使わない */
+    @Test
+    public void blendTest() {
+        final Table black = new Table(null, 0);
+        final Table white = new Table(black, Table.changeTeStringToInt("+7776FU"));
+        for (Table table : List.of(black, white)) {
+            final boolean first = table.getSide() == 0;
+            final EngineExplorerPuct.Node x = node(table, 0.5f, 100);
+            x.blend();
+            assertEquals(0.5f, x.mean(), 1e-6f);  // 子が無ければ平均のまま
+
+            final EngineExplorerPuct.Node few = node(table, first ? 0.9f : 0.1f, 9);
+            final EngineExplorerPuct.Node decided = node(table, first ? 0.9f : 0.1f, 50);
+            decided.proof = first ? 1 : -1;
+            x.children = new EngineExplorerPuct.Node[]{few, decided};
+            x.blend();
+            assertEquals(0.5f, x.mean(), 1e-6f);  // 使える応手が無ければ平均のまま
+
+            x.children = new EngineExplorerPuct.Node[]{few, decided, node(table, 0.4f, 10), node(table, 0.6f, 31)};
+            x.blend();
+            // 手番側に良いほうの値を 8 割、平均を 2 割
+            assertEquals(first ? 0.58f : 0.42f, x.mean(), 1e-6f);
+        }
+    }
+
     /** 詰みを読み切ったら、時間を使い切らずに勝ちの評価値で返し、そのまま指し進めると本当に詰む */
     @Test(timeout = 60_000)
     public void mateTest() {
@@ -258,7 +296,7 @@ public class EngineExplorerPuctTest {
         EngineResponse res = EngineTestUtil.think(e, match(EngineTestUtil.NOP_LISTENER, one(root), 5000, 5000));
         assertNotNull(res.newTable());
         assertNotEquals(mated, res.newTable());
-        final PnDnTable mate = new EnginePnDnImpl() {
+        final PnDnTable mate = new PnDnSearch() {
             @Override
             public boolean isEnd() {
                 return false;

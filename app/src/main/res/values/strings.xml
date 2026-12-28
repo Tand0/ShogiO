@@ -3,12 +3,10 @@
     <string name="app_log">Log</string>
     <string name="tab_log">Log</string>
     <string name="setting_login">Login</string>
-    <string name="setting_turn">Turn</string>
+    <string name="setting_turn">Record</string>
     <string name="setting_ip">IP Address</string>
     <string name="ip_10_0_2_2">10.0.2.2</string>
     <string name="ip_wdoor_c_u_tokyo_ac_jp">wdoor.c.u-tokyo.ac.jp</string>
-    <string name="ip_wgserver_computer_shogi_org">gserver.computer-shogi.org</string>
-    <string name="ip_gserver_denryu_sen_jp">gserver.denryu-sen.jp</string>
     <string name="setting_port">Port Number</string>
     <string name="setting_user">User Name</string>
     <string name="setting_pass">Password (not included in backups or device-to-device transfers)</string>
@@ -28,12 +26,10 @@
     <string name="explorer_max_level">Max Level (not saved)</string>
     <string name="explorer_min_son">Min Son (not saved)</string>
     <string name="setting_stop">Stop</string>
-    <string name="setting_stop_hint">Stop Game</string>
     <string name="setting_spinner">Select */+/-</string>
     <string name="setting_used_csa_extension">CSA Extension Mode</string>
     <string name="setting_used_csa_extension_hint">Enable CSA Extension Mode (turn off for the WCSC)</string>
     <string name="setting_connect">Connect</string>
-    <string name="setting_load">Load</string>
     <string name="engine_clean">Clean</string>
     <string name="engine_turn">Eval (Current)</string>
     <string name="action_show_thread">Show thread</string>

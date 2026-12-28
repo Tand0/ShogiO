@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>
  * 調べるのは「手番側が、王手を続けて相手の玉を詰ませられるか」だけ。
  * 手番側が自分なら勝ちが分かり、相手なら、その局面に進む手は負けと分かる。
- * 詰めの探索 (EnginePnDnImpl) はフィールドを持つので、このクラス専用のものを使い、EnginePnDn とは共有しない。
+ * 詰めの探索 (PnDnSearch) はフィールドを持つので、このクラス専用のものを使い、EnginePnDn とは共有しない。
  * </p>
  * <p>
  * 探索をやめるとき、探索木を捨てるときなどは cancel() を呼ぶ。
@@ -83,7 +83,7 @@ final class MateProver implements Runnable {
     private Thread thread;
 
     /** 詰めの探索。世代が変わったら、すぐにやめる */
-    private final EnginePnDnImpl impl = new EnginePnDnImpl() {
+    private final PnDnSearch impl = new PnDnSearch() {
         @Override
         public boolean isEnd() {
             return (working != generation.get()) || Thread.currentThread().isInterrupted();

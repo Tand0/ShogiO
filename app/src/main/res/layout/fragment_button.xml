@@ -12,13 +12,35 @@
         android:orientation="vertical"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
-        <Button
-            android:id="@+id/engine_database"
-            android:layout_width="wrap_content"
+        <!-- 横に並べる。幅が足りなければ次の行に折り返す -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/engine_database"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
+            android:layout_marginStart="25sp">
+            <androidx.constraintlayout.helper.widget.Flow
+                android:id="@+id/flow_database"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:constraint_referenced_ids="engine_database,engine_db_move"
+                app:flow_horizontalBias="0"
+                app:flow_horizontalGap="8dp"
+                app:flow_horizontalStyle="packed"
+                app:flow_wrapMode="chain"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+            <Button
+                android:id="@+id/engine_database"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/engine_database"
+                android:minHeight="48dp" />
+            <Button
+                android:id="@+id/engine_db_move"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/engine_db_move"
+                android:minHeight="48dp" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
         <!-- 横に並べる。幅が足りなければ次の行に折り返す -->
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
@@ -72,13 +94,6 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/engine_random"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
-        <Button
-            android:id="@+id/engine_db_move"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/engine_db_move"
             android:layout_marginStart="25sp"
             android:minHeight="48dp" />
         <Button

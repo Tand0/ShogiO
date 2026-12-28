@@ -244,11 +244,49 @@ public class TableDefineTest {
         }
     }
 
-    /** 千日手 (勝敗が無い) は、引き分けとして同じ数を記録する */
+    /** 勝敗も終わり方も書いていない棋譜は、引き分けとして同じ数を記録する */
     @Test
     public void drawTest() throws IOException {
-        for (DatabaseTable t : read("+5958OU", "-5141OU", "%SENNICHITE")) {
-            Assert.assertEquals(t.win, t.los);
+        for (DatabaseTable t : read("+5958OU", "-5141OU")) {
+            Assert.assertEquals(TableDefine.ONE_LOS, t.win);
+            Assert.assertEquals(TableDefine.ONE_LOS, t.los);
+        }
+    }
+
+    /** 全ての局面が、通常の重みの後手勝ち (または先手勝ち) になっている
+     * @param eval 読み込んだ局面
+     * @param size 局面の数
+     * @param senteWin true:先手勝ち
+     */
+    private static void assertAll(List<DatabaseTable> eval, int size, boolean senteWin) {
+        Assert.assertEquals(size, eval.size());
+        for (DatabaseTable t : eval) {
+            Assert.assertEquals(senteWin ? TableDefine.ONE_WIN : TableDefine.ONE_LOS, t.win);
+            Assert.assertEquals(senteWin ? TableDefine.ONE_LOS : TableDefine.ONE_WIN, t.los);
+        }
+    }
+
+    /** 千日手は、最後の手番がどちらでも後手の勝ちにする。駒の並びが同じに戻っても、後手の数は下げない */
+    @Test
+    public void repetitionTest() throws IOException {
+        assertAll(read("+5958OU", "-5141OU", "%SENNICHITE"), 3, false);
+        assertAll(read("+5958OU", "-5141OU", "+5859OU", "%SENNICHITE"), 4, false);
+        assertAll(read("+5958OU", "-5141OU", "+5859OU", "-4151OU",
+                "+5958OU", "-5141OU", "+5859OU", "-4151OU", "%SENNICHITE"), 9, false);
+    }
+
+    /** 連続王手の千日手 (% の行が無い) は、結果の行に書いてある勝敗にする */
+    @Test
+    public void checkRepetitionTest() throws IOException {
+        final String head = "'summary:oute_sennichite:";
+        assertAll(read("+5958OU", "-5141OU", head + "a win:b lose"), 3, true);
+        assertAll(read("+5958OU", "-5141OU", head + "a lose:b win"), 3, false);
+        assertAll(read("+5958OU", head + "a win:b lose"), 2, true);
+        // ほかの終わり方の結果の行は使わない。勝敗が読めなければ引き分けのまま
+        for (String line : new String[] {"'summary:max_moves:a win:b lose", head + "a draw:b draw", head}) {
+            for (DatabaseTable t : read("+5958OU", "-5141OU", line)) {
+                Assert.assertEquals(line, t.win, t.los);
+            }
         }
     }
 
@@ -419,6 +457,74 @@ public class TableDefineTest {
         final List<DatabaseTable> eval = readCsa(csa(List.of("V2.2", "PI", "+"), "+7776FU", "%HIKIWAKE"));
         Assert.assertFalse(eval.isEmpty());
         Assert.assertTrue(eval.getLast().win < eval.getLast().los);
+    }
+
+    /** 宣言できる局面のすぐ手前の局面 (手番側の歩が敵陣の 1 段手前にいて、成ると 1 点増える)
+     * @param side 手番 (0:先手, 1:後手)
+     * @param point 今の点数
+     * @return 盤面の行
+     */
+    private static List<String> beforeDeclaration(int side, int point) {
+        // 後手の持ち駒は「残り」で決まるので、盤に置く歩の分だけ 1 枚減る
+        final List<String> lines = new ArrayList<>(TableTest.declarationPosition(side, point + side));
+        final int y = (side == 0) ? 4 : 6;
+        lines.set(y - 1, "P" + y + ((side == 0) ? "+FU" : "-FU") + " * ".repeat(8));
+        return lines;
+    }
+
+    /** 各局面が勝敗の確定した局面 (勝ち数か負け数が 0) かと、勝った側を確かめる
+     * @param eval 読み込んだ局面のリスト
+     * @param senteWin 先手勝ちなら true
+     * @param from 勝敗が確定している最初の番号
+     */
+    private static void assertDecidedFrom(List<DatabaseTable> eval, boolean senteWin, int from) {
+        assertWinner(eval, senteWin);
+        for (int i = 0; i < eval.size(); i++) {
+            final DatabaseTable t = eval.get(i);
+            Assert.assertEquals("局面 " + i, from <= i, (t.win == 0) || (t.los == 0));
+        }
+    }
+
+    /** 最後の局面で 24 点法の宣言ができる棋譜は、宣言できるようになった局面から後ろを、勝敗の確定した局面にする */
+    @Test
+    public void declareBackTest() throws IOException {
+        // 先手: 30 点 (引き分け) から 31 点 (勝ち) になり、玉を動かしても 31 点のまま
+        List<DatabaseTable> eval = readCsa(csa(beforeDeclaration(0, 30),
+                "+9493TO", "-1514OU", "+5251OU", "-1415OU", "%KACHI"));
+        Assert.assertEquals(5, eval.size());
+        assertDecidedFrom(eval, true, 2);
+        // 後手: 23 点から 24 点 (後手は 24 点から勝ちとして扱う) になる
+        eval = readCsa(csa(beforeDeclaration(1, 23),
+                "-9697TO", "+1514OU", "-5859OU", "+1415OU", "%KACHI"));
+        Assert.assertEquals(5, eval.size());
+        assertDecidedFrom(eval, false, 2);
+    }
+
+    /** 最後の局面で先手が 24 ～ 30 点なら、27 点法で勝ちを宣言した (%KACHI) 棋譜でも、後手の勝ちで確定にする */
+    @Test
+    public void declareBackSenteDrawTest() throws IOException {
+        // 23 点から 24 点になる
+        assertDecidedFrom(readCsa(csa(beforeDeclaration(0, 23),
+                "+9493TO", "-1514OU", "+5251OU", "-1415OU", "%KACHI")), false, 2);
+        // 29 点から 30 点になる (最初から 24 点以上なので、最初の局面から確定)
+        assertDecidedFrom(readCsa(csa(beforeDeclaration(0, 29),
+                "+9493TO", "-1514OU", "+5251OU", "-1415OU", "%KACHI")), false, 0);
+    }
+
+    /** 最後に指した側が指す前に宣言できた棋譜も、同じようにさかのぼる */
+    @Test
+    public void declareBackLastMoverTest() throws IOException {
+        // 後手が投了
+        assertDecidedFrom(readCsa(csa(beforeDeclaration(0, 30),
+                "+9493TO", "-1514OU", "+5251OU", "%TORYO")), true, 2);
+        // 千日手も、宣言していればその前に終わっていたので、宣言できた側の勝ちにする
+        assertDecidedFrom(readCsa(csa(beforeDeclaration(0, 30),
+                "+9493TO", "-1514OU", "+5251OU", "%SENNICHITE")), true, 2);
+        assertDecidedFrom(readCsa(csa(beforeDeclaration(1, 23),
+                "-9697TO", "+1514OU", "-5859OU", "%SENNICHITE")), false, 2);
+        // 先手の 24 ～ 30 点は引き分けの宣言しかできない。指し続けて勝ったなら、実際の勝敗のまま
+        final List<DatabaseTable> eval = readCsa(csa(TableTest.declarationPosition(0, 24), "+5251OU", "%TORYO"));
+        assertDecidedFrom(eval, true, eval.size());
     }
 
     /** 高速化の前後で、棋譜の読み込み (勝敗・詰み・同じ局面の処理) の結果が変わらないことを確かめる */

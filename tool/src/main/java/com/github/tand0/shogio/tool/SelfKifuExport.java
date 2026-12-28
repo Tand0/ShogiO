@@ -48,7 +48,8 @@ import java.util.zip.ZipOutputStream;
  * A001DBCreate は、DB (zip と同じ名前の .db) がもうあれば読み直さないので、
  * 棋譜を増やして書き出し直したときは、その .db を消してから A001 を動かす。
  * <ul>
- * <li>in=棋譜を探すフォルダ (コンマ区切り。下のフォルダの g1.csa、g2.csa、… を全部読む。既定 {@value #DEFAULT_IN})</li>
+ * <li>in=棋譜を探すフォルダ (コンマ区切り。下のフォルダの g1.csa、g2.csa、… を全部読む。
+ *     既定は、config.properties の app.db.tmp のフォルダ。app.db.tmp が無ければ {@value #FALLBACK_IN})</li>
  * <li>out=書き出す zip (既定は、config.properties の app.db.tmp のフォルダの {@value #OUT_NAME}。
  *     app.db.tmp が無ければ {@value #FALLBACK_OUT})。表は同じフォルダの self_kifu_report.txt にも書く</li>
  * <li>repeat=甘く見て負けた対局を入れる回数 (既定 3)</li>
@@ -56,8 +57,8 @@ import java.util.zip.ZipOutputStream;
  * </ul>
  */
 public final class SelfKifuExport {
-    /** 既定の、棋譜を探すフォルダ */
-    static final String DEFAULT_IN = "tool/build/yane";
+    /** app.db.tmp が設定されていない場合に、棋譜を探すフォルダ */
+    static final String FALLBACK_IN = "tool/build/yane";
 
     /** 既定の、書き出す zip のファイル名 (app.db.tmp のフォルダに置く) */
     static final String OUT_NAME = "self_kifu.zip";
@@ -327,6 +328,15 @@ public final class SelfKifuExport {
     }
 
     /**
+     * 既定の、棋譜を探すフォルダを決める
+     * @param dir 設定の app.db.tmp のフォルダ (設定されていなければ null)
+     * @return 棋譜を探すフォルダ
+     */
+    static String defaultIn(String dir) {
+        return (dir == null) ? FALLBACK_IN : dir;
+    }
+
+    /**
      * 既定の、書き出す zip の場所を決める
      * @param dir 書き出すフォルダ (設定の app.db.tmp。設定されていなければ null)
      * @return 書き出す zip
@@ -343,7 +353,7 @@ public final class SelfKifuExport {
     public static void main(String[] arg) throws IOException {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
         final Map<String, String> args = new HashMap<>(Map.of(
-                "in", DEFAULT_IN, "out", "", "repeat", "3", "optimism", "500"));
+                "in", "", "out", "", "repeat", "3", "optimism", "500"));
         for (String a : arg) {
             final int eq = a.indexOf('=');
             if ((eq <= 0) || !args.containsKey(a.substring(0, eq))) {
@@ -353,13 +363,14 @@ public final class SelfKifuExport {
         }
         final int repeat = Integer.parseInt(args.get("repeat"));
         final int optimism = Integer.parseInt(args.get("optimism"));
+        final String in = args.get("in").isBlank() ? defaultIn(DBBase.tempDir()) : args.get("in");
         final List<Game> games = new ArrayList<>();
         final List<String> names = new ArrayList<>();
         int yane = 0;
         int unusable = 0;
         int random = 0;
         int noLog = 0;
-        for (String dir : args.get("in").split(",")) {
+        for (String dir : in.split(",")) {
             final Path root = Path.of(dir.strip());
             for (Path file : findGames(root)) {
                 final Game g = parse(Files.readAllLines(file, StandardCharsets.UTF_8));

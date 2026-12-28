@@ -22,6 +22,8 @@ import re
 import shutil
 import time
 from collections.abc import Callable
+from datetime import datetime
+from datetime import timedelta
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -90,7 +92,7 @@ def model_kind() -> str:
     """
     kind = (get_prop(MODEL_KIND_PROP) or "").strip() or MODEL_KIND_RESNET
     if kind not in MODEL_KINDS:
-        raise ValueError(f"{MODEL_KIND_PROP} は {MODEL_KINDS} のどれか: {kind}")
+        raise ValueError(f"{MODEL_KIND_PROP} must be one of {MODEL_KINDS}: {kind}")
     return kind
 
 
@@ -181,17 +183,17 @@ def load_count(app_name: str, channel_max: int) -> dict:
     """
     count_name = f"{to_bin_pass(app_name)}/{COUNT_FILE}"
     if not pathlib.Path(count_name).exists():
-        raise FileNotFoundError(f"{count_name} がありません。先に A005DBWrite を最後まで実行してください")
+        raise FileNotFoundError(f"{count_name} not found. Run A005DBWrite to the end first")
     with open(count_name, "r", encoding="utf-8") as f:
         count = json.load(f)
     if count["channel_max"] != channel_max:
-        raise ValueError(f"チャネル数が違います: {count_name}={count['channel_max']}, app.channel.max={channel_max}")
+        raise ValueError(f"Channel count mismatch: {count_name}={count['channel_max']}, app.channel.max={channel_max}")
     expected = input_bytes(channel_max) + 4 + 4
     if count["record_bytes"] != expected or count.get("input_dtype") != INPUT_DTYPE:
         raise ValueError(
-            f"レコードの形式が違います: {count_name} の record_bytes={count['record_bytes']}, "
-            f"input_dtype={count.get('input_dtype', 'float32')} (期待値 {expected}, {INPUT_DTYPE})。"
-            f"古い形式のファイルなので、A005DBWrite を実行して作り直してください")
+            f"Record format mismatch: {count_name} has record_bytes={count['record_bytes']}, "
+            f"input_dtype={count.get('input_dtype', 'float32')} (expected {expected}, {INPUT_DTYPE}). "
+            f"The file is in an old format. Run A005DBWrite to rebuild it")
     return count
 
 
@@ -222,10 +224,10 @@ def record_dataset(app_name: str, split: str, record_bytes: int, shuffle_files: 
     elif split in (SPLIT_TRAINING, SPLIT_VALIDATION):
         prefixes = [split]
     else:
-        raise ValueError(f"split が不正です: {split}")
+        raise ValueError(f"Invalid split: {split}")
     bin_name = to_bin_pass(app_name)
     files = sorted(f for p in prefixes for f in glob.glob(f"{bin_name}/{p}_*.gz"))
-    print(f"record dataset {app_name} {split}: {len(files)} ファイル")
+    print(f"record dataset {app_name} {split}: {len(files)} files")
     if not files:
         return tf.data.Dataset.from_tensor_slices(tf.constant([], dtype=tf.string))
     dataset = tf.data.Dataset.from_tensor_slices(files)
@@ -302,9 +304,9 @@ def training_dataset(app_names: list, weights: list, record_bytes: int, batch_si
         ValueError: batch_size が chunk で割り切れない場合や、app_names と weights の数が違う場合。
     """
     if batch_size % chunk != 0:
-        raise ValueError(f"batch_size ({batch_size}) は chunk ({chunk}) で割り切れる必要があります")
+        raise ValueError(f"batch_size ({batch_size}) must be divisible by chunk ({chunk})")
     if len(app_names) != len(weights):
-        raise ValueError("app_names と weights の数が違います")
+        raise ValueError("app_names and weights must have the same length")
     chunk_buffer = max(1, buffer_size // chunk)
     datasets = []
     for app_name in app_names:
@@ -384,10 +386,65 @@ class TimeBasedCheckpoint(tf.keras.callbacks.Callback):
             #
             # model の保存を実行
             self.model.save(filepath)
-            print(f"\n[時間経過保存] 約 {total_elapsed_minutes} 分が経過した: {filepath}")
+            print(f"\n[Time checkpoint] Saved after about {total_elapsed_minutes} min: {filepath}")
             #
             # 基準時間を更新
             self.last_saved_time = current_time
+
+
+class FinishTimeCallback(tf.keras.callbacks.Callback):
+    """epoch が終わるたびに、学習の終了予想時刻を表示するコールバック。
+
+    改善しなかった epoch の後は、このまま改善しない場合の時刻を予想する。
+    改善した epoch の後は、次の epoch も改善する可能性が高いとみて、1 epoch 分を足す。
+    EarlyStopping の wait を見るので、callbacks では EarlyStopping より後ろに置く。
+    表示は、環境による文字化けを防ぐため英語にする。
+
+    Attributes:
+        early_stopping: 学習を止めるコールバック (patience と wait を見る)。
+        epoch_start_time: epoch を始めた時刻 (time.time() の値)。開始前は None。
+    """
+    def __init__(self, early_stopping):
+        """コンストラクタ。
+
+        Args:
+            early_stopping: 学習を止める EarlyStopping。
+        """
+        super().__init__()
+        self.early_stopping = early_stopping
+        self.epoch_start_time = None
+
+    def on_epoch_begin(self, epoch, logs=None):
+        """epoch の始まりに呼ばれ、時刻を覚える。
+
+        Args:
+            epoch: 始まる epoch の番号 (使わない)。
+            logs: Keras から渡される指標 (使わない)。
+        """
+        del epoch, logs  # 使わない (Keras から渡されるので引数は残す)
+        self.epoch_start_time = time.time()
+
+    def on_epoch_end(self, epoch, logs=None):
+        """epoch の終わりに呼ばれ、終了予想時刻を表示する。
+
+        Args:
+            epoch: 終わった epoch の番号 (0 始まり)。
+            logs: Keras から渡される指標 (使わない)。
+        """
+        del logs  # 使わない (Keras から渡されるので引数は残す)
+        epoch_seconds = time.time() - self.epoch_start_time
+        epochs_left = max(0, self.early_stopping.patience - self.early_stopping.wait)
+        condition = "if val_loss does not improve"
+        if self.early_stopping.wait == 0:
+            # この epoch で改善したので、次の epoch も改善するとみて 1 epoch 分を足す
+            epochs_left += 1
+            condition = "if only the next epoch improves val_loss"
+        now = datetime.now()
+        finish = now + timedelta(seconds=epoch_seconds * epochs_left)
+        print(f"\n[Finish time] {now:%Y/%m/%d %H:%M:%S} epoch {epoch + 1} done"
+              f" ({epoch_seconds / 60:.1f} min/epoch)."
+              f" Expected finish: {finish:%Y/%m/%d %H:%M:%S}"
+              f" ({epochs_left} more epochs {condition})")
 
 
 # ---------------------------------------------------------------- value head (両方の model で同じ出力層)
@@ -493,6 +550,55 @@ INFERENCE_BATCH_SIZE = 8
 #  1 手で勝率が 0.15 を超えて動く割合は 20.5%、17.6%、16.2%。total の局面の誤差は、逆に 0.2 の方が大きい)
 REMAIN_RATE = 0.2
 
+# 中盤の局面 (app.db.middle。1 局だけの局面から 31～60 手目を選び、A004DBSearch が読み直したもの) を混ぜる割合。
+# 1 バッチのうち、この割合だけが中盤の局面になる (残りは、これまでと同じ割合で total と remain)。
+# 0 にすると混ぜない。学習データがまだ無い場合 (最初の学習の前) も混ぜない
+MIDDLE_RATE = 0.1
+
+
+def training_mix(train_total: int, train_remain: int, train_middle: int,
+                 remain_rate: float = REMAIN_RATE, middle_rate: float = MIDDLE_RATE) -> tuple[list[float], int]:
+    """total、remain、中盤の局面を混ぜる割合と、1 epoch の局面数を決める。
+
+    中盤の局面は、total と remain の数を減らさずに足す
+    (1 epoch で total を 1 回ずつ使うことは変わらず、epoch が 1 / (1 - middle_rate) 倍に長くなる)。
+
+    Args:
+        train_total: total の学習用の件数。
+        train_remain: remain の学習用の件数。
+        train_middle: 中盤の局面の学習用の件数 (0 なら混ぜない)。
+        remain_rate: remain のうち、1 epoch で使う割合。
+        middle_rate: 中盤の局面の割合。
+
+    Returns:
+        ([total の割合, remain の割合, 中盤の局面の割合], 1 epoch の局面数)。割合の合計は 1。
+
+    Raises:
+        ValueError: middle_rate が 0 以上 1 未満でない場合。
+    """
+    if not (0 <= middle_rate < 1):
+        raise ValueError(f"middle_rate ({middle_rate}) must be at least 0 and less than 1")
+    base = train_total + train_remain * remain_rate
+    middle = middle_rate if 0 < train_middle else 0.0
+    weights = [train_total / base * (1 - middle), train_remain * remain_rate / base * (1 - middle), middle]
+    return weights, int(base / (1 - middle))
+
+
+def load_count_optional(app_name: str, channel_max: int) -> dict:
+    """load_count() と同じ。ただし、設定か学習データが無い場合は 0 件として返す。
+
+    Args:
+        app_name: config.properties のプロパティ名 (例: "app.db.middle")。
+        channel_max: 入力のチャネル数。
+
+    Returns:
+        count.json の中身。無い場合は {"train": 0, "val": 0}。
+    """
+    if not get_prop(app_name) or not pathlib.Path(f"{to_bin_pass(app_name)}/{COUNT_FILE}").exists():
+        return {"train": 0, "val": 0}
+    return load_count(app_name, channel_max)
+
+
 # 学習を混合精度 (mixed_float16) で行うか。
 # Tensor Core のある GPU (RTX 20 シリーズ以降など) で学習が速くなる。CPU で学習する場合は False にする。
 # どちらの場合も、Android 用の tflite は float32 の model に作り直してから変換する
@@ -536,8 +642,8 @@ def get_learning_rate(default: float, minimum: float) -> float:
         return default
     value = float(text)
     if not (minimum < value < 1.0):
-        raise ValueError(f"{LEARNING_RATE_ENV}={text} は {minimum} より大きく 1 より小さい値にしてください")
-    print(f"学習率: {value} ({LEARNING_RATE_ENV})")
+        raise ValueError(f"{LEARNING_RATE_ENV}={text} must be greater than {minimum} and less than 1")
+    print(f"Learning rate: {value} ({LEARNING_RATE_ENV})")
     return value
 
 
@@ -565,7 +671,7 @@ def is_dataset_newer(app_name: str, path: str) -> bool:
         dataset_time = max(dataset_time, count_file.stat().st_mtime)
     newer = target.stat().st_mtime < dataset_time
     if newer:
-        print(f"学習データ {bin_dir} が {target} より新しいので学習します")
+        print(f"Training because data {bin_dir} is newer than {target}")
     return newer
 
 
@@ -747,7 +853,7 @@ def convert_to_tflite(model: models.Model, path: str) -> None:
         with open(name, 'wb') as f:
             f.write(tflite_model)
     save_atomic(path, write)
-    print(f"Android用を {path} に保存")
+    print(f"Saved Android model to {path}")
 
 
 def main(build_fn, result_dir=None, copy_assets=True):
@@ -762,10 +868,10 @@ def main(build_fn, result_dir=None, copy_assets=True):
         copy_assets: True の場合は、最後に model.tflite と model_batch.tflite を app の assets にコピーする。
             試しの model (A003_create_resnet_se_attn.py など) では False にして、アプリの model を上書きしない。
 
-    1. A005DBWrite が書いた bin フォルダの固定長レコード (estimate, total, remain) を
+    1. A005DBWrite が書いた bin フォルダの固定長レコード (estimate, total, remain, middle) を
        tf.data.FixedLengthRecordDataset で直接読む。
        学習用と推定用 (検証用) は Java 側で局面のキーのハッシュ値で分けてある (推定用は約 5%)。
-    2. 学習用の total と remain を混ぜた dataset で学習し、
+    2. 学習用の total と remain と、読み直した中盤の局面 (middle) を混ぜた dataset で学習し、
        推定用の dataset で毎 epoch の val_loss を出す。
        早期終了と学習率の調整は val_loss で判断する
        (model.keras と model.tflite の両方がある場合は学習しない)。
@@ -779,6 +885,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     dataset_estimate_app_name = "app.db.estimate"
     dataset_app_name = "app.db.total"
     dataset_remain_name = "app.db.remain"
+    dataset_middle_name = "app.db.middle"
     #
     channel_max = int(get_prop("app.channel.max"))
     base_dir = to_base_pass("app.db.eval") if result_dir is None else result_dir
@@ -798,7 +905,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     #
     # buffer_size は batch_size より大きくする必要がある
     # (バイト列のまま shuffle するので、1 局面 約 7KB (入力は float16) x この値 のメモリを
-    #  total と remain の 2 つ分使う。10000 なら合計約 140MB)
+    #  total、remain、middle の 3 つ分使う。10000 なら合計約 210MB)
     # 読み込みの速さは 3000～30000 で変わらないので、混ざり具合を良くするためにバッチの約 10 倍にする
     buffer_size = 10000
     #
@@ -808,6 +915,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     # 件数とレコードの大きさ (A005DBWrite の count.json)
     count_total = load_count(dataset_app_name, channel_max)
     count_remain = load_count(dataset_remain_name, channel_max)
+    count_middle = load_count_optional(dataset_middle_name, channel_max)
     count_estimate = load_count(dataset_estimate_app_name, channel_max)
     record_bytes = count_total["record_bytes"]
     parse_batch = make_parse_batch(channel_max)
@@ -818,33 +926,34 @@ def main(build_fn, result_dir=None, copy_assets=True):
     train_dataset_size = count_total["train"]
     train_remains_size = count_remain["train"]
     if (val_dataset_size <= 0) or (train_dataset_size <= 0):
-        raise ValueError(f"データが足りません: train={train_dataset_size}, val={val_dataset_size}")
-    steps_per_epoch = int((train_dataset_size + train_remains_size * remain_rate) / batch_size)
-    rate =  train_dataset_size / (train_dataset_size + train_remains_size * remain_rate)
-    print(f"学習用の件数: total={train_dataset_size:,}, remain={train_remains_size:,}, step_per_epoch={steps_per_epoch:,}, rate={rate}")
+        raise ValueError(f"Not enough data: train={train_dataset_size}, val={val_dataset_size}")
+    train_middle_size = count_middle["train"]
+    mix_weights, epoch_size = training_mix(train_dataset_size, train_remains_size, train_middle_size, remain_rate)
+    steps_per_epoch = int(epoch_size / batch_size)
+    print(f"Training records: total={train_dataset_size:,}, remain={train_remains_size:,}, middle={train_middle_size:,}, "
+          f"step_per_epoch={steps_per_epoch:,}, mix weights (total, remain, middle)={mix_weights}")
     #
     # 推定用は、学習用と同じ割合 (remain は remain_rate だけ) になるように混ぜる。
-    # 毎 epoch 同じ局面で評価するので、シャッフルしない
+    # 毎 epoch 同じ局面で評価するので、シャッフルしない。
+    # 中盤の局面 (middle) は入れない (混ぜる前の学習と val_loss を比べられるようにする)
     val_remains_used = int(val_remains_size * remain_rate)
     val_dataset = record_dataset(dataset_app_name, SPLIT_VALIDATION, record_bytes)
     val_remains = record_dataset(dataset_remain_name, SPLIT_VALIDATION, record_bytes)
     val_dataset = val_dataset.concatenate(val_remains.take(val_remains_used))
     val_dataset = val_dataset.batch(batch_size).map(parse_batch).prefetch(tf.data.AUTOTUNE)
-    print(f"推定用の件数: total={val_dataset_size:,}, remain={val_remains_used:,} (全 {val_remains_size:,} 件のうち)")
+    print(f"Validation records: total={val_dataset_size:,}, remain={val_remains_used:,} (out of {val_remains_size:,})")
     #
     # 無限リピート＆バッファシャッフル状態にする (推定用の局面は別のファイルなので入らない)
     # ファイルの中は A005DBWrite が ORDER BY RANDOM() で書いたのでばらばらの順になっている。
     # さらにファイルの順番のシャッフルと、複数ファイルからの同時読み込みと、
-    # TRAIN_CHUNK 局面のかたまりでの shuffle で混ぜ、total と remain を rate の割合で混ぜる
-    if train_remains_size > 0:
-        loaded_dataset = training_dataset(
-            [dataset_app_name, dataset_remain_name], [rate, 1 - rate],
-            record_bytes, batch_size, buffer_size, parse_batch)
-    else:
-        loaded_dataset = training_dataset(
-            [dataset_app_name], [1.0], record_bytes, batch_size, buffer_size, parse_batch)
+    # TRAIN_CHUNK 局面のかたまりでの shuffle で混ぜ、total と remain と middle を mix_weights の割合で混ぜる
+    mix = [(name, weight) for name, weight in
+           zip([dataset_app_name, dataset_remain_name, dataset_middle_name], mix_weights) if 0 < weight]
+    loaded_dataset = training_dataset(
+        [name for name, _ in mix], [weight for _, weight in mix],
+        record_bytes, batch_size, buffer_size, parse_batch)
     #
-    print(f"変化したdatasetの型:{loaded_dataset.element_spec}")
+    print(f"Dataset element spec: {loaded_dataset.element_spec}")
     #
     # データが正しいか確認する
     for x_batch, y_batch, w_batch in loaded_dataset:
@@ -876,7 +985,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     input_shape = (9, 9, channel_max)  # 入力サイズ: [縦9, 横9, channel_max チャンネル]
     training_policy = 'mixed_float16' if USE_MIXED_PRECISION else 'float32'
     tf.keras.mixed_precision.set_global_policy(training_policy)
-    print(f"学習の dtype policy: {training_policy}")
+    print(f"Training dtype policy: {training_policy}")
     #
     #
     # 前回の実行で model.keras を保存している途中に止まった残りを消す
@@ -895,7 +1004,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
         # 学習の policy と違う場合 (float32 で学習した model を mixed_float16 で続きから学習する場合など) は
         # 作り直して重みを移す
         if get_compute_policy(model_3d) != training_policy:
-            print(f"model の dtype policy ({get_compute_policy(model_3d)}) を {training_policy} にします")
+            print(f"Changing model dtype policy from {get_compute_policy(model_3d)} to {training_policy}")
             model_3d = rebuild_with_policy(model_3d, training_policy, input_shape, build_fn)
     else:
         #
@@ -954,16 +1063,20 @@ def main(build_fn, result_dir=None, copy_assets=True):
         min_lr=learning_rate_last # 学習率の最小値
     )
     #
+    # 終了予想時刻を表示するコールバックの定義
+    finish_time_cb = FinishTimeCallback(early_stopping)
+    #
     # モデルが存在 する 場合でかつandroid用のmodelが存在 する 場合 ⇒ 学習しない
-    #   (ただし、学習データ (bin_mytable_total、bin_mytable_remain、bin_mytable_estimate のどれか) が
+    #   (ただし、学習データ (bin_mytable_total、_remain、_middle、_estimate のどれか) が
     #    android用のmodel より新しい場合は、model.keras の続きから学習する)
     # モデルが存在しない場合でかつandroid用のmodelが存在 する 場合 ⇒ 学習
     # モデルが存在 する 場合でかつandroid用のmodelが存在しない場合 ⇒ 学習
     # モデルが存在しない場合でかつandroid用のmodelが存在しない場合 ⇒ 学習
     if (not pathlib.Path(model_name).exists() or not pathlib.Path(android_model_name).exists()
             or is_any_dataset_newer(
-                [dataset_app_name, dataset_remain_name, dataset_estimate_app_name], android_model_name)):
-        print(f"学習を開始しました")
+                [dataset_app_name, dataset_remain_name, dataset_estimate_app_name]
+                + ([dataset_middle_name] if 0 < train_middle_size else []), android_model_name)):
+        print("Training started")
         #
         # 最適化アルゴリズムの指定
         #    Adam: Adaptive Moment Estimation
@@ -1010,7 +1123,8 @@ def main(build_fn, result_dir=None, copy_assets=True):
                 time_checkpoint_cb, # 時間による自動保存
                 best_checkpoint_cb, # 推定用データの損失が最も良い model を保存
                 early_stopping,     # 学習しなくなったら止める
-                reduce_lr],         # 学習が進まないなときに学習率を下げる
+                reduce_lr,          # 学習が進まないなときに学習率を下げる
+                finish_time_cb],    # 終了予想時刻を表示 (early_stopping より後ろに置く)
             steps_per_epoch=steps_per_epoch)  # 1 epoch あたりのサンプル数
         #
         #
@@ -1018,7 +1132,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
         history_name = f"{history_name_base}.json"
         with open(history_name, 'w') as f:
             json.dump(history.history, f)
-        print(f"history を {history_name_base} に保存しました。")
+        print(f"Saved history to {history_name_base}")
         #
         # history の png に変更
         create_png(history_name_base)
@@ -1026,11 +1140,11 @@ def main(build_fn, result_dir=None, copy_assets=True):
         # 保存
         # (作りかけの名前で保存してから名前を変える。保存の途中で止まっても、壊れた model.keras は残らない)
         save_atomic(model_name, model_3d.save)
-        print(f"model を {model_name} に保存しました。")
+        print(f"Saved model to {model_name}")
         #
         # 保存
         save_atomic(model_name_saved_model, model_3d.export)
-        print(f"model を {model_name_saved_model} に保存しました。")
+        print(f"Saved SavedModel to {model_name_saved_model}")
     #
     #
     # Android 用は float32 だけで計算する model にする (LiteRT は FP16 を嫌う)。
@@ -1043,7 +1157,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     for x_check, _, _ in val_dataset.take(1):
         diff = tf.reduce_max(tf.abs(
             model_3d(x_check, training=False) - float_model(x_check, training=False)))
-        print(f"学習した model と float32 の model の出力の差の最大値: {float(diff):.6f}")
+        print(f"Max output difference between trained model and float32 model: {float(diff):.6f}")
     #
     # Android 用に変換する (1 局面ずつの model.tflite と、まとめて推論する model_batch.tflite)
     export_android_models(float_model, input_shape, android_model_name, android_batch_model_name)
@@ -1051,11 +1165,11 @@ def main(build_fn, result_dir=None, copy_assets=True):
     #
     # シグネチャが付いているかを確認する
     interpreter = Interpreter(model_path=android_model_name)
-    print("signatures を確認する / interpreter.get_signature_list()")
+    print("Check signatures / interpreter.get_signature_list()")
     print(interpreter.get_signature_list())
-    print("入力 shape を確認する / interpreter.get_input_details()")
+    print("Check input shape / interpreter.get_input_details()")
     print(interpreter.get_input_details())
-    print("出力 shape を確認する / interpreter.get_output_details()")
+    print("Check output shape / interpreter.get_output_details()")
     print(interpreter.get_output_details())
     #
     # 動作確認
@@ -1067,7 +1181,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     # バッチ用に１次元追加する
     loaded_dataset = loaded_dataset.batch(batch_size).map(parse_batch)
     #
-    print("入力・教師信号・推論を交互に表示する")
+    print("Showing prediction, teacher and input for each position")
     for x_batch, y_batch, _ in loaded_dataset:
         # バッチごとに推論
         predict_batch = model_3d.predict(x_batch)
@@ -1088,7 +1202,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     if copy_assets:
         copy_to_assets([android_model_name, android_batch_model_name])
     else:
-        print(f"試しの model なので、app の assets にはコピーしません: {android_model_name}")
+        print(f"Trial model, not copied to app assets: {android_model_name}")
 
 
 def copy_to_assets(paths: list[str], assets_dir: str = ASSETS_DIR) -> list[str]:
@@ -1108,10 +1222,10 @@ def copy_to_assets(paths: list[str], assets_dir: str = ASSETS_DIR) -> list[str]:
     for path in paths:
         dst = os.path.join(assets_dir, os.path.basename(path))
         if os.path.exists(dst) and filecmp.cmp(path, dst, shallow=False):
-            print(f"{dst} は {path} と同じなのでコピーしません")
+            print(f"Skipped copy: {dst} is identical to {path}")
             continue
         save_atomic(dst, lambda name, src=path: shutil.copy2(src, name))
-        print(f"{path} を {dst} にコピーしました")
+        print(f"Copied {path} to {dst}")
         copied.append(dst)
     return copied
 

@@ -33,13 +33,13 @@ def main():
                 #
                 # --- batch 件ずつのバッチ処理をここに記述 ---
                 sum = sum + len(rows)
-                print(f"--- 新しいバッチ処理を開始（件数: {sum}） ---")
+                print(f"--- New batch started (count: {sum}) ---")
                 for key1, key2, key3, key4, win, los in rows:
                     print(f"{key1 & 0xffffffffffffffff:016x} {key2 & 0xffffffffffffffff:016x} {key3 & 0xffffffffffffffff:016x} {key4 & 0xffffffffffffffff:016x} win={win} los={los}")
             print(f"sum={sum}")
 
     except sqlite3.Error as e:
-        print(f"データベースエラー: {e}")
+        print(f"Database error: {e}")
 
 
 if __name__ == "__main__":

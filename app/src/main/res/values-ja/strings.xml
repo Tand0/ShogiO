@@ -3,12 +3,10 @@
     <string name="app_log">Log</string>
     <string name="tab_log">Log</string>
     <string name="setting_login">ログイン</string>
-    <string name="setting_turn">ターン</string>
+    <string name="setting_turn">棋譜</string>
     <string name="setting_ip">IPアドレス</string>
     <string name="ip_10_0_2_2">10.0.2.2</string>
     <string name="ip_wdoor_c_u_tokyo_ac_jp">wdoor.c.u-tokyo.ac.jp</string>
-    <string name="ip_wgserver_computer_shogi_org">gserver.computer-shogi.org</string>
-    <string name="ip_gserver_denryu_sen_jp">gserver.denryu-sen.jp</string>
     <string name="setting_port">Port番号</string>
     <string name="setting_user">ユーザ名</string>
     <string name="setting_pass">パスワード（バックアップと端末間の転送には含めません）</string>
@@ -28,12 +26,10 @@
     <string name="explorer_max_level">最大探索深さ（保存されません）</string>
     <string name="explorer_min_son">最小探索幅（保存されません）</string>
     <string name="setting_stop">停止</string>
-    <string name="setting_stop_hint">停止します</string>
     <string name="setting_spinner">選択 */+/-</string>
     <string name="setting_used_csa_extension">CSA拡張モード</string>
     <string name="setting_used_csa_extension_hint">CSA拡張モードを許可（選手権に出るときはOFF）</string>
     <string name="setting_connect">接続する</string>
-    <string name="setting_load">ロード</string>
     <string name="setting_save">セーブ</string>
     <string name="engine_clean">初期化</string>
     <string name="engine_turn">評価 (現局面)</string>

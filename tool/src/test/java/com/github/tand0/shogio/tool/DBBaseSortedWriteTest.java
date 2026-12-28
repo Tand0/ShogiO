@@ -47,7 +47,8 @@ public class DBBaseSortedWriteTest {
                 for (int i = 0; i < 5000; i++) {
                     final long[] key = {random.nextInt(21) - 10, random.nextInt(5) - 2, random.nextInt(5), 7};
                     DBBase.setSQL(key, ps1, ps2, counts[random.nextInt(4)], counts[random.nextInt(4)],
-                            random.nextInt(4), random.nextInt(200));
+                            // 総手数 1 以下は「手数が分からない」印なので、よく出す
+                            random.nextInt(4), random.nextInt(3) == 0 ? random.nextInt(2) : random.nextInt(200));
                 }
                 db.commit(conn, ps1, ps2);
             }

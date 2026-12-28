@@ -20,7 +20,7 @@ public class EnginePnDn extends Engine {
      * 先読みで探索する最大局面数。
      * まず全ての応手をふだんと同じ局面数で読み、時間が残っていればもっと深く読み直す
      */
-    private static final int[] PONDER_MAX_TABLE = {EnginePnDnImpl.MAX_TABLE, 300_000};
+    private static final int[] PONDER_MAX_TABLE = {PnDnSearch.MAX_TABLE, 300_000};
 
     /**
      * 詰みがある局面 → 詰ませる手 (指した後の局面と、詰み筋の表示に使う PnDn テーブル)。
@@ -88,7 +88,7 @@ public class EnginePnDn extends Engine {
         }
         // 先読みで、ふだん以上の局面数を読んで詰みが無かった
         final Integer tried = noMateCache.get(root);
-        if ((tried != null) && (EnginePnDnImpl.MAX_TABLE <= tried)) {
+        if ((tried != null) && (PnDnSearch.MAX_TABLE <= tried)) {
             return;
         }
         //
@@ -163,8 +163,8 @@ public class EnginePnDn extends Engine {
         }
     }
 
-    /** 詰みエンジン実装 */
-    private final EnginePnDnImpl emi = new EnginePnDnImpl() {
+    /** 詰みを探す計算 */
+    private final PnDnSearch emi = new PnDnSearch() {
         /** 探索を終了するべきか？
          * @return true:キューに要求が来た、または時間に到達した
          */

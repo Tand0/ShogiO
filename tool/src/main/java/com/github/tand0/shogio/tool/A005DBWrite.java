@@ -238,11 +238,19 @@ public class A005DBWrite extends DBBase {
      * @return 推定用にする場合は true
      */
     public static boolean isValidation(long[] key) {
+        return Long.remainderUnsigned(hash(key), VALIDATION_BUCKETS) == 0;
+    }
+
+    /** 局面のキーのハッシュ値
+     * @param key 局面のキー (4 つ)
+     * @return ハッシュ値
+     */
+    static long hash(long[] key) {
         long h = 0x9E3779B97F4A7C15L;
         for (long k : key) {
             h = mix64(h ^ k);
         }
-        return Long.remainderUnsigned(h, VALIDATION_BUCKETS) == 0;
+        return h;
     }
 
     /** 64 ビットのハッシュ値を混ぜる (SplitMix64 の最後の処理)
@@ -337,6 +345,27 @@ public class A005DBWrite extends DBBase {
             throw new IllegalArgumentException("SELECT_ALL_TABLE で始まっていません: " + selectSql);
         }
         return SELECT_ALL_TABLE_WITH_SEARCH + selectSql.substring(SELECT_ALL_TABLE.length());
+    }
+
+    /**
+     * 探索値がある局面だけを読む select 文にする (探索値の DB を LEFT JOIN から INNER JOIN に変える)
+     * @param selectWithSearch {@link #toSelectWithSearch} で作った select 文
+     * @return 探索値がある局面だけを読む select 文
+     */
+    static String toSearchedOnly(String selectWithSearch) {
+        return selectWithSearch.replace("LEFT JOIN search.searchtable", "INNER JOIN search.searchtable");
+    }
+
+    /** true: 探索値がある局面だけを書き出す */
+    private boolean searchedOnly = false;
+
+    /**
+     * 探索値がある局面だけを書き出すかを設定する (中盤の局面で使う。
+     * 同じ局面が remain に勝敗だけの教師信号で入っているので、読み直していないものを混ぜても意味が無い)
+     * @param searchedOnly true: 探索値がある局面だけを書き出す
+     */
+    void setSearchedOnly(boolean searchedOnly) {
+        this.searchedOnly = searchedOnly;
     }
 
     /** 今の局面の探索値 (手番側の勝率。無い場合は null)。createSaveData() に渡すために使う */
@@ -487,6 +516,11 @@ public class A005DBWrite extends DBBase {
                 MyPropertiesAccess.getString(A004DBSearch.READ_DB));
         final File searchDb = new File(A004DBSearch.toSearchDbPath(sourceDb));
         //
+        // 序盤の局面は、定跡で指すので学習データに書き出さない (total と remain)。
+        // estimate は初期局面から数手の局面だけを、学習の後の表示に使うので、そのまま書き出す
+        final String where = skipOpeningWhere(MyPropertiesAccess.getString(PropertyDefine.APP_DB_WRITE_SKIP_TURN));
+        System.out.println("序盤の局面を除く条件: " + (where.isEmpty() ? "なし" : where));
+        //
         db.setUseSearchFlag(false);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_ESTIMATE});
         db.setSelectSql(SELECT_ALL_TABLE + ";");
@@ -496,15 +530,59 @@ public class A005DBWrite extends DBBase {
         // 探索値を使うのは total だけ。探索値の DB が total の学習データより新しい場合も作り直す
         db.setUseSearchFlag(true);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_TOTAL});
-        db.setSelectSql(SELECT_ALL_TABLE + ";");
-        db.setCountSql(COUNT_TABLE + ";");
+        db.setSelectSql(SELECT_ALL_TABLE + where + ";");
+        db.setCountSql(COUNT_TABLE + where + ";");
         runIfStale(db, List.of(searchDb));
+        //
+        // 中盤の局面 (A003DBDivide が選び、A004DBSearch が読み直したもの)
+        writeMiddle(db);
         //
         db.setUseSearchFlag(false);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_REMAIN});
+        db.setSelectSql(SELECT_ALL_TABLE + where + ";");
+        db.setCountSql(COUNT_TABLE + where + ";");
+        runIfStale(db, List.of());
+    }
+
+    /**
+     * 序盤の局面を除く条件を作る。
+     * 手数は turntable の turn (初期局面が 0)。何局にも出た局面は、いちばん早い手数が入っている。
+     * 定跡ファイルだけにある局面は、手数が分からず 0 なので、これも除く (30 手目までの定跡で、対局では定跡で指す)。
+     * 棋譜にも出てくる定跡の局面には、棋譜の手数が入っている (MyTimer.TURN_UPDATE_WHERE)
+     * @param value 設定の値 (この手数までを除く。設定が無いとキーの名前が入っている)
+     * @return WHERE 句 (設定が無ければ空文字列)
+     */
+    static String skipOpeningWhere(String value) {
+        if ((value == null) || value.isBlank() || value.equals(PropertyDefine.APP_DB_WRITE_SKIP_TURN)) {
+            return "";
+        }
+        return " WHERE (" + Integer.parseInt(value.trim()) + " < t.turn)";
+    }
+
+    /**
+     * 中盤の局面のうち、探索値がある局面だけを書き出す。
+     * まだ読み直していない (最初の学習の前で model が無い) 場合は書き出さない (A001_create.py は混ぜずに学習する)
+     * @param db 書き出しに使う A005DBWrite
+     * @throws SQLException SQL Exception
+     * @throws IOException IO Exception
+     */
+    private static void writeMiddle(A005DBWrite db) throws SQLException, IOException {
+        if (!A003DBDivide.isMiddleEnabled()) {
+            return;
+        }
+        final File middleSearch = new File(A004DBSearch.toSearchDbPath(MyPropertiesAccess.toLocalPath(
+                MyPropertiesAccess.getString(PropertyDefine.APP_DB_MIDDLE))));
+        if (!middleSearch.exists()) {
+            System.out.println("skip 中盤の局面: 探索値の DB がまだありません: " + middleSearch);
+            return;
+        }
+        db.setUseSearchFlag(true);
+        db.setSearchedOnly(true);
+        db.setLoadDB(new String[] {PropertyDefine.APP_DB_MIDDLE});
         db.setSelectSql(SELECT_ALL_TABLE + ";");
         db.setCountSql(COUNT_TABLE + ";");
-        runIfStale(db, List.of());
+        runIfStale(db, List.of(middleSearch));
+        db.setSearchedOnly(false);
     }
 
     /**
@@ -643,7 +721,8 @@ public class A005DBWrite extends DBBase {
         // 初めから削ったDBで処理しているので where はいらない
         // 探索値の DB があれば、探索値も一緒に読む
         final boolean withSearch = attachSearchDb(stmtTarget);
-        final String selectSql = withSearch ? toSelectWithSearch(getSelectSql()) : getSelectSql();
+        final String joinedSql = withSearch ? toSelectWithSearch(getSelectSql()) : getSelectSql();
+        final String selectSql = (withSearch && searchedOnly) ? toSearchedOnly(joinedSql) : joinedSql;
         final String folderPathString = setTargetDb();
         System.out.println(selectSql);
         final Path folderPath = Paths.get(folderPathString);

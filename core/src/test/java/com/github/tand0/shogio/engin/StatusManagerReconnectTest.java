@@ -3,6 +3,7 @@ package com.github.tand0.shogio.engin;
 import com.github.tand0.shogio.util.TableTest;
 
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -123,6 +124,19 @@ public class StatusManagerReconnectTest {
         }
     }
 
+    /** keepAliveMs で警告が出ないようにテストの追加 */
+    @Test
+    public void keepAliveMsTest() {
+        int keepAliveMs = 200;
+        manager.keepAliveMs(keepAliveMs);
+        Assert.assertEquals(keepAliveMs, manager.keepAliveMs());
+        //
+        keepAliveMs = 300;
+        manager.keepAliveMs(keepAliveMs);
+        Assert.assertEquals(keepAliveMs, manager.keepAliveMs());
+
+    }
+
     /** 対局を待っている間は空の行を送り、対局が始まったら送らないこと
      * @throws Exception 例外
      */
@@ -151,8 +165,17 @@ public class StatusManagerReconnectTest {
             assertFalse(gui.contains("<"));
             //
             // 自分は後手。始まったら、相手が指すまで何も送らない
-            out.write(("BEGIN Game_Summary\nGame_ID:k\nName+:a\nName-:test\nYour_Turn:-\n"
-                    + "BEGIN Time\nTotal_Time:600\nEND Time\nEND Game_Summary\n").getBytes(StandardCharsets.UTF_8));
+            out.write(("""
+                    BEGIN Game_Summary
+                    Game_ID:k
+                    Name+:a
+                    Name-:test
+                    Your_Turn:-
+                    BEGIN Time
+                    Total_Time:600
+                    END Time
+                    END Game_Summary
+                    """).getBytes(StandardCharsets.UTF_8));
             String line = reader.readLine();
             while (line.isEmpty()) {
                 line = reader.readLine();

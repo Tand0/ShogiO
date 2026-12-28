@@ -9,7 +9,6 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.MinMaxEvalTable;
 import com.github.tand0.shogio.util.Table;
@@ -100,6 +99,8 @@ public class EngineSimpleTest {
         // 表示リストは先頭が現局面、以降は評価順
         assertEquals(31, res.displayList().size());
         assertEquals(init, res.displayList().getFirst().table);
+        assertSame("現局面は評価していないので、評価値を付けない",
+                AbstractTable.class, res.displayList().getFirst().getClass());
         for (int i = 2; i < res.displayList().size(); i++) {
             float a = ((MinMaxEvalTable) res.displayList().get(i - 1)).eval;
             float b = ((MinMaxEvalTable) res.displayList().get(i)).eval;

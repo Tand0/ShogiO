@@ -131,7 +131,7 @@ def main():
         files = sorted(glob.glob(f"{ev.RESULT_DIR}/bin_mytable_remain/train_*.gz"))[:TAC_FILES]
         files = [f for f in files if not os.path.exists(f"{TAC_DIR}/{os.path.basename(f)}")]
         with ProcessPoolExecutor(8) as ex:
-            print("取り合いの局面:", sum(ex.map(_collect, files)))
+            print("Exchange positions:", sum(ex.map(_collect, files)))
         return
     out = f"{ev.WORK_DIR}/models/{args.arm}_s{args.seed}_{args.steps}"
     if os.path.exists(f"{out}/done.json"):
@@ -164,7 +164,7 @@ def main():
         np.save(f"{out}/{name}.npy", ev.predict(model, name))
     json.dump({"sec": sec, "pos_per_sec": args.steps * cm.BATCH_SIZE / sec,
                "history": {k: [float(x) for x in v] for k, v in hist.history.items()}}, open(f"{out}/done.json", "w"))
-    print(f"{args.arm} seed={args.seed} {sec:.0f} 秒")
+    print(f"{args.arm} seed={args.seed} {sec:.0f} sec")
 
 
 if __name__ == "__main__":

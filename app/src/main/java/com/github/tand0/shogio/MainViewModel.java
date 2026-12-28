@@ -259,6 +259,52 @@ public class MainViewModel extends ViewModel {
         setOrPostValue(this.displayMessage, displayMessage);
     }
 
+    /**
+     * グラフの現在の位置を、評価の一覧で選んだ局面に合わせる。グラフに無い局面なら動かさない
+     * @param table 選んだ局面
+     * @param position 一覧の行の位置
+     */
+    public void selectEvalTeTable(Table table, int position) {
+        final int index = findTable(this.displayMessage.getValue(), table, position);
+        if (0 <= index) {
+            this.evalTeTablePos = index;
+        }
+    }
+
+    /**
+     * リストから局面を探す
+     * @param list 手テーブルのリスト (null でもよい)
+     * @param table 探す局面
+     * @param position 先に確かめる位置 (同じ局面が何度も出るときは、この位置を優先する)
+     * @return 見つかった位置 (無ければ -1)
+     */
+    static int findTable(List<? extends AbstractTable> list, Table table, int position) {
+        if (list == null) {
+            return -1;
+        }
+        if ((0 <= position) && (position < list.size()) && list.get(position).table.equals(table)) {
+            return position;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).table.equals(table)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * リストの最後の局面を盤に表示する (最後の 1 手の移動元と移動先に印が付く)。リストが空なら何もしない
+     * @param list 指した順の手テーブルのリスト
+     */
+    public void showLastTable(List<? extends AbstractTable> list) {
+        if (list.isEmpty()) {
+            return;
+        }
+        final Table old = (2 <= list.size()) ? list.get(list.size() - 2).table : null;
+        setOldNewTable(new OldNewTable(old, list.getLast().table));
+    }
+
     /** キャンバスの表示モード (0:通常, 1:評価表示) */
     private int canvasDisplayMode = 0;
 

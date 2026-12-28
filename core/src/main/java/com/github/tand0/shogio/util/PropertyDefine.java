@@ -55,6 +55,21 @@ public interface PropertyDefine {
     /** 棋譜を小さくしたものの残り物 */
     String APP_DB_REMAIN = "app.db.remain";
 
+    /** この手数までの局面は、学習データに書き出さない (序盤は定跡で指すため)。設定が無ければ全部書き出す */
+    String APP_DB_WRITE_SKIP_TURN = "app.db.write.skip.turn";
+
+    /** 1 局だけの局面 (app.db.remain) から選んだ中盤の局面。探索で読み直して、学習に多めに混ぜる */
+    String APP_DB_MIDDLE = "app.db.middle";
+
+    /** 中盤の局面 (app.db.middle) にする手数の下限 */
+    String APP_DB_MIDDLE_TURN_MIN = "app.db.middle.turn.min";
+
+    /** 中盤の局面 (app.db.middle) にする手数の上限 */
+    String APP_DB_MIDDLE_TURN_MAX = "app.db.middle.turn.max";
+
+    /** 中盤の局面 (app.db.middle) を間引く割合の分母 (16 なら 16 局面に 1 つを選ぶ) */
+    String APP_DB_MIDDLE_DIVIDE = "app.db.middle.divide";
+
     /** 学習結果の置き場を決めるパス (Python の学習が使う) */
     String APP_DB_EVAL = "app.db.eval";
 

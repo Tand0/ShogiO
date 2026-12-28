@@ -49,7 +49,6 @@ public class HandGame {
     }
 
     /** 画面に出す内容
-     * @param started 対局が始まっているか
      * @param connected AI とつながっているか
      * @param table 今の局面
      * @param ply 手数
@@ -62,7 +61,7 @@ public class HandGame {
      * @param end 終局の理由 (対局中は null)
      * @param loser 負けた側 (引き分けと中断は -1)
      */
-    public record View(boolean started, boolean connected, Table table, int ply, String lastMove, int lastSide,
+    public record View(boolean connected, Table table, int ply, String lastMove, int lastSide,
                        long[] used, long[] remain, long thinking, int repeatedPly, End end, int loser) {
     }
 
@@ -377,7 +376,7 @@ public class HandGame {
             // 加算時間は、自分の手番になるごとに足す
             remain[s] = config.total() + (config.increment() * (count[s] + ((s == side) ? 1L : 0L))) - nowUsed[s];
         }
-        return new View(started, connected, table(), ply(), lastMove, lastSide,
+        return new View(connected, table(), ply(), lastMove, lastSide,
                 nowUsed, remain, thinking, repeatedPly, end, loser);
     }
 

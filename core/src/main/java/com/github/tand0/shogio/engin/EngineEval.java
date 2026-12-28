@@ -66,33 +66,34 @@ public class EngineEval extends Engine {
             tables.add(child.table);
         }
         Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
-        List<MinMaxEvalTable> displayList = new ArrayList<>(childList.size());
+        List<MinMaxEvalTable> evalList = new ArrayList<>(childList.size());
         for (int i = 0; i < results.length; i++) {
             if (results[i] == null) {
                 continue;  // 評価値が取れない (モデルが無い) 手は除く
             }
             MinMaxEvalTable child = childList.get(i);
             child.eval = results[i];
-            displayList.add(child);
+            evalList.add(child);
         }
-        displayList = displayList.stream() // streamを取る
+        evalList = evalList.stream() // streamを取る
             .sorted()  // 評価値でソート
             .collect(Collectors.toCollection(ArrayList::new)); // 後で追加できるリストを作る
-        if (displayList.isEmpty()) {  // 詰んだ
+        if (evalList.isEmpty()) {  // 詰んだ
             return;
         }
-        if (TableDefine.checkWinTeTableList(nowTable, displayList)) {  // 勝利した
+        if (TableDefine.checkWinTeTableList(nowTable, evalList)) {  // 勝利した
             return;
         }
         //
         // eval 値を決定する (先にisEmpty()チェックしているのでnullになることはない)
-        MinMaxEvalTable target = displayList.getFirst();
+        MinMaxEvalTable target = evalList.getFirst();
+        List<AbstractTable> displayList = null;
         if (r.display()) {
             // 表示モードの時はこちら
-            // 先頭に前局面を乗せる
-            displayList.addFirst(new MinMaxEvalTable(nowTable,0,0));
-        } else {
-            displayList = null;
+            // 先頭に前局面を乗せる (評価していないので、評価値は付けない。0 を付けると、グラフが後手の勝ちの棒になる)
+            displayList = new ArrayList<>(evalList.size() + 1);
+            displayList.add(new AbstractTable(nowTable));
+            displayList.addAll(evalList);
         }
         Table nextTable = (target != null) ? target.table : null;
         float eval = (target!= null) ? target.eval : 0.5f;

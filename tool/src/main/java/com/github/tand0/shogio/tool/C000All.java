@@ -35,10 +35,11 @@ import java.util.Map;
  *   wsl -e java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.tool.C000All
  * }</pre>
  * <ul>
- * <li>記録は tool/build/yane/self_日時 に置く (g1.csa、g2.csa、…)。SelfKifuExport は tool/build/yane の下を全部読む</li>
+ * <li>記録は、config.properties の app.db.tmp のフォルダの self_日時 に置く (g1.csa、g2.csa、…)。
+ *     SelfKifuExport は、app.db.tmp のフォルダの下を全部読む</li>
  * <li>エンターキーを押すと、指している局をやめて (その局は書き出さない)、SelfKifuExport を動かして終わる。
  *     棋譜の zip は、config.properties の app.db.tmp のフォルダに self_kifu.zip として書き出す</li>
- * <li>ShogiO は、対局の後に見つけた悪手を tool/build/yane/bad_shogio.txt と bad_noprover.txt に残し、
+ * <li>ShogiO は、対局の後に見つけた悪手を app.db.tmp のフォルダの bad_shogio.txt と bad_noprover.txt に残し、
  *     次の局の始めに読み込む。悪手を覚えないと、開始局面が同じ局で同じ悪手を何度も指して、同じような棋譜ばかりになる。
  *     覚えた悪手を忘れさせるときは、このファイルを消す (bad= で場所を変えられる)</li>
  * <li>引数は YaneMatch と同じ「名前=値」 (time=、opponent=、heap= など)。ただし opponent=yane、out=、games=、from= は使えない。
@@ -49,8 +50,13 @@ public final class C000All {
     /** 将棋サーバの既定のポート */
     static final String DEFAULT_PORT = "4092";
 
-    /** 記録を置くフォルダの親 (SelfKifuExport の既定の in と同じ) */
-    static final String OUT_PARENT = SelfKifuExport.DEFAULT_IN;
+    /**
+     * 記録を置くフォルダの親 (SelfKifuExport の既定の in と同じ。設定の app.db.tmp のフォルダ)
+     * @return フォルダ
+     */
+    static String outParent() {
+        return SelfKifuExport.defaultIn(DBBase.tempDir());
+    }
 
     /** 1 回の YaneMatch で指す局の数 (エンターキーを押すまで続けるので、十分大きくする) */
     static final int MANY_GAMES = 100_000;
@@ -78,7 +84,7 @@ public final class C000All {
         final Map<String, String> map = new LinkedHashMap<>();
         map.put("opponent", YaneMatch.NO_PROVER);
         map.put("port", DEFAULT_PORT);
-        map.put("bad", OUT_PARENT);  // 悪手を局をまたいで覚え、同じ悪手を何度も指さないようにする
+        map.put("bad", outParent());  // 悪手を局をまたいで覚え、同じ悪手を何度も指さないようにする
         for (String a : arg) {
             final int eq = a.indexOf('=');
             if (eq <= 0) {
@@ -213,14 +219,14 @@ public final class C000All {
      */
     static void main(String[] arg) throws IOException, InterruptedException {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
-        matchArgs(arg, Path.of(OUT_PARENT), 1);  // 引数の誤りは、WSL を呼ぶ前や対局を始める前に知らせる
+        matchArgs(arg, Path.of(outParent()), 1);  // 引数の誤りは、WSL を呼ぶ前や対局を始める前に知らせる
         if (!MyPropertiesAccess.isLinux()) {
             runOnWsl(arg);
             return;
         }
         YaneMatch.checkEnvironment();
         final String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
-        final Path out = Path.of(OUT_PARENT, "self_" + time);
+        final Path out = Path.of(outParent(), "self_" + time);
         final C000All all = new C000All();
         final Thread player = new Thread(() -> all.playLoop(arg, out), "c000-play");
         player.start();

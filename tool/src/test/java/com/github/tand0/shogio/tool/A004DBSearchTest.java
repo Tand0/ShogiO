@@ -1,6 +1,7 @@
 package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.engin.EngineExplorerMinMax;
+import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
@@ -11,6 +12,7 @@ import org.junit.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 
 /** A004DBSearch のテスト (モデルを使わない部分) */
 public class A004DBSearchTest {
@@ -231,5 +233,14 @@ public class A004DBSearchTest {
         Table table = new Table("sfen 8k/9/9/9/9/9/9/8R/K8 b - 1");
         EngineExplorerMinMax engine = A004DBSearch.createEngine(MATERIAL, 2, 10, 20000);
         Assert.assertEquals(1.0f, A004DBSearch.searchOne(engine, table, 80), 0f);
+    }
+
+    /** 標準では total と中盤の局面の両方を読む (中盤の設定が無ければ total だけ)。db= も受け付ける */
+    @Test
+    public void defaultDbsTest() {
+        Assert.assertEquals(List.of(PropertyDefine.APP_DB_TOTAL, PropertyDefine.APP_DB_MIDDLE),
+                A004DBSearch.defaultDbs(true));
+        Assert.assertEquals(List.of(PropertyDefine.APP_DB_TOTAL), A004DBSearch.defaultDbs(false));
+        new A004DBSearch().parseArgs(new String[] {"db=" + PropertyDefine.APP_DB_MIDDLE});
     }
 }

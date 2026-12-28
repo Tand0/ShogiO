@@ -1136,6 +1136,39 @@ N*4e 8h7g+ 0 0 2
         Assert.assertEquals(te, newTe);
     }
 
+    /** 局面に CSA 形式の手を順に指し、最後の手の漢字の表示を返す (合法手かは確かめない)
+     * @param moves CSA 形式の手
+     * @return 最後の手の表示
+     */
+    private static String lastKanji(String... moves) {
+        Table table = new Table(null, 0);
+        String text = "";
+        for (String move : moves) {
+            final Table next = new Table(table, Table.changeTeStringToInt(move));
+            text = next.display(table);
+            table = next;
+        }
+        return text;
+    }
+
+    /** 成った手は「桂成」、成っている駒を動かした手は「成桂」と書き分ける */
+    @Test
+    public void promotedKanjiTest() {
+        Assert.assertEquals("成香", Table.getKomaToKanji(Table.addNariKoma(pL)));
+        Assert.assertEquals("成桂", Table.getKomaToKanji(Table.addNariKoma(pN)));
+        Assert.assertEquals("成銀", Table.getKomaToKanji(Table.addNariKoma(pS)));
+        //
+        Assert.assertEquals("先手▲７三桂成＿/+8973NK", lastKanji("+8973NK"));
+        Assert.assertEquals("先手▲６三成桂＿/+7363NK", lastKanji("+8973NK", "-1314FU", "+7363NK"));
+        Assert.assertEquals("先手▲２二角成＿/+8822UM", lastKanji("+8822UM"));
+        Assert.assertEquals("先手▲１一馬＿/+2211UM", lastKanji("+8822UM", "-1314FU", "+2211UM"));
+        Assert.assertEquals("後手△２七歩成＿/-2327TO", lastKanji("+7776FU", "-2327TO"));
+        // 成らない手と打つ手は、今までどおり
+        Assert.assertEquals("先手▲７七桂＿/+8977KE", lastKanji("+7776FU", "-1314FU", "+8977KE"));
+        Assert.assertEquals("先手▲５五角打/+0055KA", lastKanji("+8822KA", "-1314FU", "+0055KA"));
+        // 指す前の局面が分からないときは、駒の名前だけを書く
+        Assert.assertEquals("先手▲７三成桂＿", Table.changeTeIntToKangiString(Table.changeTeStringToInt("+8973NK")));
+    }
 
     /** 王手回避で歩が最奥段に入るときは必ず成る */
     @Test

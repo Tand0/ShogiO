@@ -152,6 +152,8 @@ public class SelfKifuExportTest {
     public void defaultOutTest() {
         final String dir = folder.getRoot().getPath();
         assertEquals(Path.of(dir, "self_kifu.zip"), SelfKifuExport.defaultOut(dir));
+        assertEquals(dir, SelfKifuExport.defaultIn(dir));
+        assertEquals("tool/build/yane", SelfKifuExport.defaultIn(null));
         assertEquals(Path.of("tool/build/selfkifu/self_kifu.zip"), SelfKifuExport.defaultOut(null));
     }
 

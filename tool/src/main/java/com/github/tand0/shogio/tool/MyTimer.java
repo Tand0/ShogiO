@@ -68,7 +68,21 @@ public class MyTimer {
                     ELSE mytable.los + excluded.los
             END;""";
 
-    /** 投入する SQL winとlosが1以外で同じなら加算する */
+    /** 総手数 (max) がこの値以下の行は、手数が分からない (棋譜ではない定跡から入れた局面。turn = 0、max = 1) */
+    static final long UNKNOWN_TURN_MAX = 1;
+
+    /** 手数 (turntable) を、入れる行で置き換える条件 (INSERT_TURN_SQL と ATTACH_TURN_DATABASE で使う)。
+     * 手数が分からない行 (max が UNKNOWN_TURN_MAX 以下) よりも、棋譜の手数を優先する。
+     * 両方とも棋譜、または両方とも分からない場合は、小さい方を残す。
+     * turn = 0 では見分けない (棋譜の初期局面も 0 なので)。
+     * SortedDbMerge.isBetterTurn() と同じ条件にすること。入れる順番で結果は変わらない
+     */
+    static final String TURN_UPDATE_WHERE =
+            "WHERE ((max <= " + UNKNOWN_TURN_MAX + ") AND (" + UNKNOWN_TURN_MAX + " < excluded.max))"
+            + " OR (((max <= " + UNKNOWN_TURN_MAX + ") = (excluded.max <= " + UNKNOWN_TURN_MAX + "))"
+            + " AND (excluded.turn < turn))";
+
+    /** 投入する SQL。同じ局面があれば、TURN_UPDATE_WHERE の条件で手数を置き換える */
     public static final String INSERT_TURN_SQL = """
         INSERT INTO turntable (key1, key2, key3, key4, turn, max)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -76,7 +90,7 @@ public class MyTimer {
             DO UPDATE SET
                 turn = excluded.turn,
                 max  = excluded.max
-                WHERE excluded.turn < turn;""";
+        """ + TURN_UPDATE_WHERE + ";";
 
     /** データベースをアタッチする (加算の仕方は INSERT_SQL と同じ)。
      * 主キーの順に並べてから書き込む。ばらばらの順に書き込むと、B-tree のあちこちのページを読み書きして、とても遅い。
@@ -111,7 +125,7 @@ public class MyTimer {
                 DO UPDATE SET
                     turn = excluded.turn,
                     max  = excluded.max
-                    WHERE excluded.turn < turn""";
+        """ + TURN_UPDATE_WHERE;
 
     /** データをselectする。
      * ※ 最後の ";" はわざと削除しています。続きで whereを付け加える場合があります

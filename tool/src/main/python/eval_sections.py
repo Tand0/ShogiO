@@ -23,7 +23,8 @@ WORK_DIR = "/mnt/e/assets/compare_20261221"
 RESULT_DIR = "/mnt/e/assets/result"
 RECORD, INPUT = 7136, 7128
 VAL_FILES = {"total": 1, "remain": 4}  # 使う検証用ファイルの数 (中の順番はばらばらなので、先頭のファイルだけで偏らない)
-PHASES = [("序盤", 0, 40), ("中盤", 41, 100), ("終盤", 101, 9999)]
+# 区分の名前と手数の範囲 (opening=序盤、middle=中盤、endgame=終盤)
+PHASES = [("opening", 0, 40), ("middle", 41, 100), ("endgame", 101, 9999)]
 
 
 def val_files(name):
@@ -78,7 +79,7 @@ def prepare(name):
         assert (key[at] == h).all(), "一覧に無い局面があります"
         out = {"turn": m[at, 1], "max": m[at, 2], "win": m[at, 3], "los": m[at, 4]}
     out.update(y=y, w=w, contested=np.maximum(mine, theirs) >= board_sections.CONTESTED_GAIN)
-    print(f"{name}: {len(h):,} 局面、利きの検算の不一致 {bad.sum():.0f}")
+    print(f"{name}: {len(h):,} positions, attack check mismatches {bad.sum():.0f}")
     np.savez(path, **out)
     return out
 
@@ -134,22 +135,22 @@ def metrics(p, m, sel):
 
 def sections(m):
     """(区分の名前, 選ぶ局面) の一覧。"""
-    out = [("全体", np.ones(len(m["y"]), bool))]
+    out = [("all", np.ones(len(m["y"]), bool))]
     for name, lo, hi in PHASES:
         t = (m["turn"] >= lo) & (m["turn"] <= hi)
-        out += [(f"{name} 静か", t & ~m["contested"]), (f"{name} 取り合い", t & m["contested"])]
+        out += [(f"{name} quiet", t & ~m["contested"]), (f"{name} exchange", t & m["contested"])]
     return out
 
 
 def table(p, m, title):
     """区分ごとの表を出力する。"""
     print(f"\n[{title}]")
-    print("区分          局面数   MSE    平均答え  残るばらつき 説明率  MAE    KL     校正ずれ 勝者的中  良い(>=.7)と言った局面: 件数/平均出力/実際の勝率")
+    print(f"{'section':<16} {'n':>8} mse    var     noise     r2     mae    kl     calib   acc     good(>=.7): n / mean output / actual win rate")
     rows = {}
     for name, sel in sections(m):
         r = rows[name] = metrics(p, m, sel)
         if "mse" in r:
-            print(f"{name:<8}\t{r['n']:>8,} {r['mse']:.4f} {r['var']:.4f}  {r['noise']:.4f}    {1 - r['mse'] / r['var']:+.3f} "
+            print(f"{name:<16} {r['n']:>8,} {r['mse']:.4f} {r['var']:.4f}  {r['noise']:.4f}    {1 - r['mse'] / r['var']:+.3f} "
                   f"{r['mae']:.4f} {r['kl']:.4f} {r['calib']:.4f}  {r['acc']:.3f}   {r['good_n']:>7,} {r['good_p']:.3f} {r['good_win']:.3f}")
     return rows
 
