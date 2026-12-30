@@ -11,7 +11,7 @@
 - Bash ツール（Git Bash）から実行するときは、`/mnt/...` パスが書き換えられないように `MSYS_NO_PATHCONV=1` を前に付ける（settings.json の `env` で設定してあれば不要）。
 - `.venv` の中身は編集しない。
 
-## 対局（YaneMatch など）を回すとき
+## 対局（FightMatch など）を回すとき
 
 - 対局を始める前に、Android エミュレータを止める（メモリを空けるため）。
   - 止めるのはエミュレータ（`adb devices` で `emulator-5554` などと出るもの）だけ。`adb -s emulator-5554 emu kill` で止める。

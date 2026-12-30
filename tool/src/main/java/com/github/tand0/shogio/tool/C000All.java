@@ -1,6 +1,7 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.yane.YaneMatch;
+import com.github.tand0.shogio.fight.FightMatch;
+import com.github.tand0.shogio.fight.UsiRival;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -23,8 +24,8 @@ import java.util.Map;
  * ShogiO 同士の自動対局を続けて指させ、エンターキーを押したら {@link SelfKifuExport} で棋譜を書き出して終わる。
  * <p>
  * 学習に足す棋譜 (SelfKifuExport が読む g1.csa など) を作るための道具。
- * 対局は {@link YaneMatch} で指させる (相手は既定で、詰み確認係を止めた今の版の ShogiO)。
- * やねうら王は相手にしない (やねうら王の対局は学習に使わない決まり)。
+ * 対局は {@link FightMatch} で指させる (相手は既定で、詰み確認係を止めた今の版の ShogiO)。
+ * やねうら王や技巧2 など、ほかの人が作ったソフトは相手にしない (その対局は学習に使わない決まり)。
  * </p>
  * <p>
  * TensorFlow Java には Windows 用のネイティブライブラリが無いので、対局は WSL で動かす。
@@ -42,8 +43,8 @@ import java.util.Map;
  * <li>ShogiO は、対局の後に見つけた悪手を app.db.tmp のフォルダの bad_shogio.txt と bad_noprover.txt に残し、
  *     次の局の始めに読み込む。悪手を覚えないと、開始局面が同じ局で同じ悪手を何度も指して、同じような棋譜ばかりになる。
  *     覚えた悪手を忘れさせるときは、このファイルを消す (bad= で場所を変えられる)</li>
- * <li>引数は YaneMatch と同じ「名前=値」 (time=、opponent=、heap= など)。ただし opponent=yane、out=、games=、from= は使えない。
- *     port の既定は {@value #DEFAULT_PORT} (YaneMatch の既定 4091 で別の対局を動かしていても、同時に動かせる)</li>
+ * <li>引数は FightMatch と同じ「名前=値」 (time=、opponent=、heap= など)。ただし、ほかのソフトの opponent= (yane、gikou など) と、out=、games=、from= は使えない。
+ *     port の既定は {@value #DEFAULT_PORT} (FightMatch の既定 4091 で別の対局を動かしていても、同時に動かせる)</li>
  * </ul>
  */
 public final class C000All {
@@ -58,7 +59,7 @@ public final class C000All {
         return SelfKifuExport.defaultIn(DBBase.tempDir());
     }
 
-    /** 1 回の YaneMatch で指す局の数 (エンターキーを押すまで続けるので、十分大きくする) */
+    /** 1 回の FightMatch で指す局の数 (エンターキーを押すまで続けるので、十分大きくする) */
     static final int MANY_GAMES = 100_000;
 
     /** 終わり方の案内 (標準出力の最後に出す) */
@@ -74,15 +75,15 @@ public final class C000All {
     private volatile boolean stopping;
 
     /**
-     * YaneMatch に渡す引数を作る
+     * FightMatch に渡す引数を作る
      * @param arg C000All の引数
      * @param out 記録を置くフォルダ
      * @param from 最初の局の番号
-     * @return YaneMatch の引数
+     * @return FightMatch の引数
      */
     static String[] matchArgs(String[] arg, Path out, int from) {
         final Map<String, String> map = new LinkedHashMap<>();
-        map.put("opponent", YaneMatch.NO_PROVER);
+        map.put("opponent", FightMatch.NO_PROVER);
         map.put("port", DEFAULT_PORT);
         map.put("bad", outParent());  // 悪手を局をまたいで覚え、同じ悪手を何度も指さないようにする
         for (String a : arg) {
@@ -95,8 +96,8 @@ public final class C000All {
             if (FORBIDDEN.contains(name)) {
                 throw new IllegalArgumentException(name + "= は C000All では使えません");
             }
-            if (name.equals("opponent") && value.equals(YaneMatch.YANE)) {
-                throw new IllegalArgumentException("やねうら王の対局は学習に使わないので、opponent=yane は使えません");
+            if (name.equals("opponent") && UsiRival.isRival(value)) {
+                throw new IllegalArgumentException("ほかのソフトとの対局は学習に使わないので、opponent=" + value + " は使えません");
             }
             map.put(name, value);
         }
@@ -127,7 +128,7 @@ public final class C000All {
     private void playLoop(String[] arg, Path out) {
         int from = 1;
         while (!stopping) {
-            final YaneMatch match = new YaneMatch(matchArgs(arg, out, from));
+            final FightMatch match = new FightMatch(matchArgs(arg, out, from));
             match.setOnGameEnd(() -> System.out.println(GUIDE));
             try {
                 match.run();
@@ -187,7 +188,7 @@ public final class C000All {
         if (!new File(root, "gradlew.bat").exists()) {
             throw new IOException("プロジェクトのルートで動かしてください (gradlew.bat がありません): " + root);
         }
-        // 別の対局 (YaneMatch など) が同じ jar で動いている間は、jar を作り直さない
+        // 別の対局 (FightMatch など) が同じ jar で動いている間は、jar を作り直さない
         // (pgrep は、見つかれば 0、無ければ 1 を返す。[t] は、pgrep を呼んだ側のコマンドに当てないため)
         final int running = A004DBSearch.runProcess(
                 List.of("wsl.exe", "-e", "pgrep", "-f", "[t]ool/build/libs/tool.jar"), root);
@@ -224,7 +225,7 @@ public final class C000All {
             runOnWsl(arg);
             return;
         }
-        YaneMatch.checkEnvironment();
+        FightMatch.checkEnvironment();
         final String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
         final Path out = Path.of(outParent(), "self_" + time);
         final C000All all = new C000All();

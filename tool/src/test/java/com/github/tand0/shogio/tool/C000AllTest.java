@@ -28,7 +28,7 @@ public class C000AllTest {
         assertTrue(args.contains("games=" + C000All.MANY_GAMES));
     }
 
-    /** 引数は YaneMatch に渡す。やねうら王と、記録の場所や局の数は変えられない */
+    /** 引数は FightMatch に渡す。やねうら王と、記録の場所や局の数は変えられない */
     @Test
     public void argsTest() {
         final List<String> args = List.of(C000All.matchArgs(new String[] {"time=60", "port=5000"}, Path.of("o"), 1));
@@ -37,6 +37,8 @@ public class C000AllTest {
         assertFalse(args.contains("port=4092"));
         assertThrows(IllegalArgumentException.class,
                 () -> C000All.matchArgs(new String[] {"opponent=yane"}, Path.of("o"), 1));
+        assertThrows(IllegalArgumentException.class,
+                () -> C000All.matchArgs(new String[] {"opponent=gikou"}, Path.of("o"), 1));
         assertThrows(IllegalArgumentException.class,
                 () -> C000All.matchArgs(new String[] {"games=3"}, Path.of("o"), 1));
         assertThrows(IllegalArgumentException.class,

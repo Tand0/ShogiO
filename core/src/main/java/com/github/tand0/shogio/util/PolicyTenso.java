@@ -20,7 +20,7 @@ public interface PolicyTenso extends TensoInterface {
     /** Policy を先に求めて、勝率を推論する手を減らした方が速いか。
      * 端末は 1 局面ごとの推論が遅いので、減らした方が速い。
      * PC の GPU は 1 回ごとの待ち時間が長いので、2 回に分けずに、全部の手を 1 回で推論した方が速い
-     * @return true: 先に Policy だけを求める
+     * @return true: 先に Policy だけを求める。false: Policy を頼んだ局面の勝率も、一緒に返す
      */
     default boolean isPolicyFirst() {
         return false;

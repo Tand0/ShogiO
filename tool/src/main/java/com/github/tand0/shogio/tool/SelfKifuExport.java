@@ -1,6 +1,7 @@
 package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.engin.EngineRandom;
+import com.github.tand0.shogio.fight.UsiRival;
 import com.github.tand0.shogio.server.CsaServer;
 
 import java.io.FileDescriptor;
@@ -22,14 +23,14 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * ShogiO 同士の対局 (YaneMatch で前の版や、詰み確認係を止めた版と指した棋譜) を、
+ * ShogiO 同士の対局 (FightMatch で前の版や、詰み確認係を止めた版と指した棋譜) を、
  * A001DBCreate が読める zip にまとめる。あわせて、ShogiO の評価値がどれだけ甘いかを表にする。
  * <p>
  * やねうら王との中盤で「自分を甘く見る」傾向があったので、ShogiO 自身が指した対局の勝敗を学習に足す。
  * 自分の評価値が良いと思っていたのに負けた対局 (甘く見て負けた対局) は、repeat 回入れて重くする。
  * </p>
  * <p>
- * <b>やねうら王が指した対局は入れない</b> (N+yane か N-yane の棋譜は飛ばす)。
+ * <b>やねうら王や技巧2 など、ほかの人が作ったソフトが指した対局は入れない</b> ({@link UsiRival} の名前の棋譜は飛ばす)。
  * やねうら王の値は学習に使わない決まり (やねうら王の規約に違反しないため) なので、対局ごと外す。
  * 棋譜のコメント (評価値) も書き出さない。
  * </p>
@@ -58,16 +59,13 @@ import java.util.zip.ZipOutputStream;
  */
 public final class SelfKifuExport {
     /** app.db.tmp が設定されていない場合に、棋譜を探すフォルダ */
-    static final String FALLBACK_IN = "tool/build/yane";
+    static final String FALLBACK_IN = "tool/build/fight";
 
     /** 既定の、書き出す zip のファイル名 (app.db.tmp のフォルダに置く) */
     static final String OUT_NAME = "self_kifu.zip";
 
     /** app.db.tmp が設定されていない場合に書き出す zip */
     static final String FALLBACK_OUT = "tool/build/selfkifu/" + OUT_NAME;
-
-    /** やねうら王のログイン名 (この名前が入った対局は書き出さない) */
-    static final String YANE = "yane";
 
     /** ランダムな手を指したときに、ShogiO の動作の記録に残る行 (StatusManager が書く) */
     static final String RANDOM_LINE = "engine=" + EngineRandom.class.getName();
@@ -98,11 +96,11 @@ public final class SelfKifuExport {
      */
     record Game(String black, String white, List<String> moves, List<Integer> evals, String end, int winner) {
         /**
-         * やねうら王が指した対局か
-         * @return やねうら王が入っていれば true
+         * ほかの人が作ったソフト (やねうら王、技巧2 など) が指した対局か
+         * @return ほかの人が作ったソフトが入っていれば true
          */
-        boolean usesYane() {
-            return YANE.equals(black) || YANE.equals(white);
+        boolean usesRival() {
+            return UsiRival.isRival(black) || UsiRival.isRival(white);
         }
 
         /**
@@ -156,7 +154,7 @@ public final class SelfKifuExport {
 
     /**
      * 棋譜を読む
-     * @param lines 棋譜の行 (YaneMatch の g1.csa など)
+     * @param lines 棋譜の行 (FightMatch の g1.csa など)
      * @return 1 局
      */
     static Game parse(List<String> lines) {
@@ -265,7 +263,7 @@ public final class SelfKifuExport {
 
     /**
      * zip に書き出す
-     * @param games 書き出す対局 (やねうら王の対局は入っていないこと)
+     * @param games 書き出す対局 (ほかのソフトとの対局は入っていないこと)
      * @param names 対局ごとの、zip の中のファイル名の元
      * @param repeat 甘く見て負けた対局を入れる回数
      * @param optimism 甘く見たとみなす評価値
@@ -279,8 +277,8 @@ public final class SelfKifuExport {
         try (ZipOutputStream zip = new ZipOutputStream(out)) {
             for (int i = 0; i < games.size(); i++) {
                 final Game g = games.get(i);
-                if (g.usesYane()) {
-                    throw new IllegalArgumentException("やねうら王の対局は書き出さない: " + names.get(i));
+                if (g.usesRival()) {
+                    throw new IllegalArgumentException("ほかのソフトとの対局は書き出さない: " + names.get(i));
                 }
                 final int times = g.isOverOptimisticLoss(optimism) ? repeat : 1;
                 final byte[] csa = g.toCsa().getBytes(StandardCharsets.UTF_8);
@@ -366,7 +364,7 @@ public final class SelfKifuExport {
         final String in = args.get("in").isBlank() ? defaultIn(DBBase.tempDir()) : args.get("in");
         final List<Game> games = new ArrayList<>();
         final List<String> names = new ArrayList<>();
-        int yane = 0;
+        int rival = 0;
         int unusable = 0;
         int random = 0;
         int noLog = 0;
@@ -374,8 +372,8 @@ public final class SelfKifuExport {
             final Path root = Path.of(dir.strip());
             for (Path file : findGames(root)) {
                 final Game g = parse(Files.readAllLines(file, StandardCharsets.UTF_8));
-                if (g.usesYane()) {
-                    yane++;
+                if (g.usesRival()) {
+                    rival++;
                     continue;
                 }
                 if (!g.isLearnable()) {
@@ -407,7 +405,7 @@ public final class SelfKifuExport {
         final List<String> report = new ArrayList<>();
         report.add("ShogiO 同士の対局: " + games.size() + " 局 (甘く見て負けた対局 " + optimistic + " 局を "
                 + repeat + " 回ずつ入れて、" + written + " ファイル)");
-        report.add("飛ばした対局: やねうら王 " + yane + " 局、勝ち負けが付いていない " + unusable + " 局、ランダムな手を含む "
+        report.add("飛ばした対局: ほかのソフト " + rival + " 局、勝ち負けが付いていない " + unusable + " 局、ランダムな手を含む "
                 + random + " 局");
         if (0 < noLog) {
             report.add("動作の記録 (g1.*.log など) が無く、ランダムな手を確かめられないまま入れた対局: " + noLog + " 局");

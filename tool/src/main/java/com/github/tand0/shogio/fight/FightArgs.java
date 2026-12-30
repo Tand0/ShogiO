@@ -1,4 +1,4 @@
-package com.github.tand0.shogio.yane;
+package com.github.tand0.shogio.fight;
 
 import com.github.tand0.shogio.tool.MyPropertiesAccess;
 
@@ -7,13 +7,13 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /** 「名前=値」の形の引数 */
-final class YaneArgs {
+final class FightArgs {
     /** やねうら王の実行ファイルの既定値 */
     static final String DEFAULT_ENGINE =
             "D:/gitwork/YaneuraOu/YaneuraOu_NNUE_halfkp_256x2_32_32-V900Git_AVXVNNI.exe";
 
     /** 対局の記録を置くフォルダの既定値 (プロジェクトのルートから。git には入らない) */
-    static final String DEFAULT_OUT = "tool/build/yane/match";
+    static final String DEFAULT_OUT = "tool/build/fight/match";
 
     /** 名前と値 */
     private final Map<String, String> map = new TreeMap<>();
@@ -23,7 +23,7 @@ final class YaneArgs {
      * @param arg 「名前=値」の形の引数
      * @param defaults 使える名前と既定値
      */
-    YaneArgs(String[] arg, Map<String, String> defaults) {
+    FightArgs(String[] arg, Map<String, String> defaults) {
         map.putAll(defaults);
         for (String a : arg) {
             final int pos = a.indexOf('=');

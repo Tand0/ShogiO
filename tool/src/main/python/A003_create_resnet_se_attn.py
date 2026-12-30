@@ -6,7 +6,7 @@ A002_create_resnet.py と同じデータ (A006DBWrite の bin フォルダ) を�
 (例: E:/assets/result/resnet_se_attn) にして、今の ResNet の model.keras は上書きしない。
 
 config.properties の app.model.kind に se か se_attn を書くと、A000All / B000All (A007RunPython) がこの model を学習し、
-A004DBSearch、YaneMatch、C000All の ShogiO もこの model を使う。app の assets にもコピーする。
+A004DBSearch、FightMatch、C000All の ShogiO もこの model を使う。app の assets にもコピーする。
 app.model.kind で選んでいない種類をこのファイルで直接学習した場合は、assets にはコピーしない (アプリの model は変わらない)。
 
 model の構造 (種類は 1 番目の引数で選ぶ):
@@ -32,7 +32,7 @@ Android (LiteRT) での注意:
   - FFN の活性化は、GELU ではなく ReLU にする (どの delegate でも動く)。
 
 構造が違うので、今の ResNet の model.keras の続きからは学習できない (最初から学習する)。
-強さは compare_models.py や、対局 (YaneMatch) で今の ResNet と比べる。
+強さは compare_models.py や、対局 (FightMatch) で今の ResNet と比べる。
 
 実行方法 (CLAUDE.md を参照):
   cd tool/src/main/python

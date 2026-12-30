@@ -1,4 +1,4 @@
-package com.github.tand0.shogio.yane;
+package com.github.tand0.shogio.fight;
 
 import com.github.tand0.shogio.engin.MessageConnectRequest;
 import com.github.tand0.shogio.linux.CsaMyAppBridge;
@@ -12,7 +12,7 @@ import java.nio.file.Path;
 import java.util.Map;
 
 /**
- * ShogiO を、指定した将棋サーバの指定した対局に参加させる ({@link YaneMatch} が別のプロセスで動かす)。
+ * ShogiO を、指定した将棋サーバの指定した対局に参加させる ({@link FightMatch} が別のプロセスで動かす)。
  * 探索の設定は、アプリ (fragment_setting.xml) の既定値に合わせる
  */
 public final class ShogiOPlayer {
@@ -26,7 +26,7 @@ public final class ShogiOPlayer {
      */
     static void main(String[] arg) {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
-        final YaneArgs a = new YaneArgs(arg, Map.of(
+        final FightArgs a = new FightArgs(arg, Map.of(
                 "port", "4091", "user", "shogio", "game", "default-1500-0", "side", "B",
                 "table", "300000", "son", "20", "bad", ""));
         final CsaMyAppBridge bridge = new CsaMyAppBridge();
@@ -42,7 +42,7 @@ public final class ShogiOPlayer {
                 "localhost",
                 a.number("port"),
                 a.text("user"),
-                YaneMatch.password(a.text("game"), a.text("side").equals("B")),
+                FightMatch.password(a.text("game"), a.text("side").equals("B")),
                 false,  // manualMode
                 false,  // extensionMode
                 a.text("game"),

@@ -25,7 +25,7 @@ public class SelfKifuExportTest {
     public final TemporaryFolder folder = new TemporaryFolder();
 
     /**
-     * YaneMatch の棋譜の形を作る
+     * FightMatch の棋譜の形を作る
      * @param black 先手
      * @param white 後手
      * @param evals 4 手の評価値 (先手から見た値)
@@ -60,15 +60,19 @@ public class SelfKifuExportTest {
         assertEquals("%TORYO", g.end());
         assertEquals(1, g.winner());
         assertTrue(g.isLearnable());
-        assertFalse(g.usesYane());
+        assertFalse(g.usesRival());
     }
 
-    /** やねうら王が入った対局は見分けて、書き出さない */
+    /** やねうら王や技巧2 などのほかのソフトが入った対局は見分けて、書き出さない */
     @Test
     public void yaneTest() throws Exception {
         final SelfKifuExport.Game g = SelfKifuExport.parse(
                 kifu("shogio", "yane", new int[] {0, 0, 0, 0}, "'summary:toryo:shogio lose:yane win"));
-        assertTrue(g.usesYane());
+        assertTrue(g.usesRival());
+        for (String name : List.of("gikou", "sunfish", "lesserkai")) {
+            assertTrue(SelfKifuExport.parse(kifu(name, "shogio", new int[] {0, 0, 0, 0},
+                    "'summary:toryo:" + name + " lose:shogio win")).usesRival());
+        }
         assertThrows(IllegalArgumentException.class,
                 () -> SelfKifuExport.writeZip(List.of(g), List.of("g1"), 3, 500, new ByteArrayOutputStream()));
     }
@@ -153,7 +157,7 @@ public class SelfKifuExportTest {
         final String dir = folder.getRoot().getPath();
         assertEquals(Path.of(dir, "self_kifu.zip"), SelfKifuExport.defaultOut(dir));
         assertEquals(dir, SelfKifuExport.defaultIn(dir));
-        assertEquals("tool/build/yane", SelfKifuExport.defaultIn(null));
+        assertEquals("tool/build/fight", SelfKifuExport.defaultIn(null));
         assertEquals(Path.of("tool/build/selfkifu/self_kifu.zip"), SelfKifuExport.defaultOut(null));
     }
 

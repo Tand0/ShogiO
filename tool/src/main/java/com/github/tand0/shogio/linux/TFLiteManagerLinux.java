@@ -227,7 +227,7 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
     }
 
     /** config.properties の app.model.kind の代わりに使う model の種類を渡す Java のシステムプロパティ
-     * (YaneMatch で、種類の違う model どうしを指させるときに使う) */
+     * (FightMatch で、種類の違う model どうしを指させるときに使う) */
     public static final String MODEL_KIND_PROPERTY = "shogio.model.kind";
 
     /** 学習する model の種類の既定値 (config.properties に app.model.kind が無い場合) */

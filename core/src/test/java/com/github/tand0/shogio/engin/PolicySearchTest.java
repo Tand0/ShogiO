@@ -4,6 +4,7 @@ import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.MoveLabel;
 import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.Table;
+import com.github.tand0.shogio.util.TensoInterface;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -81,7 +82,8 @@ public class PolicySearchTest {
                 for (int i = 0; i < policy.length; i++) {
                     policy[i] = ((i * 31 + t.hashCode()) & 0xFF) / 64f;
                 }
-                outs.add(new Out(null, policy));
+                // 一緒に求める推論 (PC の model) は、Policy を頼んだ局面の勝率も返す
+                outs.add(new Out(first ? null : runCompiledModel(t), policy));
             }
             for (Table t : tables) {
                 outs.add(new Out(runCompiledModel(t), null));
@@ -152,6 +154,23 @@ public class PolicySearchTest {
     /** Policy を先に求めても、一緒に求めても、同じ木になる。先に求めると、勝率の推論が減る */
     @Test
     public void policyFirstTest() {
+        final int[] values = policyFirst(false);
+        Assert.assertTrue(values[0] + " < " + values[1], values[0] < values[1] * 0.8);
+    }
+
+    /** 勝率を後回しにするときも、Policy を先に求める推論 (端末) と、一緒に求める推論 (PC) で、同じ木になる */
+    @Test
+    public void lazyPolicyFirstTest() {
+        final int[] values = policyFirst(true);
+        Assert.assertTrue(0 < values[0]);
+        Assert.assertTrue(0 < values[1]);
+    }
+
+    /** Policy を先に求める推論と、一緒に求める推論で読み、同じ木になることを確かめる
+     * @param lazy true: 勝率を、読み進めた局面だけ推論する
+     * @return 勝率を推論した局面数 (先に求める、一緒に求める)
+     */
+    private static int[] policyFirst(boolean lazy) {
         final Table table = EngineTestUtil.randomPosition(5, 40);
         final int[] values = new int[2];
         final int[] sizes = new int[2];
@@ -160,6 +179,7 @@ public class PolicySearchTest {
             final FakeTenso tenso = new FakeTenso(i == 0);
             final EngineExplorerPuct engine = new EngineExplorerPuct(tenso, new java.util.HashSet<>());
             engine.useMateProver(false);
+            engine.lazyValue(lazy);
             engine.maxTableFactory(3000);  // 時間ではなく、局面数で終わらせる
             moves[i] = EngineTestUtil.teString(EngineTestUtil.think(engine, EngineTestUtil.request(table, 40, true)));
             values[i] = tenso.values;
@@ -167,7 +187,91 @@ public class PolicySearchTest {
         }
         Assert.assertEquals(sizes[1], sizes[0]);
         Assert.assertEquals(moves[1], moves[0]);
-        Assert.assertTrue(values[0] + " < " + values[1], values[0] < values[1] * 0.8);
+        return values;
+    }
+
+    /** 決めた局面数まで読む
+     * @param tenso 推論
+     * @param lazy true: 勝率を、読み進めた局面だけ推論する
+     * @param table 局面
+     * @param max 局面数の上限
+     * @return 選んだ手
+     */
+    private static String think(TensoInterface tenso, boolean lazy, Table table, int max) {
+        final EngineExplorerPuct engine = new EngineExplorerPuct(tenso, new java.util.HashSet<>());
+        engine.useMateProver(false);
+        engine.lazyValue(lazy);
+        engine.maxTableFactory(max);
+        return EngineTestUtil.teString(EngineTestUtil.think(engine, EngineTestUtil.request(table, 40, true)));
+    }
+
+    /** 勝率を後回しにすると、同じ大きさの木を読むのに要る勝率の推論が、大きく減る */
+    @Test
+    public void lazyValueTest() {
+        final Table table = EngineTestUtil.randomPosition(5, 40);
+        final FakeTenso all = new FakeTenso(true);
+        think(all, false, table, 3000);
+        final FakeTenso lazy = new FakeTenso(true);
+        think(lazy, true, table, 3000);
+        Assert.assertTrue(0 < lazy.values);
+        Assert.assertTrue(lazy.values + " < " + all.values, lazy.values < all.values / 4);
+    }
+
+    /** 勝率を後回しにしても、取られた駒は取り返す */
+    @Test
+    public void lazyValueMoveTest() {
+        // ▲７六歩 △３四歩 ▲２二角成 の後は、角を取り返す
+        final Table table = EngineTestUtil.play("+7776FU", "-3334FU", "+8822UM");
+        final String move = think(new FakeTenso(true), true, table, 20000);
+        Assert.assertTrue(move, move.contains("22"));
+    }
+
+    /** Policy が使えない推論では、後回しにしない (今までと同じ手を選び、同じ数を推論する) */
+    @Test
+    public void lazyWithoutPolicyTest() {
+        final Table table = EngineTestUtil.randomPosition(5, 40);
+        final int[] values = new int[2];
+        final String[] moves = new String[2];
+        for (int i = 0; i < 2; i++) {
+            final int at = i;
+            final TensoInterface tenso = t -> {
+                values[at]++;
+                return EngineTestUtil.MATERIAL_TENSO.runCompiledModel(t);
+            };
+            moves[i] = think(tenso, i == 0, table, 3000);
+        }
+        Assert.assertEquals(values[1], values[0]);
+        Assert.assertEquals(moves[1], moves[0]);
+    }
+
+    /** Policy の推論に失敗した節では、子の勝率を推論する */
+    @Test
+    public void lazyPolicyFailureTest() {
+        final Table table = EngineTestUtil.play("+7776FU", "-3334FU", "+8822UM");
+        final int[] values = {0};
+        final PolicyTenso tenso = new PolicyTenso() {
+            @Override
+            public boolean hasPolicy() {
+                return true;
+            }
+
+            @Override
+            public Float runCompiledModel(Table t) {
+                values[0]++;
+                return EngineTestUtil.MATERIAL_TENSO.runCompiledModel(t);
+            }
+
+            @Override
+            public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
+                final List<Out> outs = new ArrayList<>();
+                policyTables.forEach(t -> outs.add(new Out(null, null)));
+                tables.forEach(t -> outs.add(new Out(runCompiledModel(t), null)));
+                return outs;
+            }
+        };
+        final String move = think(tenso, true, table, 5000);
+        Assert.assertTrue(move, move.contains("22"));
+        Assert.assertTrue("子も推論する: " + values[0], 1000 < values[0]);
     }
 
     /** Policy の無い推論では、足し分は 0 で、温度は今までと同じ */

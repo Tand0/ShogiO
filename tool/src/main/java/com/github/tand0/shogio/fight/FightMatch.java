@@ -1,4 +1,4 @@
-package com.github.tand0.shogio.yane;
+package com.github.tand0.shogio.fight;
 
 import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.PropertyDefine;
@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
  * 先に {@code gradlew :tool:jar :tool:copyRuntimeLibs} で jar を作っておく (対局中は作り直さないこと)。
  * </p>
  * <pre>{@code
- *   wsl -e java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.yane.YaneMatch games=5
+ *   wsl -e java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.fight.FightMatch games=5
  * }</pre>
  * 将棋サーバは、この JVM の中で {@link CsaServer} を動かす (ruby の shogi-server は使わない)。
  * サーバの通信の記録は out の server.log、サーバが書いた棋譜は out の kifu に残る。
@@ -54,14 +54,14 @@ import java.util.concurrent.TimeUnit;
  *     hash=作業用メモリ (MB、既定 256)</li>
  * <li>level=USI エンジンの読む深さの上限 (既定 0 は弱くしない)、
  *     nodes=やねうら王の読む局面数の上限 (既定 0 は弱くしない)</li>
- * <li>port=将棋サーバのポート (既定 4091)、out=記録を置くフォルダ (既定 {@value YaneArgs#DEFAULT_OUT})</li>
+ * <li>port=将棋サーバのポート (既定 4091)、out=記録を置くフォルダ (既定 {@value FightArgs#DEFAULT_OUT})</li>
  * <li>heap=ShogiO の Java のメモリの上限 (既定 1500m。PC のメモリが少ないと対局が止められることがある)</li>
  * <li>bad=悪手を残すフォルダ (既定は空で、残さない)。渡すと、ShogiO は対局の後に見つけた悪手を
  *     bad_shogio.txt などに残し、次の局の始めに読み込む (1 局ごとに起動し直しても、同じ悪手を指さない)。
  *     前の版の ShogiO (opponent=フォルダ) には使わない</li>
  * </ul>
  */
-public final class YaneMatch {
+public final class FightMatch {
     /** 相手がやねうら王のときの opponent の値。対局でのログイン名にも使う */
     public static final String YANE = "yane";
 
@@ -123,7 +123,7 @@ public final class YaneMatch {
     private static final int MARGIN_SECONDS = 240;
 
     /** 引数 */
-    private final YaneArgs args;
+    private final FightArgs args;
 
     /** 記録を置くフォルダ */
     private final Path out;
@@ -141,14 +141,14 @@ public final class YaneMatch {
      * コンストラクタ
      * @param arg 「名前=値」の形の引数 (クラスの説明を参照)
      */
-    public YaneMatch(String[] arg) {
-        args = new YaneArgs(arg, Map.ofEntries(
+    public FightMatch(String[] arg) {
+        args = new FightArgs(arg, Map.ofEntries(
                 Map.entry("games", "5"), Map.entry("from", "1"), Map.entry("time", "600"),
                 Map.entry("opponent", YANE), Map.entry("engine", ""),
                 Map.entry("threads", "4"), Map.entry("hash", "256"),
                 Map.entry("level", "0"), Map.entry("nodes", "0"),
                 Map.entry("port", "4091"),
-                Map.entry("out", YaneArgs.DEFAULT_OUT), Map.entry("heap", "1500m"), Map.entry("bad", "")));
+                Map.entry("out", FightArgs.DEFAULT_OUT), Map.entry("heap", "1500m"), Map.entry("bad", "")));
         out = args.file("out").toPath();
     }
 
@@ -177,7 +177,7 @@ public final class YaneMatch {
      * @return 対局の名前
      */
     static String gameName(int opening, int time) {
-        return "buoy_yane" + (opening + 1) + "-" + time + "-0";
+        return "buoy_fight" + (opening + 1) + "-" + time + "-0";
     }
 
     /** 指定した対局に、指定した手番で入るためのパスワード
@@ -455,7 +455,7 @@ public final class YaneMatch {
     /** 起動したプロセスを全部止める */
     private void stopAll() {
         synchronized (processes) {
-            processes.forEach(YaneMatch::stop);
+            processes.forEach(FightMatch::stop);
             processes.clear();
         }
         if (server != null) {
@@ -489,7 +489,7 @@ public final class YaneMatch {
      */
     static void main(String[] arg) throws IOException, InterruptedException {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
-        final YaneMatch match = new YaneMatch(arg);
+        final FightMatch match = new FightMatch(arg);
         checkEnvironment();
         match.run();
     }

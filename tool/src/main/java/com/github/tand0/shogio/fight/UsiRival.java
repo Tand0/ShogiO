@@ -1,16 +1,16 @@
-package com.github.tand0.shogio.yane;
+package com.github.tand0.shogio.fight;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 対局相手にする USI エンジン。
- * どれも定跡を使わせない ({@link YaneMatch#OPENINGS} の開始局面から、自分の力で指させる)。
+ * どれも定跡を使わせない ({@link FightMatch#OPENINGS} の開始局面から、自分の力で指させる)。
  * 評価関数のファイルは、実行ファイルと同じフォルダに置く
  */
-enum UsiRival {
+public enum UsiRival {
     /** やねうら王 */
-    YANE(YaneMatch.YANE, YaneArgs.DEFAULT_ENGINE, "DepthLimit", List.of("FV_SCALE=20", "BookFile=no_book")),
+    YANE(FightMatch.YANE, FightArgs.DEFAULT_ENGINE, "DepthLimit", List.of("FV_SCALE=20", "BookFile=no_book")),
 
     /** 技巧2 (params.bin、probability.bin、progress.bin、book.bin が要る)。level 1～5 は、将棋倶楽部24 の 8 級～2 段くらい */
     GIKOU("gikou", "D:/gitwork/shogi-etc/Gikou/bin/release", "DepthLimit",
@@ -58,6 +58,14 @@ enum UsiRival {
             }
         }
         return null;
+    }
+
+    /** ほかの人が作ったソフトのログイン名か (その対局は学習に使わない)
+     * @param name ログイン名、または opponent の値
+     * @return ほかの人が作ったソフトなら true
+     */
+    public static boolean isRival(String name) {
+        return of(name) != null;
     }
 
     /** CsaUsiBridge に渡すオプション

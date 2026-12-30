@@ -52,6 +52,15 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * floodgate の棋譜では、指された手の約 95% が 20 番目までに入る */
     static final int POLICY_MOVES = Integer.getInteger("shogio.policy.moves", 20);
 
+    /** 勝率を、読み進めた局面だけ推論するかを決める Java のシステムプロパティ (標準は true。false で切る)。
+     * 展開したときに子の勝率を推論しないので、同じ時間で多くの局面を読める (Policy が使えるときだけ)。
+     * 切った探索との対局は、推論をタブレットと同じ速さにして 19 勝 0 敗 1 引き分け */
+    public static final String LAZY_VALUE = "shogio.policy.lazy";
+
+    /** まだ推論していない子の値を、親の値からどれだけ手番側に悪く見積もるか (勝率。LAZY_VALUE のときだけ使う) */
+    static final double UNREAD_REDUCTION =
+            Double.parseDouble(System.getProperty("shogio.policy.unread", "0.05"));
+
     /** 1 回にまとめて展開する局面の数 */
     static final int LEAVES = 8;
 
@@ -99,6 +108,10 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         double temperature = PRIOR_TEMPERATURE;
         /** 合法手を全部 children に入れたなら true (幅で切り捨てた手が無い) */
         boolean full;
+        /** 静的評価値を推論済み (または、推論の要らない局面) なら true。false なら staticEval は親の値からの見積もり */
+        boolean evaluated = true;
+        /** 子の静的評価値を推論せずに展開したなら true */
+        boolean lazy;
         /** 今のまとまりで展開を待っているなら true */
         boolean pending;
         /** 読んだ回数 */
@@ -207,6 +220,24 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
 
     /** true: 今の探索で、詰み確認係に局面を渡す (詰み確認係を使い、根が終盤のとき。search() で決める) */
     private boolean mateActive;
+
+    /** true: 勝率を、読み進めた局面だけ推論する */
+    private volatile boolean lazyValue = Boolean.parseBoolean(System.getProperty(LAZY_VALUE, "true"));
+
+    /** 勝率を、読み進めた局面だけ推論するかを設定する
+     * @param lazy true: 読み進めた局面だけ推論する (Policy が使えなければ、今まで通り子を全部推論する)
+     */
+    public void lazyValue(boolean lazy) {
+        this.lazyValue = lazy;
+    }
+
+    /** 今の推論で、勝率を後回しにできるか
+     * @return true: できる
+     */
+    private boolean isLazy() {
+        return lazyValue && (0 < POLICY_RATE)
+                && (this.tensoInterface instanceof PolicyTenso p) && p.hasPolicy();
+    }
 
     /** 詰み確認係を使うかを設定する
      * @param use true: 使う
@@ -593,8 +624,11 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         tree = root;
         nodes.set(count(root));
         if (root.children == null) {
+            root.evaluated = !isLazy();
             expand(List.of(List.of(root)));
         }
+        // ルートの手は、Policy が見落とした良い手や悪い手に気づけるように、全部の勝率を推論しておく
+        infer(Arrays.stream(root.children).filter(x -> !x.evaluated).toList());
         for (Node x : root.children) {
             x.penalty = isReturnMove(now, x.table, past, now.getSide()) ? UNDO_PENALTY : 0f;
         }
@@ -774,23 +808,32 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param x 展開済みの節
      */
     private static void updateWeights(Node x) {
+        final float unread = unreadValue(x);
         final int win = x.win();
         double top = Double.NEGATIVE_INFINITY;
         for (Node y : x.children) {
             if (y.proof == 0) {
-                top = Math.max(top, score(y, y.mean(), win, x.temperature));
+                top = Math.max(top, score(y, y.evaluated ? y.mean() : unread, win, x.temperature));
             }
         }
         double sum = 0;
         for (Node y : x.children) {
             if (y.proof == 0) {
-                y.weight = Math.exp(score(y, y.mean(), win, x.temperature) - top);
+                y.weight = Math.exp(score(y, y.evaluated ? y.mean() : unread, win, x.temperature) - top);
                 sum += y.weight;
             }
         }
         for (Node y : x.children) {
             y.weight = (y.proof == 0) ? (y.weight / sum) : 0;  // 勝ち負けの決まった手は、select() が有望さを使わない
         }
+    }
+
+    /** まだ推論していない子の値の見積もり。親の値より、手番側に少し悪くする
+     * @param x 親の節
+     * @return 先手の勝率
+     */
+    private static float unreadValue(Node x) {
+        return (float) Math.clamp(x.mean() - (x.win() * UNREAD_REDUCTION), 0.0, 1.0);
     }
 
     /** 手の有望さ (対数)。値の良さに、Policy の足し分を加える
@@ -813,6 +856,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         final int win = x.win();
         final double scale = C_PUCT * Math.sqrt(x.visits + x.virtualLoss + 1);
         updateWeights(x);
+        final float unread = unreadValue(x);
         Node best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
         for (Node y : x.children) {
@@ -820,7 +864,8 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             if (y.proof != 0) {
                 score = (y.proof == win) ? 1e6 : -1e6;
             } else {
-                final double mean = (win == 1) ? y.mean() : (1 - y.mean());
+                final float value = y.evaluated ? y.mean() : unread;
+                final double mean = (win == 1) ? value : (1 - value);
                 final int tries = 1 + y.visits + y.virtualLoss;
                 score = mean * (1 + y.visits) / tries + scale * y.weight / tries;
                 if (isRoot) {
@@ -839,13 +884,16 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param leaves 展開する節 (それぞれ、ルートからその節まで)
      */
     private void expand(List<List<Node>> leaves) {
+        final boolean lazy = isLazy();
         final List<List<Node>> all = new ArrayList<>(leaves.size());
         final List<Node> unknown = new ArrayList<>();
         for (List<Node> path : leaves) {
             all.add(createChildren(path, unknown));
         }
         final int[] legal = all.stream().mapToInt(List::size).toArray();  // 絞る前の、合法手の数
-        if ((0 < POLICY_RATE) && (this.tensoInterface instanceof PolicyTenso p) && p.hasPolicy()) {
+        if (lazy) {
+            inferLazy((PolicyTenso) this.tensoInterface, leaves.stream().map(List::getLast).toList(), all);
+        } else if ((0 < POLICY_RATE) && (this.tensoInterface instanceof PolicyTenso p) && p.hasPolicy()) {
             inferPolicy(p, leaves.stream().map(List::getLast).toList(), all, unknown);
         } else {
             infer(unknown);
@@ -898,6 +946,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 if (cached != null) {
                     y.staticEval = cached;
                 } else {
+                    y.evaluated = false;
                     unknown.add(y);
                 }
             }
@@ -948,6 +997,60 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         }
         for (int i = 0; i < unknown.size(); i++) {
             setStaticEval(unknown.get(i), outs.get(parents.size() + i).value());
+        }
+    }
+
+    /** 展開する節の Policy と勝率だけを推論し、子を Policy の上位の手に絞る。
+     * 子の勝率は推論せず、親の値から見積もっておく (その子を読むときに推論する)
+     * @param tenso Policy も求められる推論
+     * @param leaves 展開する節
+     * @param all 展開する節ごとの、子の節 (絞った手は取り除く)
+     */
+    private void inferLazy(PolicyTenso tenso, List<Node> leaves, List<List<Node>> all) {
+        final List<Integer> index = new ArrayList<>(leaves.size());
+        final List<Table> parents = new ArrayList<>(leaves.size());
+        final List<Node> values = new ArrayList<>(leaves.size());  // 勝率を別に求める節
+        for (int i = 0; i < leaves.size(); i++) {
+            final Node x = leaves.get(i);
+            final boolean needPolicy = 1 < all.get(i).size();
+            if (needPolicy) {
+                index.add(i);
+                parents.add(x.table);
+            }
+            // Policy と一緒に勝率も求まる推論なら、別に頼まない
+            if (!x.evaluated && (x.proof == 0) && (!needPolicy || tenso.isPolicyFirst())) {
+                values.add(x);
+            }
+        }
+        if (!parents.isEmpty() || !values.isEmpty()) {
+            final List<PolicyTenso.Out> outs =
+                    tenso.runPolicyBatch(parents, values.stream().map(x -> x.table).toList());
+            for (int i = 0; i < values.size(); i++) {
+                setStaticEval(values.get(i), outs.get(parents.size() + i).value());
+            }
+            for (int i = 0; i < parents.size(); i++) {
+                final Node x = leaves.get(index.get(i));
+                final List<Node> children = all.get(index.get(i));
+                if (!x.evaluated) {
+                    setStaticEval(x, outs.get(i).value());
+                }
+                if (outs.get(i).policy() == null) {
+                    // Policy が取れなかった: どの手が良いか分からないので、子の勝率を推論する
+                    infer(children.stream().filter(y -> !y.evaluated).toList());
+                } else {
+                    setPolicy(x, children, outs.get(i).policy());
+                    dropByPolicy(x, children);
+                }
+            }
+        }
+        for (int i = 0; i < leaves.size(); i++) {
+            final Node x = leaves.get(i);
+            x.lazy = true;
+            for (Node y : all.get(i)) {
+                if (!y.evaluated) {
+                    y.staticEval = unreadValue(x);
+                }
+            }
         }
     }
 
@@ -1024,6 +1127,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param result 先手勝率
      */
     private void setStaticEval(Node x, Float result) {
+        x.evaluated = true;
         if ((result == null) || Float.isNaN(result)) {
             return;
         }
@@ -1082,7 +1186,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         nodes.addAndGet(x.children.length);
     }
 
-    /** 展開した末端の値。静的評価値と、子の静的評価値の期待値の平均にする
+    /** 展開した末端の値。静的評価値と、子の静的評価値の期待値の平均にする (子を推論していない節では、静的評価値だけ)
      * @param x 末端の節
      * @return 先手の勝率
      */
@@ -1092,6 +1196,9 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         }
         if (x.draw) {
             return DRAW_RATE;
+        }
+        if (x.lazy) {
+            return x.staticEval;  // 子の値はまだ見積もりなので、使わない
         }
         double expected = 0;
         for (Node y : x.children) {

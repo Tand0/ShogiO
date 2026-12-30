@@ -1,4 +1,4 @@
-package com.github.tand0.shogio.yane;
+package com.github.tand0.shogio.fight;
 
 import com.github.tand0.shogio.usi.CsaBoard;
 import com.github.tand0.shogio.usi.CsaUsiBridge;
@@ -20,12 +20,12 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * {@link YaneMatch} の棋譜の全局面をやねうら王で調べ、ShogiO の手ごとに、勝率をどれだけ落としたかを出す。
+ * {@link FightMatch} の棋譜の全局面をやねうら王で調べ、ShogiO の手ごとに、勝率をどれだけ落としたかを出す。
  * <p>
- * GPU は使わないが、jar を使うので、{@link YaneMatch} と同じくプロジェクトのルートから動かす。
+ * GPU は使わないが、jar を使うので、{@link FightMatch} と同じくプロジェクトのルートから動かす。
  * </p>
  * <pre>{@code
- *   wsl -e java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.yane.YaneAnalyzer
+ *   wsl -e java -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" com.github.tand0.shogio.fight.FightAnalyzer
  * }</pre>
  * 結果は out の ana.txt に書く。点数は全部、ShogiO から見た値。
  * 時間が短いと点数が外れることがあるので、気になった手は ms を増やして調べ直すこと。
@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
  * <li>engine=やねうら王の実行ファイル、threads=スレッド数 (既定 8)、hash=作業用メモリ (MB、既定 256)</li>
  * </ul>
  */
-public final class YaneAnalyzer {
+public final class FightAnalyzer {
     /** 棋譜の 1 手
      * @param move CSA の指し手
      * @param score 指した側が付けた評価値 (先手が良ければ正。無ければ null)
@@ -51,7 +51,7 @@ public final class YaneAnalyzer {
     }
 
     /** 使わない */
-    private YaneAnalyzer() {
+    private FightAnalyzer() {
     }
 
     /** 点数を勝率にする
@@ -145,11 +145,11 @@ public final class YaneAnalyzer {
      */
     static void main(String[] arg) throws IOException, InterruptedException {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
-        final YaneArgs args = new YaneArgs(arg, Map.of("out", YaneArgs.DEFAULT_OUT, "ms", "1000",
-                "engine", YaneArgs.DEFAULT_ENGINE, "threads", "8", "hash", "256"));
+        final FightArgs args = new FightArgs(arg, Map.of("out", FightArgs.DEFAULT_OUT, "ms", "1000",
+                "engine", FightArgs.DEFAULT_ENGINE, "threads", "8", "hash", "256"));
         final Path out = args.file("out").toPath();
         if (!Files.exists(out.resolve("g1.csa"))) {
-            throw new IOException("棋譜 g1.csa がありません。先に YaneMatch を動かすか、out= で指定してください: " + out);
+            throw new IOException("棋譜 g1.csa がありません。先に FightMatch を動かすか、out= で指定してください: " + out);
         }
         final List<String> report = new ArrayList<>();
         final BlockingQueue<String> queue = new LinkedBlockingQueue<>();
@@ -158,7 +158,7 @@ public final class YaneAnalyzer {
                     "name FV_SCALE value 20", "name BookFile value no_book"));
             for (int game = 1; Files.exists(out.resolve("g" + game + ".csa")); game++) {
                 final List<String> lines = Files.readAllLines(out.resolve("g" + game + ".csa"));
-                final boolean sente = lines.contains("N+" + YaneMatch.SHOGIO);
+                final boolean sente = lines.contains("N+" + FightMatch.SHOGIO);
                 final List<Move> moves = parse(lines);
                 report.add("== " + game + " 局目 ShogiO=" + (sente ? "先手" : "後手") + " " + moves.size() + " 手");
                 final CsaBoard board = CsaBoard.hirate();
