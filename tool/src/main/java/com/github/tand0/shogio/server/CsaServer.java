@@ -53,13 +53,14 @@ import java.util.regex.Pattern;
  * </p>
  * <ul>
  * <li>{@code LOGIN 名前 対局名-B,何か} (後手は {@code -W}) で入った 2 人を、同じ対局名どうしで組み合わせる。
- *     対局名は {@code 名前-持ち時間-秒読み} (秒) の形。{@link #setOpening} で開始局面までの指し手を決めておける</li>
+ *     対局名は {@code 名前-持ち時間-秒読み} (秒) の形。ruby の shogi-server と同じく、
+ *     {@code 名前-持ち時間-加算F} なら、秒読みではなく 1 手ごとの加算になる。{@link #setOpening} で開始局面までの指し手を決めておける</li>
  * <li>Game_Summary、AGREE / REJECT、START、指し手の中継 ({@code +7776FU,T3})、LOGOUT</li>
  * <li>合法手の確認 (core の {@link Table#createChild()} を使う。打ち歩詰め、二歩、王手放置なども反則になる)</li>
  * <li>投了、時間切れ、入玉宣言 (24 点法)、千日手、連続王手の千日手、最大手数 (config.properties の app.max.moves。無ければ 320 手)、切断</li>
  * <li>棋譜 (CSA。指し手の後ろの {@code ,'* 評価値} は {@code '** 評価値} として残す) と、通信の記録</li>
  * </ul>
- * できないこと: %% で始まる拡張コマンド (%%SETBUOY など)、観戦、レーティング、加算時間 (Increment)。
+ * できないこと: %% で始まる拡張コマンド (%%SETBUOY など)、観戦、レーティング。
  * <p>
  * 単独でも動かせる (ShogiO のアプリをつないで試すときなど):
  * </p>
@@ -80,8 +81,8 @@ public final class CsaServer implements Closeable {
             "P8 * +KA *  *  *  *  * +HI * ",
             "P9+KY+KE+GI+KI+OU+KI+GI+KE+KY");
 
-    /** 対局名 (名前-持ち時間-秒読み) */
-    private static final Pattern GAME_NAME = Pattern.compile("^(.+)-(\\d+)-(\\d+)$");
+    /** 対局名 (名前-持ち時間-秒読み、または 名前-持ち時間-加算F) */
+    private static final Pattern GAME_NAME = Pattern.compile("^(.+)-(\\d+)-(\\d+)(F?)$");
 
     /** LOGIN のパスワード (対局名-手番,何か) */
     private static final Pattern PASSWORD = Pattern.compile("^(.+)-([BW])(?:,.*)?$");
@@ -516,6 +517,8 @@ public final class CsaServer implements Closeable {
         final int total;
         /** 秒読み (秒) */
         final int byoyomi;
+        /** 指した後に、自分の残り時間に足す時間 (秒) */
+        final int increment;
         /** 残り時間 (秒。[先手, 後手]) */
         final int[] remain = new int[2];
         /** AGREE したか ([先手, 後手]) */
@@ -557,7 +560,10 @@ public final class CsaServer implements Closeable {
                 throw new IllegalArgumentException(name);
             }
             this.total = Integer.parseInt(m.group(2));
-            this.byoyomi = Integer.parseInt(m.group(3));
+            final int extra = Integer.parseInt(m.group(3));
+            final boolean fischer = !m.group(4).isEmpty();
+            this.byoyomi = fischer ? 0 : extra;
+            this.increment = fischer ? extra : 0;
             remain[0] = total;
             remain[1] = total;
             this.opening = openings.getOrDefault(name, List.of());
@@ -586,12 +592,22 @@ public final class CsaServer implements Closeable {
             fh.flush();
         }
 
+        /**
+         * 指した側の残り時間から使った時間を引き、加算時間を足す
+         * @param side 指した側
+         * @param used 使った時間 (秒)
+         */
+        private void spend(int side, int used) {
+            remain[side] = Math.max(0, remain[side] - used) + increment;
+        }
+
         /** Game_Summary を送り、棋譜の頭を書く */
         synchronized void begin() {
             history.add(key(now));
             checks.add(false);
             final List<String> moveLines = new ArrayList<>();
             for (String move : opening) {
+                spend(now.getSide(), 1);  // T1 として送るので、クライアントの数え方に合わせる
                 now = new Table(now, Table.changeTeStringToInt(move));
                 history.add(key(now));
                 checks.add(isCheck(now));
@@ -632,7 +648,7 @@ public final class CsaServer implements Closeable {
                         .append("Time_Unit:1sec\n")
                         .append("Total_Time:").append(total).append('\n')
                         .append("Byoyomi:").append(byoyomi).append('\n')
-                        .append("Increment:0\n")
+                        .append("Increment:").append(increment).append('\n')
                         .append("Least_Time_Per_Move:0\n")
                         .append("END Time\n")
                         .append("BEGIN Position\n");
@@ -744,7 +760,7 @@ public final class CsaServer implements Closeable {
                 finish("illegal move", 1 - turn, "#ILLEGAL_MOVE\n");
                 return;
             }
-            remain[turn] = Math.max(0, remain[turn] - used);
+            spend(turn, used);
             for (Player s : sides) {
                 s.send(body + ",T" + used + "\n");
             }

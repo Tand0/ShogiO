@@ -38,7 +38,10 @@ public class FightMatchTest {
         assertEquals(40, all.size());
         assertEquals(10, java.util.stream.IntStream.rangeClosed(1, 20).filter(FightMatch::isShogiOSente).count());
         assertTrue(FightMatch.isShogiOSente(1));
-        assertEquals("buoy_fight2-600-0-W,x", FightMatch.password(FightMatch.gameName(1, 600), false));
+        assertEquals("buoy_fight2-600-0-W,x", FightMatch.password(FightMatch.gameName(1, 600, 0), false));
+        assertEquals("buoy_fight2-120-5F-B,x", FightMatch.password(FightMatch.gameName(1, 120, 5), true));
+        assertEquals(1440, FightMatch.limitSeconds(600, 0, 320));
+        assertEquals(480 + 1600, FightMatch.limitSeconds(120, 5, 320));
     }
 
     /** 開始局面の指し手は、手番と駒が合っている */

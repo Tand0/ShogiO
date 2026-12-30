@@ -43,7 +43,7 @@ import java.util.concurrent.TimeUnit;
  * 途中で止まったら、{@code from=3} のように、続きの局から動かせる。
  * <ul>
  * <li>games=最後の局の番号 (既定 5)、from=最初の局の番号 (既定 1)</li>
- * <li>time=持ち時間 (秒。切れ負け。既定 600)</li>
+ * <li>time=持ち時間 (秒。既定 600)、inc=1 手ごとに足す時間 (秒。既定 0 は切れ負け)</li>
  * <li>opponent=相手。{@value #YANE} はやねうら王 (既定)、gikou は技巧2、sunfish は Sunfish4、
  *     lesserkai は LesserKai ({@link UsiRival})。
  *     {@value #NO_PROVER} は、詰み確認係を止めた今の版の ShogiO。
@@ -144,6 +144,7 @@ public final class FightMatch {
     public FightMatch(String[] arg) {
         args = new FightArgs(arg, Map.ofEntries(
                 Map.entry("games", "5"), Map.entry("from", "1"), Map.entry("time", "600"),
+                Map.entry("inc", "0"),
                 Map.entry("opponent", YANE), Map.entry("engine", ""),
                 Map.entry("threads", "4"), Map.entry("hash", "256"),
                 Map.entry("level", "0"), Map.entry("nodes", "0"),
@@ -171,13 +172,32 @@ public final class FightMatch {
         return (game - 1 + shift) % 2 == 0;
     }
 
-    /** 対局の名前 (shogi-server の buoy の形。名前-持ち時間-秒読み)
+    /** 対局の名前 (shogi-server の buoy の形。加算が無ければ 名前-持ち時間-0、あれば 名前-持ち時間-加算F)
      * @param opening 開始局面の番号
      * @param time 持ち時間 (秒)
+     * @param inc 1 手ごとに足す時間 (秒)
      * @return 対局の名前
      */
-    static String gameName(int opening, int time) {
-        return "buoy_fight" + (opening + 1) + "-" + time + "-0";
+    static String gameName(int opening, int time, int inc) {
+        return "buoy_fight" + (opening + 1) + "-" + time + "-" + ((inc > 0) ? inc + "F" : "0");
+    }
+
+    /** 1 局を待つ時間の上限。両方が持ち時間と、最大手数までの加算を使い切っても足りる長さにする
+     * @param time 持ち時間 (秒)
+     * @param inc 1 手ごとに足す時間 (秒)
+     * @param maxMoves 最大手数
+     * @return 上限 (秒)
+     */
+    static long limitSeconds(int time, int inc, int maxMoves) {
+        return 2L * time + (long) inc * maxMoves + MARGIN_SECONDS;
+    }
+
+    /** 最大手数
+     * @return config.properties の最大手数
+     * @throws IOException config.properties を読めない場合
+     */
+    private static int maxMoves() throws IOException {
+        return MaxMoves.parse(MyPropertiesAccess.getString(PropertyDefine.APP_MAX_MOVES));
     }
 
     /** 指定した対局に、指定した手番で入るためのパスワード
@@ -202,10 +222,9 @@ public final class FightMatch {
         Files.createDirectories(out);
         Runtime.getRuntime().addShutdownHook(new Thread(this::stopAll));
         try {
-            server = new CsaServer(port, out, YANE,
-                    MaxMoves.parse(MyPropertiesAccess.getString(PropertyDefine.APP_MAX_MOVES)));
+            server = new CsaServer(port, out, YANE, maxMoves());
             for (int i = 0; i < OPENINGS.size(); i++) {
-                server.setOpening(gameName(i, args.number("time")), OPENINGS.get(i));
+                server.setOpening(gameName(i, args.number("time"), args.number("inc")), OPENINGS.get(i));
             }
             server.start();
             for (int game = args.number("from"); game <= args.number("games"); game++) {
@@ -228,8 +247,9 @@ public final class FightMatch {
      */
     private String play(int game) throws IOException, InterruptedException {
         final int time = args.number("time");
+        final int inc = args.number("inc");
         final boolean sente = isShogiOSente(game);
-        final String name = gameName(opening(game), time);
+        final String name = gameName(opening(game), time, inc);
         final UsiRival rival = UsiRival.of(args.text("opponent"));
         final boolean noProver = args.text("opponent").equals(NO_PROVER);
         final String kind = modelKindOf(args.text("opponent"));
@@ -250,7 +270,7 @@ public final class FightMatch {
             p2 = start(shogiOCommand(args.file("opponent") + File.pathSeparator, List.of(), OLD, name, !sente), root,
                     "g" + game + "." + OLD + ".log", true);
         }
-        final long end = EngineClock.now() + 1000L * (2L * time + MARGIN_SECONDS);
+        final long end = EngineClock.now() + 1000L * limitSeconds(time, inc, maxMoves());
         try {
             long deadAt = 0;
             while (EngineClock.now() < end) {

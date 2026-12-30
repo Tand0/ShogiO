@@ -197,6 +197,43 @@ public class CsaServerTest {
         assertTrue(kifu().contains("'summary:time up:a lose:b win"));
     }
 
+    /** 加算がある対局では、指すたびに自分の残り時間が増え、使い切ると負け */
+    @Test
+    public void incrementTest() throws Exception {
+        try (Client a = new Client(); Client b = new Client()) {
+            startGame("t9-1-2F", a, b);
+            assertTrue(a.lines.contains("Total_Time:1"));
+            assertTrue(a.lines.contains("Byoyomi:0"));
+            assertTrue(a.lines.contains("Increment:2"));
+            a.send("+7776FU");
+            b.until("+7776FU");
+            b.send("-3334FU");
+            a.until("-3334FU");
+            Thread.sleep(1500);  // 加算が無ければ (残り 1 秒) 時間切れになる
+            a.send("+2726FU");
+            assertEquals("+2726FU,T1", b.until("+2726FU"));
+            b.until("#TIME_UP");  // 後手は残り 3 秒を使い切る
+            assertEquals("#LOSE", b.until("#"));
+            assertEquals("#WIN", a.until("#WIN"));
+        }
+        assertTrue(kifu().contains("'summary:time up:a win:b lose"));
+    }
+
+    /** 開始局面までの手も、1 秒使って加算をもらったものとして数える (アプリと中継の数え方に合わせる) */
+    @Test
+    public void openingIncrementTest() throws Exception {
+        server.setOpening("t10-1-2F", "+7776FU-3334FU");
+        try (Client a = new Client(); Client b = new Client()) {
+            startGame("t10-1-2F", a, b);
+            Thread.sleep(1500);  // 残りは 1 - 1 + 2 = 2 秒。加算を数えないと時間切れになる
+            a.send("+2726FU");
+            assertEquals("+2726FU,T1", b.until("+2726FU"));
+            b.send("%TORYO");
+            a.until("#WIN");
+        }
+        assertTrue(kifu().contains("'summary:toryo:a win:b lose"));
+    }
+
     /** 同じ局面が 4 回出たら千日手で引き分け */
     @Test
     public void sennichiteTest() throws Exception {
