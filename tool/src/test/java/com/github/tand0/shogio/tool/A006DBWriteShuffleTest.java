@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableKey;
 
@@ -63,8 +63,8 @@ public class A006DBWriteShuffleTest {
         Set<TableKey> keys = new LinkedHashSet<>();
         Table init = new Table(null, 0);
         keys.add(new TableKey(init));
-        for (AbstractTable c1 : init.createChild()) {
-            for (AbstractTable c2 : c1.table.createChild()) {
+        for (TableInfo c1 : init.createChild()) {
+            for (TableInfo c2 : c1.table.createChild()) {
                 keys.add(new TableKey(c2.table));
             }
         }

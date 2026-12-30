@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.linux;
 
-import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.Table;
 
 import java.io.IOException;
@@ -78,7 +78,7 @@ public final class BadMoveStore {
      * @return 読み込んだ局面の数
      * @throws IOException 読めない場合
      */
-    public static int load(Path file, Set<AbstractTable> set) throws IOException {
+    public static int load(Path file, Set<TableInfo> set) throws IOException {
         if (!Files.exists(file)) {
             return 0;
         }
@@ -88,7 +88,7 @@ public final class BadMoveStore {
                 continue;
             }
             final Table table = fromLine(line);
-            if (table != null && set.add(new MinMaxEvalTable(table, 0f, 0))) {
+            if (table != null && set.add(new EvalInfo(table, 0f, 0))) {
                 count++;
             }
         }
@@ -101,10 +101,10 @@ public final class BadMoveStore {
      * @param set 悪手のセット
      * @throws IOException 書けない場合
      */
-    public static void save(Path file, Set<AbstractTable> set) throws IOException {
+    public static void save(Path file, Set<TableInfo> set) throws IOException {
         final List<String> lines = new ArrayList<>();
         lines.add(HEADER);
-        for (AbstractTable t : set) {
+        for (TableInfo t : set) {
             lines.add(toLine(t.table));
         }
         final Path parent = file.toAbsolutePath().getParent();

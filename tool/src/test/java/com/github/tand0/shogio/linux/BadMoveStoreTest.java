@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.linux;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 import org.junit.Assert;
 import org.junit.Rule;
@@ -35,15 +35,15 @@ public class BadMoveStoreTest {
         Assert.assertEquals(0, BadMoveStore.load(file, new HashSet<>()));
         final Table a = new Table(null, Table.changeTeStringToInt("+7776FU"));
         final Table b = new Table(a, Table.changeTeStringToInt("-3334FU"));
-        final Set<AbstractTable> set = new HashSet<>();
-        set.add(new AbstractTable(a));
-        set.add(new AbstractTable(b));
+        final Set<TableInfo> set = new HashSet<>();
+        set.add(new TableInfo(a));
+        set.add(new TableInfo(b));
         BadMoveStore.save(file, set);
         Assert.assertTrue(Files.readString(file, StandardCharsets.UTF_8).startsWith("#"));
-        final Set<AbstractTable> loaded = new HashSet<>();
+        final Set<TableInfo> loaded = new HashSet<>();
         Assert.assertEquals(2, BadMoveStore.load(file, loaded));
-        Assert.assertTrue(loaded.contains(new AbstractTable(a)));
-        Assert.assertTrue(loaded.contains(new AbstractTable(b)));
+        Assert.assertTrue(loaded.contains(new TableInfo(a)));
+        Assert.assertTrue(loaded.contains(new TableInfo(b)));
         Assert.assertEquals(0, BadMoveStore.load(file, loaded));  // 入っている局面は足さない
         Assert.assertFalse(Files.exists(file.resolveSibling("bad_shogio.txt.tmp")));
     }

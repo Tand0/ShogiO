@@ -12,7 +12,7 @@ import androidx.lifecycle.ViewModelProvider;
 import com.github.tand0.shogio.MainActivity;
 import com.github.tand0.shogio.MainViewModel;
 import com.github.tand0.shogio.engin.SendListener;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.util.List;
 
@@ -71,7 +71,7 @@ public abstract class AndListFragment  extends Fragment {
      *
      * @param displayResponse 評価表示用の手テーブルの応答
      */
-    public void updateTeTableList(List<? extends AbstractTable> displayResponse) {
+    public void updateTeTableList(List<? extends TableInfo> displayResponse) {
         MainActivity act = (MainActivity)requireActivity();
         SendListener forGui = act.getForGui();
         //

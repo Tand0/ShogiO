@@ -4,7 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.DatabaseInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 
@@ -54,7 +54,7 @@ public class EndgameTest {
             sb.append(h).append('\n');
         }
         sb.append("+\n");
-        final List<DatabaseTable> list = new ArrayList<>();
+        final List<DatabaseInfo> list = new ArrayList<>();
         try (InputStream in = new ByteArrayInputStream(sb.toString().getBytes(StandardCharsets.UTF_8))) {
             assertTrue(TableDefine.runFile("endgame.csa", in, list, false, 0));
         }

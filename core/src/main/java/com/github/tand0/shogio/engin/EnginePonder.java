@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.MaxMoves;
 
 import java.util.List;
@@ -12,13 +12,13 @@ import java.util.List;
  * @param turn 今の局面の手数
  * @param maxMoves 最大手数。達したら引き分け (無ければ MaxMoves.NONE)
  */
-public record EnginePonder(List<? extends AbstractTable> addTableList, int turn, int maxMoves) {
+public record EnginePonder(List<? extends TableInfo> addTableList, int turn, int maxMoves) {
 
     /** 最大手数が無い要求
      * @param addTableList 開始局面からの局面のリスト
      * @param turn 今の局面の手数
      */
-    public EnginePonder(List<? extends AbstractTable> addTableList, int turn) {
+    public EnginePonder(List<? extends TableInfo> addTableList, int turn) {
         this(addTableList, turn, MaxMoves.NONE);
     }
 }

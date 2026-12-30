@@ -14,8 +14,8 @@ import com.github.tand0.shogio.R;
 import com.github.tand0.shogio.engin.MessageConnectCloseRequest;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.util.OldNewTable;
-import com.github.tand0.shogio.util.PnDnTable;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.PnDnInfo;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 
 import java.util.ArrayList;
@@ -24,12 +24,12 @@ import java.util.List;
 /**
  * 棋譜を表示用のアダプタ
  */
-public class AndTurnAdapter extends ArrayAdapter<AbstractTable> {
+public class AndTurnAdapter extends ArrayAdapter<TableInfo> {
     /** リソース ID */
     private final int mResource;
 
     /** リストビューの要素 */
-    private final List<AbstractTable> tops = new ArrayList<>();
+    private final List<TableInfo> tops = new ArrayList<>();
 
     /** GUI部品のレイアウト情報 */
     private final LayoutInflater mInflater;
@@ -59,7 +59,7 @@ public class AndTurnAdapter extends ArrayAdapter<AbstractTable> {
     public Table getOldTable(int position) {
         position--;
         if ((0 <= position) && (position < this.getCount())) {
-            AbstractTable abstractTable = this.getItem(position);
+            TableInfo abstractTable = this.getItem(position);
             if (abstractTable != null) {
                 return abstractTable.table;
             }
@@ -91,7 +91,7 @@ public class AndTurnAdapter extends ArrayAdapter<AbstractTable> {
         // リストビューに表示するold要素を取得
         Table oldTable = this.getOldTable(position);
         //
-        final AbstractTable item = ((0 <= position) && (position < this.getCount()))
+        final TableInfo item = ((0 <= position) && (position < this.getCount()))
                 ? this.getItem(position) : null;
         if (item == null) {
             return view;
@@ -102,7 +102,7 @@ public class AndTurnAdapter extends ArrayAdapter<AbstractTable> {
         TextView fileView = view.findViewById(R.id.cheese_text);
         if (fileView != null) {
             fileView.setText(item.display(oldTable));
-            boolean expand = (item instanceof PnDnTable e) && (e.isNotExpand());
+            boolean expand = (item instanceof PnDnInfo e) && (e.isNotExpand());
             int id;
             if (expand) {
                 id = R.drawable.box_folder_open;
@@ -143,7 +143,7 @@ public class AndTurnAdapter extends ArrayAdapter<AbstractTable> {
      * @param forGui GUI への通知先
      * @param listView 表示用のリストビュー
      */
-    public void update(List<? extends AbstractTable> items, SendListener forGui, ListView listView) {
+    public void update(List<? extends TableInfo> items, SendListener forGui, ListView listView) {
         this.listView = listView;
         this.forGui = forGui;
         this.tops.clear();

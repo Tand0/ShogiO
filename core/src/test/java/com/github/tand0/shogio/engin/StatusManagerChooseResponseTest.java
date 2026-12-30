@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 
 import org.junit.Test;
@@ -50,7 +50,7 @@ public class StatusManagerChooseResponseTest {
      */
     private EngineResponse choose() {
         return StatusManager.chooseResponse(
-                List.of(new EngineStatus(first, true), new EngineStatus(second, false)), new AbstractTable(now), 3);
+                List.of(new EngineStatus(first, true), new EngineStatus(second, false)), new TableInfo(now), 3);
     }
 
     /** 今の局面で指せる手か確かめる

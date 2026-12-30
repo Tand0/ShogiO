@@ -1,8 +1,8 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.AllBitboard;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
@@ -270,7 +270,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param tensoInterface TensorFlow のインタフェース
      * @param topOpBadTeableSet ダメな手の局面テーブルのセット
      */
-    public EngineExplorerPuct(TensoInterface tensoInterface, Set<AbstractTable> topOpBadTeableSet) {
+    public EngineExplorerPuct(TensoInterface tensoInterface, Set<TableInfo> topOpBadTeableSet) {
         super(tensoInterface, topOpBadTeableSet);
     }
 
@@ -323,7 +323,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         final boolean isMatch = (0 < r.targetTime()) && !r.display();
         final int prevIndex = r.addTableList().size() - 3;  // 1 つ前の自分の手番
         final Table prevRoot = (isMatch && (0 <= prevIndex)) ? r.addTableList().get(prevIndex).table : null;
-        List<AbstractTable> displayList = null;
+        List<TableInfo> displayList = null;
         if (r.display()) {
             displayList = new ArrayList<>();
             displayList.add(r.addTableList().getFirst());  // 先頭に前局面を乗せる
@@ -412,7 +412,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param displayList GUI での表示用リスト (表示しない場合は null)
      */
     private void searchLoop(EngineRequest r, Table now, Node root, long limit, boolean isMatch,
-                            Table prevRoot, List<AbstractTable> displayList) {
+                            Table prevRoot, List<TableInfo> displayList) {
         long realTarget = limit;
         boolean isExtended = false;
         long cost = 0;  // 前のまとまりを読むのにかかった時間 (ミリ秒)
@@ -421,7 +421,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             final Node top = ranked(root)[0];
             if (top != best) {
                 best = top;
-                bestMove = new MinMaxEvalTable(best.table, best.eval(), r.turn());
+                bestMove = new EvalInfo(best.table, best.eval(), r.turn());
                 changeDisplayList(displayList, bestMove);
                 offerBestMove(best);
             }
@@ -485,7 +485,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param move 指す手
      * @param displayList GUI での表示用リスト (表示しない場合は null)
      */
-    private void respond(EngineRequest r, Table now, MinMaxEvalTable move, List<AbstractTable> displayList) {
+    private void respond(EngineRequest r, Table now, EvalInfo move, List<TableInfo> displayList) {
         this.setNow(new EngineResponse(
                 r.turn(), now, move.table, EngineExplorerPuct.class, displayList, move.eval));
     }
@@ -496,15 +496,15 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param root ルートの節
      * @param displayList GUI での表示用リスト (表示しない場合は null)
      */
-    private void avoidMated(EngineRequest r, Node root, List<AbstractTable> displayList) {
-        final List<MinMaxEvalTable> candidates = new ArrayList<>(MATE_CHECK_MOVES);
+    private void avoidMated(EngineRequest r, Node root, List<TableInfo> displayList) {
+        final List<EvalInfo> candidates = new ArrayList<>(MATE_CHECK_MOVES);
         for (Node x : ranked(root)) {
             if (MATE_CHECK_MOVES <= candidates.size()) {
                 break;
             }
-            candidates.add(new MinMaxEvalTable(x.table, x.eval(), r.turn()));
+            candidates.add(new EvalInfo(x.table, x.eval(), r.turn()));
         }
-        final MinMaxEvalTable chosen = chooseNotMated(candidates);
+        final EvalInfo chosen = chooseNotMated(candidates);
         if ((chosen == null) || (chosen == candidates.getFirst())) {
             return;  // 最善手のままで良い、または全部詰まされる
         }
@@ -549,7 +549,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param displayList GUIでの表示用リスト (表示しない場合は null)
      * @param target 追加するもの (null なら何もしない)
      */
-    public static void changeDisplayList(List<AbstractTable> displayList, AbstractTable target) {
+    public static void changeDisplayList(List<TableInfo> displayList, TableInfo target) {
         EngineExplorerMinMax.changeDisplayList(displayList, target);
     }
 
@@ -910,7 +910,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      */
     private List<Node> createChildren(List<Node> path, List<Node> unknown) {
         final Node x = path.getLast();
-        final List<AbstractTable> created = x.table.createChild();
+        final List<TableInfo> created = x.table.createChild();
         final List<Node> list = new ArrayList<>(created.size());
         if (created.isEmpty()) {
             x.proof = -x.win();  // 詰んだ (手番側の負け)
@@ -921,7 +921,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             return list;
         }
         final boolean lastMove = isLastMove(path);
-        for (AbstractTable c : created) {
+        for (TableInfo c : created) {
             final Node y = new Node(c.table, 0.5f);
             final Repetition.Result repetition = repetition(path, c.table);
             if (repetition == Repetition.Result.DRAW) {
@@ -1018,7 +1018,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 parents.add(x.table);
             }
             // Policy と一緒に勝率も求まる推論なら、別に頼まない
-            if (!x.evaluated && (x.proof == 0) && (!needPolicy || tenso.isPolicyFirst())) {
+            if (!x.evaluated && (x.proof == 0) && (!needPolicy || !tenso.isValueWithPolicy())) {
                 values.add(x);
             }
         }

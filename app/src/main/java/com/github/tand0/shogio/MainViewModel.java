@@ -15,7 +15,7 @@ import com.github.tand0.shogio.engin.MessageFileRequest;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.io.File;
 import java.util.List;
@@ -297,12 +297,12 @@ public class MainViewModel extends ViewModel {
     /**
      * 手テーブルのリスト
      */
-    private final MutableLiveData<List<? extends AbstractTable>> kifuList = new MutableLiveData<>();
+    private final MutableLiveData<List<? extends TableInfo>> kifuList = new MutableLiveData<>();
 
     /** 手テーブルのリストの取得
      * @return 手テーブルのリスト (棋譜)
      */
-    public LiveData<List<? extends AbstractTable>> getKifuList() {
+    public LiveData<List<? extends TableInfo>> getKifuList() {
         return this.kifuList;
     }
 
@@ -310,19 +310,19 @@ public class MainViewModel extends ViewModel {
      *
      * @param kifuList 手テーブルのリスト (棋譜)
      */
-    public void updateKifuList(List<? extends AbstractTable> kifuList) {
+    public void updateKifuList(List<? extends TableInfo> kifuList) {
         setOrPostValue(this.kifuList, kifuList);
     }
 
     /**
      * 学習結果の手テーブルのリスト
      */
-    private final MutableLiveData<List<? extends AbstractTable>> displayMessage = new MutableLiveData<>();
+    private final MutableLiveData<List<? extends TableInfo>> displayMessage = new MutableLiveData<>();
 
     /** 学習結果の手テーブルのリストの取得
      * @return 評価表示用の手テーブルの応答
      */
-    public LiveData<List<? extends AbstractTable>> getDisplayMessage() {
+    public LiveData<List<? extends TableInfo>> getDisplayMessage() {
         return this.displayMessage;
     }
 
@@ -331,7 +331,7 @@ public class MainViewModel extends ViewModel {
      *
      * @param displayMessage 評価表示用の手テーブルの応答
      */
-    public void updateDisplayMessage(List<? extends AbstractTable> displayMessage) {
+    public void updateDisplayMessage(List<? extends TableInfo> displayMessage) {
         // 新しい評価リストが来たときだけ評価表示モードにする
         // (オブザーバ側で切り替えると、画面回転時の再通知でも切り替わってしまう)
         this.canvasDisplayMode = 1;
@@ -358,7 +358,7 @@ public class MainViewModel extends ViewModel {
      * @param position 先に確かめる位置 (同じ局面が何度も出るときは、この位置を優先する)
      * @return 見つかった位置 (無ければ -1)
      */
-    static int findTable(List<? extends AbstractTable> list, Table table, int position) {
+    static int findTable(List<? extends TableInfo> list, Table table, int position) {
         if (list == null) {
             return -1;
         }
@@ -379,7 +379,7 @@ public class MainViewModel extends ViewModel {
      * @param shown 盤に表示している局面 (null でもよい)
      * @return 何手目か (1～)。棋譜に無い局面なら -1
      */
-    static int findTurn(List<? extends AbstractTable> kifu, OldNewTable shown) {
+    static int findTurn(List<? extends TableInfo> kifu, OldNewTable shown) {
         if ((kifu == null) || (shown == null)) {
             return -1;
         }
@@ -398,7 +398,7 @@ public class MainViewModel extends ViewModel {
      * リストの最後の局面を盤に表示する (最後の 1 手の移動元と移動先に印が付く)。リストが空なら何もしない
      * @param list 指した順の手テーブルのリスト
      */
-    public void showLastTable(List<? extends AbstractTable> list) {
+    public void showLastTable(List<? extends TableInfo> list) {
         if (list.isEmpty()) {
             return;
         }

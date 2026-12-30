@@ -7,7 +7,7 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.github.tand0.shogio.MainViewModel;
 import com.github.tand0.shogio.R;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.util.List;
 
@@ -60,7 +60,7 @@ public class AndTurnListFragment extends AndListFragment {
         super.onResume();
         MainViewModel viewModel =
                 new ViewModelProvider(requireActivity()).get(MainViewModel.class);
-        List<? extends AbstractTable>  v = viewModel.getKifuList().getValue();
+        List<? extends TableInfo>  v = viewModel.getKifuList().getValue();
         if (v != null) {
             updateTeTableList(v);
         }

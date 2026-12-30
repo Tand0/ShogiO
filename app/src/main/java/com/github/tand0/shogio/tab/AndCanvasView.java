@@ -23,12 +23,12 @@ import com.github.tand0.shogio.engin.EngineManual;
 import com.github.tand0.shogio.engin.EngineRequest;
 import com.github.tand0.shogio.engin.EngineResponse;
 import com.github.tand0.shogio.util.AllBitboard;
-import com.github.tand0.shogio.util.DatabaseTable;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.DatabaseInfo;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.engin.HandMoves;
 import com.github.tand0.shogio.engin.HandServer;
 import com.github.tand0.shogio.R;
@@ -149,7 +149,7 @@ public class AndCanvasView extends View {
     private boolean isPromoteFlag = true;
 
     /** evalTeTable 情報 */
-    private List<? extends AbstractTable> displayResponse = null;
+    private List<? extends TableInfo> displayResponse = null;
 
     /**
      * コンストラクタ
@@ -517,10 +517,10 @@ public class AndCanvasView extends View {
         final float gap = (barHeight >= 3f) ? 1f : 0f;  // 棒が太いときだけ隙間を空けて見分けやすくする
         float eval = 0.5f;
         for (int i = 0 ; i < iMax; i++) {
-            AbstractTable addTable = this.displayResponse.get(i);
-            if (addTable instanceof DatabaseTable x) {
-                eval = DatabaseTable.getWinLosToRate(x.win, x.los);
-            } else if (addTable instanceof MinMaxEvalTable x) {
+            TableInfo addTable = this.displayResponse.get(i);
+            if (addTable instanceof DatabaseInfo x) {
+                eval = DatabaseInfo.getWinLosToRate(x.win, x.los);
+            } else if (addTable instanceof EvalInfo x) {
                 eval = x.eval;
             }
             // 詰みの値 (±10) などが来ても、グラフの外にはみ出さないようにする
@@ -600,7 +600,7 @@ public class AndCanvasView extends View {
                 evalTeTablePos = Math.clamp(evalTeTablePos, 0, max - 1);  // 端より先には進まない
                 viewModel.appendLog("pos=" + evalTeTablePos + " max=" + max);
                 setEvalTeTablePos(evalTeTablePos);
-                AbstractTable newTable = this.displayResponse.get(evalTeTablePos);
+                TableInfo newTable = this.displayResponse.get(evalTeTablePos);
                 OldNewTable oldNewTable = new OldNewTable(null, newTable.table);
                 viewModel.setOldNewTable(oldNewTable);
                 invalidate();
@@ -612,7 +612,7 @@ public class AndCanvasView extends View {
             return false;
         }
         int tableTurn = -1;
-        List<? extends AbstractTable> x = viewModel.getKifuList().getValue();
+        List<? extends TableInfo> x = viewModel.getKifuList().getValue();
         if (x != null) {
             tableTurn = x.size();
         }
@@ -729,7 +729,7 @@ public class AndCanvasView extends View {
                         boolean promoteYes = false;
                         boolean promoteNot = false;
                         //
-                        for (AbstractTable child : oldNewTable.newTable().createChild()) {
+                        for (TableInfo child : oldNewTable.newTable().createChild()) {
                             int te = oldNewTable.newTable().getNewTe(child.table);
                             int oldY = Table.changeTeToOldY(te);
                             int oldX = Table.changeTeToOldX(te);
@@ -890,7 +890,7 @@ public class AndCanvasView extends View {
      * 評価関数のリストを取得する
      * @param displayResponse 評価表示用の手テーブルの応答
      */
-    public void updateDisplayResponse(List<? extends AbstractTable> displayResponse) {
+    public void updateDisplayResponse(List<? extends TableInfo> displayResponse) {
         // 表示モードと位置の初期化は MainViewModel.updateDisplayMessage() で行う
         // (ここで行うと、画面回転時の再通知でも評価表示モードに戻ってしまう)
         this.displayResponse = displayResponse;

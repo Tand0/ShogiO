@@ -46,7 +46,7 @@ public class TableDefineTest {
     public void senteTsumiTest() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
-            public List<AbstractTable> createChild() {
+            public List<TableInfo> createChild() {
                 super.createChild();
                 return new ArrayList<>();
             }
@@ -62,7 +62,7 @@ public class TableDefineTest {
     public void goteTsumiTest() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
-            public List<AbstractTable> createChild() {
+            public List<TableInfo> createChild() {
                 return new ArrayList<>();
             }
         }; // 子なし → 詰み
@@ -78,9 +78,9 @@ public class TableDefineTest {
     public void checkWinSenteTest() {
         Table table = new Table(null, 0) {
             @SuppressWarnings("unused")
-            public List<AbstractTable> createChild() {
-                List<AbstractTable> list = new ArrayList<>();
-                list.add(new AbstractTable(new Table(null,0)));
+            public List<TableInfo> createChild() {
+                List<TableInfo> list = new ArrayList<>();
+                list.add(new TableInfo(new Table(null,0)));
                 return list;
             }
         };
@@ -105,8 +105,8 @@ public class TableDefineTest {
     @Test
     public void bestEvalSelectionTest() {
         // 子を2つ用意
-        AbstractTable child1 = new AbstractTable(new Table(null, 0));
-        AbstractTable child2 = new AbstractTable(
+        TableInfo child1 = new TableInfo(new Table(null, 0));
+        TableInfo child2 = new TableInfo(
                 new Table(child1.table,
                         Table.changeTeStringToInt("+2726FU")));
         TableKey key2 = new TableKey(child2.table);
@@ -160,8 +160,8 @@ public class TableDefineTest {
      * @return 読み込んだ局面のリスト (学習しない棋譜は空)
      * @throws IOException 読み込めない場合
      */
-    private static List<DatabaseTable> readCsa(String csa) throws IOException {
-        List<DatabaseTable> eval = new ArrayList<>();
+    private static List<DatabaseInfo> readCsa(String csa) throws IOException {
+        List<DatabaseInfo> eval = new ArrayList<>();
         TableDefine.runFileCsaStream(eval, true,
                 new ByteArrayInputStream(csa.getBytes(StandardCharsets.UTF_8)), 0);
         return eval;
@@ -187,8 +187,8 @@ public class TableDefineTest {
      * @return 読み込んだ局面のリスト
      * @throws IOException 読み込めない場合
      */
-    private static List<DatabaseTable> read(String... moves) throws IOException {
-        List<DatabaseTable> eval = readCsa(csa(SIMPLE_POSITION, moves));
+    private static List<DatabaseInfo> read(String... moves) throws IOException {
+        List<DatabaseInfo> eval = readCsa(csa(SIMPLE_POSITION, moves));
         Assert.assertFalse("局面が記録されていない", eval.isEmpty());
         return eval;
     }
@@ -197,8 +197,8 @@ public class TableDefineTest {
      * @param eval 読み込んだ局面のリスト
      * @param senteWin 先手勝ちなら true
      */
-    private static void assertWinner(List<DatabaseTable> eval, boolean senteWin) {
-        for (DatabaseTable t : eval) {
+    private static void assertWinner(List<DatabaseInfo> eval, boolean senteWin) {
+        for (DatabaseInfo t : eval) {
             // win は先手の勝ち数、los は先手の負け数
             Assert.assertEquals("勝敗の向きが違う: win=" + t.win + " los=" + t.los,
                     senteWin, t.los < t.win);
@@ -211,10 +211,10 @@ public class TableDefineTest {
     @Test
     public void senteMateTest() throws IOException {
         // 5二に金を打つと頭金で詰み
-        List<DatabaseTable> eval = read("+0052KI", "%TORYO");
+        List<DatabaseInfo> eval = read("+0052KI", "%TORYO");
         assertWinner(eval, true);
         Assert.assertEquals(2, eval.size());
-        for (DatabaseTable t : eval) {
+        for (DatabaseInfo t : eval) {
             Assert.assertEquals(1, t.win);
             Assert.assertEquals(0, t.los);
         }
@@ -225,9 +225,9 @@ public class TableDefineTest {
      */
     @Test
     public void goteResignTest() throws IOException {
-        List<DatabaseTable> eval = read("+5958OU", "%TORYO");
+        List<DatabaseInfo> eval = read("+5958OU", "%TORYO");
         assertWinner(eval, true);
-        for (DatabaseTable t : eval) {
+        for (DatabaseInfo t : eval) {
             Assert.assertEquals(TableDefine.ONE_WIN, t.win);
             Assert.assertEquals(TableDefine.ONE_LOS, t.los);
         }
@@ -236,9 +236,9 @@ public class TableDefineTest {
     /** 先手が投了した棋譜は、後手勝ち (win = ONE_LOS, los = ONE_WIN) として記録される */
     @Test
     public void senteResignTest() throws IOException {
-        List<DatabaseTable> eval = read("+5958OU", "-5141OU", "%TORYO");
+        List<DatabaseInfo> eval = read("+5958OU", "-5141OU", "%TORYO");
         assertWinner(eval, false);
-        for (DatabaseTable t : eval) {
+        for (DatabaseInfo t : eval) {
             Assert.assertEquals(TableDefine.ONE_LOS, t.win);
             Assert.assertEquals(TableDefine.ONE_WIN, t.los);
         }
@@ -247,7 +247,7 @@ public class TableDefineTest {
     /** 勝敗も終わり方も書いていない棋譜は、引き分けとして同じ数を記録する */
     @Test
     public void drawTest() throws IOException {
-        for (DatabaseTable t : read("+5958OU", "-5141OU")) {
+        for (DatabaseInfo t : read("+5958OU", "-5141OU")) {
             Assert.assertEquals(TableDefine.ONE_LOS, t.win);
             Assert.assertEquals(TableDefine.ONE_LOS, t.los);
         }
@@ -258,9 +258,9 @@ public class TableDefineTest {
      * @param size 局面の数
      * @param senteWin true:先手勝ち
      */
-    private static void assertAll(List<DatabaseTable> eval, int size, boolean senteWin) {
+    private static void assertAll(List<DatabaseInfo> eval, int size, boolean senteWin) {
         Assert.assertEquals(size, eval.size());
-        for (DatabaseTable t : eval) {
+        for (DatabaseInfo t : eval) {
             Assert.assertEquals(senteWin ? TableDefine.ONE_WIN : TableDefine.ONE_LOS, t.win);
             Assert.assertEquals(senteWin ? TableDefine.ONE_LOS : TableDefine.ONE_WIN, t.los);
         }
@@ -284,7 +284,7 @@ public class TableDefineTest {
         assertAll(read("+5958OU", head + "a win:b lose"), 2, true);
         // ほかの終わり方の結果の行は使わない。勝敗が読めなければ引き分けのまま
         for (String line : new String[] {"'summary:max_moves:a win:b lose", head + "a draw:b draw", head}) {
-            for (DatabaseTable t : read("+5958OU", "-5141OU", line)) {
+            for (DatabaseInfo t : read("+5958OU", "-5141OU", line)) {
                 Assert.assertEquals(line, t.win, t.los);
             }
         }
@@ -301,7 +301,7 @@ public class TableDefineTest {
     /** 学習用でない読み込み (learn = false。アプリで棋譜を開く場合) は、時間切れの棋譜も読み込む */
     @Test
     public void excludedEndNotLearnTest() throws IOException {
-        List<DatabaseTable> eval = new ArrayList<>();
+        List<DatabaseInfo> eval = new ArrayList<>();
         TableDefine.runFileCsaStream(eval, false, new ByteArrayInputStream(
                 csa(SIMPLE_POSITION, "+5958OU", "-5141OU", "%TIME_UP").getBytes(StandardCharsets.UTF_8)), 0);
         Assert.assertEquals(3, eval.size());
@@ -339,7 +339,7 @@ public class TableDefineTest {
      */
     @Test
     public void sameBoardDecreaseGoteWinTest() throws IOException {
-        List<DatabaseTable> eval = readCsa(csa(SAME_BOARD_GAME, "%TORYO"));  // 先手投了
+        List<DatabaseInfo> eval = readCsa(csa(SAME_BOARD_GAME, "%TORYO"));  // 先手投了
         assertWinner(eval, false);
         Assert.assertEquals(9, eval.size());
         for (int i = 0; i < eval.size(); i++) {
@@ -354,7 +354,7 @@ public class TableDefineTest {
      */
     @Test
     public void sameBoardDecreaseSenteWinTest() throws IOException {
-        List<DatabaseTable> eval = readCsa(csa(SAME_BOARD_GAME, "+5958OU", "%TORYO"));  // 後手投了
+        List<DatabaseInfo> eval = readCsa(csa(SAME_BOARD_GAME, "+5958OU", "%TORYO"));  // 後手投了
         assertWinner(eval, true);
         Assert.assertEquals(10, eval.size());
         for (int i = 0; i < eval.size(); i++) {
@@ -372,10 +372,10 @@ public class TableDefineTest {
         final List<String> game = new ArrayList<>(SAME_BOARD_GAME.subList(0, 10));  // 盤面だけ (持ち駒なし)
         game.add("+");
         game.addAll(List.of("+5958OU", "-5141OU", "+5857OU", "-4151OU", "+5756OU"));
-        List<DatabaseTable> eval = readCsa(csa(game, "%TORYO"));  // 後手投了
+        List<DatabaseInfo> eval = readCsa(csa(game, "%TORYO"));  // 後手投了
         assertWinner(eval, true);
         Assert.assertEquals(6, eval.size());
-        for (DatabaseTable t : eval) {
+        for (DatabaseInfo t : eval) {
             Assert.assertEquals(TableDefine.ONE_WIN, t.win);
             Assert.assertEquals(TableDefine.ONE_LOS, t.los);
         }
@@ -384,7 +384,7 @@ public class TableDefineTest {
     /** 引き分け (%HIKIWAKE。後手の勝ちとして読む) は、駒の並びが同じに戻っても下げない */
     @Test
     public void sameBoardDrawTest() throws IOException {
-        for (DatabaseTable t : readCsa(csa(SAME_BOARD_GAME, "%HIKIWAKE"))) {
+        for (DatabaseInfo t : readCsa(csa(SAME_BOARD_GAME, "%HIKIWAKE"))) {
             Assert.assertEquals(TableDefine.ONE_WIN, t.los);
             Assert.assertEquals(TableDefine.ONE_LOS, t.win);
         }
@@ -449,12 +449,12 @@ public class TableDefineTest {
     @Test
     public void hikiwakeTest() throws IOException {
         for (int side = 0; side <= 1; side++) {
-            final List<DatabaseTable> eval = readCsa(csa(TableTest.declarationPosition(side, 24), "%HIKIWAKE"));
+            final List<DatabaseInfo> eval = readCsa(csa(TableTest.declarationPosition(side, 24), "%HIKIWAKE"));
             Assert.assertFalse(eval.isEmpty());
             Assert.assertTrue("side=" + side, eval.getLast().win < eval.getLast().los);
         }
         // 盤面からは宣言できるか分からない場合も同じ
-        final List<DatabaseTable> eval = readCsa(csa(List.of("V2.2", "PI", "+"), "+7776FU", "%HIKIWAKE"));
+        final List<DatabaseInfo> eval = readCsa(csa(List.of("V2.2", "PI", "+"), "+7776FU", "%HIKIWAKE"));
         Assert.assertFalse(eval.isEmpty());
         Assert.assertTrue(eval.getLast().win < eval.getLast().los);
     }
@@ -477,10 +477,10 @@ public class TableDefineTest {
      * @param senteWin 先手勝ちなら true
      * @param from 勝敗が確定している最初の番号
      */
-    private static void assertDecidedFrom(List<DatabaseTable> eval, boolean senteWin, int from) {
+    private static void assertDecidedFrom(List<DatabaseInfo> eval, boolean senteWin, int from) {
         assertWinner(eval, senteWin);
         for (int i = 0; i < eval.size(); i++) {
-            final DatabaseTable t = eval.get(i);
+            final DatabaseInfo t = eval.get(i);
             Assert.assertEquals("局面 " + i, from <= i, (t.win == 0) || (t.los == 0));
         }
     }
@@ -489,7 +489,7 @@ public class TableDefineTest {
     @Test
     public void declareBackTest() throws IOException {
         // 先手: 30 点 (引き分け) から 31 点 (勝ち) になり、玉を動かしても 31 点のまま
-        List<DatabaseTable> eval = readCsa(csa(beforeDeclaration(0, 30),
+        List<DatabaseInfo> eval = readCsa(csa(beforeDeclaration(0, 30),
                 "+9493TO", "-1514OU", "+5251OU", "-1415OU", "%KACHI"));
         Assert.assertEquals(5, eval.size());
         assertDecidedFrom(eval, true, 2);
@@ -523,7 +523,7 @@ public class TableDefineTest {
         assertDecidedFrom(readCsa(csa(beforeDeclaration(1, 23),
                 "-9697TO", "+1514OU", "-5859OU", "%SENNICHITE")), false, 2);
         // 先手の 24 ～ 30 点は引き分けの宣言しかできない。指し続けて勝ったなら、実際の勝敗のまま
-        final List<DatabaseTable> eval = readCsa(csa(TableTest.declarationPosition(0, 24), "+5251OU", "%TORYO"));
+        final List<DatabaseInfo> eval = readCsa(csa(TableTest.declarationPosition(0, 24), "+5251OU", "%TORYO"));
         assertDecidedFrom(eval, true, eval.size());
     }
 
@@ -536,7 +536,7 @@ public class TableDefineTest {
                 final List<String> moves = new ArrayList<>();
                 Table t = new Table(null, 0);
                 for (int ply = 0; ply < 150; ply++) {
-                    final List<AbstractTable> ch = t.createChild();
+                    final List<TableInfo> ch = t.createChild();
                     if (ch.isEmpty() || ch.getFirst().table.equals(t)) {
                         break;
                     }
@@ -546,11 +546,11 @@ public class TableDefineTest {
                 }
                 moves.add((seed % 3 == 0) ? "%KACHI" : "%TORYO");
                 final List<String> position = List.of("V2.2", "PI", "+");
-                final List<DatabaseTable> eval = new ArrayList<>();
+                final List<DatabaseInfo> eval = new ArrayList<>();
                 TableDefine.runFileCsaStream(eval, true, new ByteArrayInputStream(
                         csa(position, moves.toArray(new String[0])).getBytes(StandardCharsets.UTF_8)), 0);
                 out.writeInt(eval.size());
-                for (DatabaseTable d : eval) {
+                for (DatabaseInfo d : eval) {
                     RegressionHelper.writeLongs(out, d.table.createUndo());
                     out.writeLong(d.win);
                     out.writeLong(d.los);

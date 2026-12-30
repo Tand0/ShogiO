@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableKey;
@@ -35,10 +35,10 @@ public class RepetitionTest {
      * @param moves 手数
      * @return 対局の始めからの局面
      */
-    private static List<AbstractTable> play(Table root, String[] cycle, int moves) {
-        final List<AbstractTable> list = new ArrayList<>(List.of(new AbstractTable(root)));
+    private static List<TableInfo> play(Table root, String[] cycle, int moves) {
+        final List<TableInfo> list = new ArrayList<>(List.of(new TableInfo(root)));
         for (int i = 0; i < moves; i++) {
-            list.add(new AbstractTable(move(list.getLast().table, cycle[i % cycle.length])));
+            list.add(new TableInfo(move(list.getLast().table, cycle[i % cycle.length])));
         }
         return list;
     }
@@ -56,7 +56,7 @@ public class RepetitionTest {
      * @param line 対局
      * @return 判定の結果
      */
-    private static Repetition.Result judge(List<AbstractTable> line) {
+    private static Repetition.Result judge(List<TableInfo> line) {
         return Repetition.judge(Repetition.tables(line));
     }
 
@@ -69,9 +69,9 @@ public class RepetitionTest {
         assertEquals(Repetition.Result.NONE, judge(play(new Table(CHECK_SFEN), CHECK, 11)));
         assertEquals(Repetition.Result.GOTE_WIN, judge(play(new Table(CHECK_SFEN), CHECK, 12)));
         // 途中に王手でない手があれば、引き分け
-        final List<AbstractTable> line = play(new Table(CHECK_SFEN), CHECK, 8);
+        final List<TableInfo> line = play(new Table(CHECK_SFEN), CHECK, 8);
         for (String te : new String[] {"-5141OU", "+5958HI", "-4151OU", "+5859HI"}) {
-            line.add(new AbstractTable(move(line.getLast().table, te)));
+            line.add(new TableInfo(move(line.getLast().table, te)));
         }
         assertEquals(Repetition.Result.DRAW, judge(line));
     }
@@ -82,7 +82,7 @@ public class RepetitionTest {
      * @param other ほかの局面の評価値 (先手の勝率)
      * @return 選んだ手を指した後の局面
      */
-    private static Table search(List<AbstractTable> history, Table liked, float other) {
+    private static Table search(List<TableInfo> history, Table liked, float other) {
         final float best = (history.getLast().table.getSide() == 0) ? 1f : 0f;
         final EngineExplorerPuct e = new EngineExplorerPuct(
                 t -> t.equals(liked) ? (Float) best : (Float) other, new HashSet<>());
@@ -95,14 +95,14 @@ public class RepetitionTest {
     /** 有利なら千日手を避け、不利なら千日手を選ぶこと。連続王手の千日手は、有利に見えても選ばないこと */
     @Test
     public void searchTest() {
-        final List<AbstractTable> draw = play(new Table(null, 0), SHUFFLE, 11);  // 後手番
+        final List<TableInfo> draw = play(new Table(null, 0), SHUFFLE, 11);  // 後手番
         final Table drawn = move(draw.getLast().table, "-5282HI");
         assertNotEquals(drawn, search(draw, drawn, 0.3f));  // ほかの手は後手が有利
         assertEquals(drawn, search(draw, drawn, 0.8f));     // ほかの手は後手が不利
         // まだ 3 回目なら、評価値のとおりに選ぶ
         assertEquals(drawn, search(play(new Table(null, 0), SHUFFLE, 7), drawn, 0.3f));
         //
-        final List<AbstractTable> check = play(new Table(CHECK_SFEN), CHECK, 11);  // 先手番
+        final List<TableInfo> check = play(new Table(CHECK_SFEN), CHECK, 11);  // 先手番
         final Table lost = move(check.getLast().table, "+4959HI");
         assertNotEquals(lost, search(check, lost, 0.1f));
         assertEquals(lost, search(play(new Table(CHECK_SFEN), CHECK, 7), lost, 0.1f));
@@ -111,12 +111,12 @@ public class RepetitionTest {
     /** 最大手数で引き分けになる手は、有利なら得と見ず、最後の手で詰ませられるなら詰ますこと */
     @Test
     public void maxMovesTest() {
-        final AbstractTable root = new AbstractTable(new Table("sfen 4k4/9/4P4/9/9/9/9/9/4K4 b G 1"));
+        final TableInfo root = new TableInfo(new Table("sfen 4k4/9/4P4/9/9/9/9/9/4K4 b G 1"));
         final Table mated = move(root.table, "+0052KI");
         assertEquals(mated, limited(List.of(root), 1).newTable());
         //
         // 先手がとても良いと評価していても、最後の手なら引き分け
-        final List<AbstractTable> start = List.of(new AbstractTable(new Table(null, 0)));
+        final List<TableInfo> start = List.of(new TableInfo(new Table(null, 0)));
         assertEquals(0.5f, limited(start, 1).eval(), 1e-6f);
         assertEquals(0.5f, limited(start, 2).eval(), 0.1f);
         assertEquals(0.9f, limited(start, MaxMoves.NONE).eval(), 0.1f);
@@ -128,7 +128,7 @@ public class RepetitionTest {
      * @param maxMoves 最大手数
      * @return 結果
      */
-    private static EngineResponse limited(List<AbstractTable> history, int maxMoves) {
+    private static EngineResponse limited(List<TableInfo> history, int maxMoves) {
         final EngineExplorerPuct e = new EngineExplorerPuct(t -> 0.9f, new HashSet<>());
         e.maxTableFactory(3000);
         return EngineTestUtil.think(e,
@@ -139,21 +139,21 @@ public class RepetitionTest {
     @Test
     public void bookAndMateTest() {
         final EngineDatabase book = new EngineDatabase(key -> new long[] {0, 1000}, new HashSet<>());
-        final List<AbstractTable> three = play(new Table(null, 0), SHUFFLE, 7);
+        final List<TableInfo> three = play(new Table(null, 0), SHUFFLE, 7);
         final Table drawn = move(three.getLast().table, "-5282HI");
         final long[] key = new TableKey(drawn).getKey();
         final EngineDatabase only = new EngineDatabase(
                 k -> Arrays.equals(k, key) ? new long[] {0, 1000} : null, new HashSet<>());
         assertEquals(drawn, EngineTestUtil.think(only, new EngineRequest(x -> { }, 1, three, false, 0)).newTable());
-        final List<AbstractTable> four = play(new Table(null, 0), SHUFFLE, 11);
+        final List<TableInfo> four = play(new Table(null, 0), SHUFFLE, 11);
         assertNull(EngineTestUtil.think(only, new EngineRequest(x -> { }, 1, four, false, 0)).newTable());
         assertNotEquals(drawn, EngineTestUtil.think(book, new EngineRequest(x -> { }, 1, four, false, 0)).newTable());
         //
-        final AbstractTable root = new AbstractTable(new Table("sfen 4k4/9/4P4/9/9/9/9/9/4K4 b G 1"));
+        final TableInfo root = new TableInfo(new Table("sfen 4k4/9/4P4/9/9/9/9/9/4K4 b G 1"));
         final EnginePnDn mate = new EnginePnDn();
         final Table mated = EngineTestUtil.think(mate,
                 new EngineRequest(x -> { }, 1, List.of(root), false, 0)).newTable();
-        final List<AbstractTable> history = new ArrayList<>(Collections.nCopies(3, new AbstractTable(mated)));
+        final List<TableInfo> history = new ArrayList<>(Collections.nCopies(3, new TableInfo(mated)));
         history.add(root);
         assertNull(EngineTestUtil.think(mate, new EngineRequest(x -> { }, 1, history, false, 0)).newTable());
     }

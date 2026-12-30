@@ -1,9 +1,10 @@
 package com.github.tand0.shogio.util;
 
 /**
- * 手とテーブルを合体させたもの
+ * 局面テーブル (Table) に付けた情報。
+ * 評価値や勝敗の数などを持つものは、このクラスを継承して作る
  */
-public class AbstractTable {
+public class TableInfo {
     /** 局面テーブル */
     public final Table table;
 
@@ -11,18 +12,18 @@ public class AbstractTable {
      * コンストラクタ
      * @param table 局面テーブル
      */
-    public AbstractTable(Table table) {
+    public TableInfo(Table table) {
         this.table = table;
     }
 
     /** 同じ局面か？(手が同じで無くても、局面が同じなら同じとみなす)
-     * @param x 比較対象 (AbstractTable または Table)
+     * @param x 比較対象 (TableInfo または Table)
      * @return true:同じ、 false:同じでない
      */
     @Override
     public boolean equals(Object x) {
         if (x == this) return true;
-        if (x instanceof AbstractTable t) {
+        if (x instanceof TableInfo t) {
             // 手が同じで無くても、局面が同じなら重複扱い
             return this.table.equals(t.table);
         }

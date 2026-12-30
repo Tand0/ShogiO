@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.tab;
 
 import android.content.Context;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 
 import java.util.function.ObjIntConsumer;
@@ -41,7 +41,7 @@ public class AndEvalAdapter extends AndTurnAdapter {
     @Override
     public Table getOldTable(int position) {
         if (!this.isEmpty()) {
-            AbstractTable aTable = this.getItem(0);
+            TableInfo aTable = this.getItem(0);
             if (aTable != null) {
                 return aTable.table;
             }

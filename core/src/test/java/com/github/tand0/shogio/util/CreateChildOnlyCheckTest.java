@@ -21,8 +21,8 @@ public class CreateChildOnlyCheckTest {
      * @param parent 元の局面
      * @return creator
      */
-    private static kotlin.jvm.functions.Function1<Table, AbstractTable> checkOnly(Table parent) {
-        return (x) -> (parent.equals(x) || isCheck(x)) ? new AbstractTable(x.clone()) : null;
+    private static kotlin.jvm.functions.Function1<Table, TableInfo> checkOnly(Table parent) {
+        return (x) -> (parent.equals(x) || isCheck(x)) ? new TableInfo(x.clone()) : null;
     }
 
     /** 省いても、王手になる手は全部同じ順番で残る (乱数で作った局面と、王手を掛けられている局面) */
@@ -32,8 +32,8 @@ public class CreateChildOnlyCheckTest {
         int checks = 0;
         int skipped = 0;
         for (Table t : tables) {
-            final List<AbstractTable> all = t.createChild(checkOnly(t), false);
-            final List<AbstractTable> only = t.createChild(checkOnly(t), true);
+            final List<TableInfo> all = t.createChild(checkOnly(t), false);
+            final List<TableInfo> only = t.createChild(checkOnly(t), true);
             Assert.assertEquals(all.size(), only.size());
             for (int i = 0; i < all.size(); i++) {
                 Assert.assertEquals(all.get(i).table, only.get(i).table);
@@ -69,8 +69,8 @@ public class CreateChildOnlyCheckTest {
         t.setKoma(Table.addSideKoma(TableDefine.pP, 0), 3 * 9 + 2);   // 3四 歩 (成ると王手にならない位置)
         t.endForCSAProtocol();
         t.setSide(0);
-        final List<AbstractTable> all = t.createChild(checkOnly(t), false);
-        final List<AbstractTable> only = t.createChild(checkOnly(t), true);
+        final List<TableInfo> all = t.createChild(checkOnly(t), false);
+        final List<TableInfo> only = t.createChild(checkOnly(t), true);
         Assert.assertEquals(all.size(), only.size());
         Assert.assertTrue("銀を動かす開き王手があること", 0 < all.size());
         for (int i = 0; i < all.size(); i++) {

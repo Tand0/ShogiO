@@ -3,7 +3,7 @@ package com.github.tand0.shogio.litert;
 import android.content.res.AssetManager;
 import android.util.Log;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.InputGen;
 import com.github.tand0.shogio.util.MoveLabel;
 import com.github.tand0.shogio.util.PolicyTenso;
@@ -33,7 +33,8 @@ import java.util.concurrent.RejectedExecutionException;
  * 1 局面ずつ推論するモデル (model.tflite) と、まとめて推論するモデル (model_batch.tflite) を持つ。
  * まとめて推論するモデルは空いた枠も計算するので、推論する局面が少ないときは 1 局面ずつのモデルを使う。
  * model_batch.tflite が無い場合や、2 つのモデルの結果が合わない場合は 1 局面ずつのモデルだけを使う。
- * 指し手の確率分布 (Policy) だけを出力するモデル (model_policy.tflite) もあれば使う。
+ * 勝率と指し手の確率分布 (Policy) を一緒に出力するモデル (model_policy.tflite) もあれば使う。
+ * 読む局面ごとに 2 つのモデルを動かすと、同じ計算 (モデルの下の部分) を 2 回することになるため。
  * 無い場合や使えない場合は hasPolicy() が false になり、探索は勝率だけで手を選ぶ。
  * </p>
  * <p>
@@ -66,7 +67,7 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
     /** まとめて推論するモデルのパス (無くても良い) */
     public static final String BATCH_MODEL_PATH = "model_batch.tflite";
 
-    /** Policy (指し手の確率分布) だけを出力するモデルのパス (無くても良い) */
+    /** 勝率と Policy (指し手の確率分布) を一緒に出力するモデルのパス (無くても良い) */
     public static final String POLICY_MODEL_PATH = "model_policy.tflite";
 
     /** GPU で計算する精度の標準値。FP16 は FP32 より速く、評価値の差は小さい */
@@ -239,10 +240,15 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         Runner runner = null;
         try {
             runner = new Runner(am, POLICY_MODEL_PATH, target, gpuPrecision);
-            final float[] output = runner.run(inputGen, List.of(new Table(null, 0)), List.of(0), 0, 1);
-            if ((output == null) || (output.length != runner.batchSize * MoveLabel.SIZE)
-                    || (policyRows.split(output, 1)[0] == null)) {
-                throw new IllegalStateException("出力が Policy の形ではありません");
+            // 勝率は、1 局面ずつのモデルと同じ結果になるか確かめる (違う学習結果を組み合わせていないか)
+            final List<Table> init = List.of(new Table(null, 0));
+            final PolicyRows.Row row = policyRows.split(runner.runAll(inputGen, init, List.of(0), 0, 1), 1, runner.batchSize)[0];
+            final float[] expected = this.single.run(inputGen, init, List.of(0), 0, 1);
+            if (row == null) {
+                throw new IllegalStateException("出力が勝率と Policy の形ではありません");
+            }
+            if ((expected == null) || (MODEL_MATCH_TOLERANCE < Math.abs(row.value() - expected[0]))) {
+                throw new IllegalStateException("勝率が " + MODEL_PATH + " と合いません");
             }
             this.policy = runner;
             this.policyAccelerator = target;
@@ -281,7 +287,7 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
             final List<Table> tables = new ArrayList<>();
             final Table init = new Table(null, 0);
             tables.add(init);
-            for (AbstractTable child : init.createChild()) {
+            for (TableInfo child : init.createChild()) {
                 if (runner.batchSize <= tables.size()) {
                     break;
                 }
@@ -443,8 +449,15 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         return true;
     }
 
-    /** Policy と勝率をまとめて推論する。Policy を求める局面の勝率は求めない (null にする)
-     * @param policyTables Policy を求める局面
+    /** Policy のモデルは、勝率も一緒に出力する */
+    @Override
+    public boolean isValueWithPolicy() {
+        return true;
+    }
+
+    /** Policy と勝率をまとめて推論する。Policy を求める局面の勝率も一緒に求める
+     * (Policy の推論に失敗した局面は、勝率だけのモデルで求める)
+     * @param policyTables Policy と勝率を求める局面
      * @param tables 勝率を求める局面
      * @return policyTables、tables の順に並べた結果 (推論に失敗した局面は、どちらも null)
      */
@@ -452,40 +465,56 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
     public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
         return onWorker(() -> {
             final List<Out> outs = new ArrayList<>(policyTables.size() + tables.size());
-            for (float[] row : runPolicyOnWorker(policyTables)) {
-                outs.add(new Out(null, row));
+            // Policy に失敗した局面と、勝率だけを頼まれた局面を、まとめて求める
+            final List<Table> rest = new ArrayList<>();
+            for (Out out : runPolicyOnWorker(policyTables)) {
+                outs.add(out);
+                if (out.policy() == null) {
+                    rest.add(policyTables.get(outs.size() - 1));
+                }
             }
-            for (Float value : runBatchOnWorker(tables)) {
+            final int failed = rest.size();
+            rest.addAll(tables);
+            final Float[] values = runBatchOnWorker(rest);
+            for (int i = 0, k = 0; k < failed; i++) {
+                if (outs.get(i).policy() == null) {
+                    outs.set(i, new Out(values[k++], null));
+                }
+            }
+            for (Float value : Arrays.asList(values).subList(failed, values.length)) {
                 outs.add(new Out(value, null));
             }
             return outs;
         }, Collections.nCopies(policyTables.size() + tables.size(), new Out(null, null)));
     }
 
-    /** Policy を求める (専用のスレッドで呼ぶ)。失敗が続いたら CPU に切り替え、CPU でも続いたら使うのをやめる
+    /** Policy と勝率を求める (専用のスレッドで呼ぶ)。失敗が続いたら CPU に切り替え、CPU でも続いたら使うのをやめる
      * @param tables 局面テーブルのリスト
-     * @return Policy (tables と同じ順番。失敗した局面は null)
+     * @return 勝率と Policy (tables と同じ順番。失敗した局面は、どちらも null)
      */
-    private List<float[]> runPolicyOnWorker(List<Table> tables) {
+    private List<Out> runPolicyOnWorker(List<Table> tables) {
         final List<Integer> indexList = new ArrayList<>(tables.size());
         for (int i = 0; i < tables.size(); i++) {
             indexList.add(i);
         }
-        final List<float[]> results = new ArrayList<>(tables.size());
+        final List<Out> results = new ArrayList<>(tables.size());
         while (results.size() < tables.size()) {
             final Runner runner = this.policy;
             if (runner == null) {
-                results.add(null);
+                results.add(new Out(null, null));
                 continue;
             }
             final int count = Math.min(runner.batchSize, tables.size() - results.size());
-            float[] output = null;
+            List<float[]> output = null;
             try {
-                output = runner.run(inputGen, tables, indexList, results.size(), count);
+                output = runner.runAll(inputGen, tables, indexList, results.size(), count);
             } catch (RuntimeException e) {
                 Log.w(TAG, POLICY_MODEL_PATH + " の推論に失敗しました: " + e.getMessage());
             }
-            results.addAll(Arrays.asList(policyRows.split(output, count)));
+            for (PolicyRows.Row row : policyRows.split(output, count, runner.batchSize)) {
+                results.add((row == null) ? new Out(null, null)
+                        : new Out(toSenteRate(tables.get(results.size()), row.value()), row.policy()));
+            }
             if (policyRows.isBroken()) {
                 replacePolicy();
             }
@@ -579,18 +608,25 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         for (int j = 0; j < count; j++) {
             final int index = missList.get(start + j);
             final Table table = tables.get(index);
-            float result = output[j];
-            if (Float.isNaN(result) || Float.isInfinite(result)) {
-                continue;  // 異常な出力は推論失敗扱い (null のまま、キャッシュもしない)
-            }
-            // モデルの出力は手番側の勝率なので、後手番は反転して先手勝率にする
-            result = (table.getSide() == 0)  ? result : 1.0f - result;
-            results[index] = result;
-            if (0 < cacheMaxSize) {
-                // 呼び出し元が局面テーブルを書き換えることがあるので、コピーをキーにする
-                cache.put(table.clone(), result);
+            if (Float.isFinite(output[j])) {  // 異常な出力は推論失敗扱い (null のまま、キャッシュもしない)
+                results[index] = toSenteRate(table, output[j]);
             }
         }
+    }
+
+    /** モデルの出力を先手勝率にして、キャッシュする
+     * @param table 推論した局面
+     * @param output モデルの出力 (手番側から見た勝率)
+     * @return 先手勝率
+     */
+    private float toSenteRate(Table table, float output) {
+        // モデルの出力は手番側の勝率なので、後手番は反転して先手勝率にする
+        final float result = (table.getSide() == 0) ? output : 1.0f - output;
+        if (0 < cacheMaxSize) {
+            // 呼び出し元が局面テーブルを書き換えることがあるので、コピーをキーにする
+            cache.put(table.clone(), result);
+        }
+        return result;
     }
 
     /** キャッシュする局面数の上限を設定する
@@ -778,10 +814,22 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
          * @param indexList 推論する局面の tables の添字のリスト
          * @param start indexList の中で推論を始める位置
          * @param count 推論する局面の数 (batchSize 以下)
-         * @return モデルの出力 (勝率のモデルは、先頭から count 個が各局面の手番側から見た勝率。
-         *         Policy のモデルは、局面ごとに MoveLabel.SIZE 個ずつ)。失敗した場合は null
+         * @return モデルの出力 (先頭から count 個が、各局面の手番側から見た勝率)。失敗した場合は null
          */
         float[] run(InputGen inputGen, List<Table> tables, List<Integer> indexList, int start, int count) {
+            final List<float[]> outputs = runAll(inputGen, tables, indexList, start, count);
+            return ((outputs != null) && (count <= outputs.getFirst().length)) ? outputs.getFirst() : null;
+        }
+
+        /** 局面テーブルを最大 batchSize 個まとめて推論し、全部の出力を返す
+         * @param inputGen 局面テーブルをインプットに変換するもの
+         * @param tables 局面テーブルのリスト
+         * @param indexList 推論する局面の tables の添字のリスト
+         * @param start indexList の中で推論を始める位置
+         * @param count 推論する局面の数 (batchSize 以下)
+         * @return モデルの出力 (モデルの出力の順)。失敗した場合は null
+         */
+        List<float[]> runAll(InputGen inputGen, List<Table> tables, List<Integer> indexList, int start, int count) {
             try {
                 //
                 // インプットとして書き込む
@@ -802,8 +850,11 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
                 compiledModel.run(inputTensors, outputTensors);
                 //
                 // 1次元の結果を得る
-                final float[] output = outputTensors.getFirst().readFloat();
-                return (count <= output.length) ? output : null;
+                final List<float[]> outputs = new ArrayList<>(outputTensors.size());
+                for (TensorBuffer buffer : outputTensors) {
+                    outputs.add(buffer.readFloat());
+                }
+                return outputs;
             } catch (LiteRtException e) {
                 Log.w(TAG, "推論に失敗しました: " + e.getMessage());
                 return null;

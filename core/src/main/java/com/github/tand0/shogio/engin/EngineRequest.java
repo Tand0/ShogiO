@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.MaxMoves;
 
 import java.util.List;
@@ -18,7 +18,7 @@ import java.util.List;
  */
 public record EngineRequest(SendListener forResult,
                             int turn,
-                            List<? extends AbstractTable> addTableList,
+                            List<? extends TableInfo> addTableList,
                             boolean display,
                             long targetTime,
                             long extendedTargetTime,
@@ -41,7 +41,7 @@ public record EngineRequest(SendListener forResult,
      * @param targetTime  ターゲット時間
      * @param extendedTargetTime 延長してよいターゲット時間
      */
-    public EngineRequest(SendListener forResult, int turn, List<? extends AbstractTable> addTableList,
+    public EngineRequest(SendListener forResult, int turn, List<? extends TableInfo> addTableList,
                          boolean display, long targetTime, long extendedTargetTime) {
         this(forResult, turn, addTableList, display, targetTime, extendedTargetTime, MaxMoves.NONE);
     }
@@ -55,7 +55,7 @@ public record EngineRequest(SendListener forResult,
      * @param display     表示モードの場合 true
      * @param targetTime  ターゲット時間
      */
-    public EngineRequest(SendListener forResult, int turn, List<? extends AbstractTable> addTableList,
+    public EngineRequest(SendListener forResult, int turn, List<? extends TableInfo> addTableList,
                          boolean display, long targetTime) {
         this(forResult, turn, addTableList, display, targetTime, targetTime);
     }

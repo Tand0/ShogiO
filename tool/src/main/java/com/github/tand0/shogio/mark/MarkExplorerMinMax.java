@@ -1,8 +1,8 @@
 package com.github.tand0.shogio.mark;
 
 import com.github.tand0.shogio.engin.EngineExplorerMinMax;
-import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TensoInterface;
 
@@ -17,7 +17,7 @@ public class MarkExplorerMinMax extends EngineExplorerMinMax {
     /** findTableDeferred() が呼ばれた回数 (= 合法手生成で作られた子局面の数) */
     public long childCount = 0;
 
-    /** findTableDeferred() に掛かった時間 (ナノ秒。工場の検索、clone、MinMaxEvalTable の作成) */
+    /** findTableDeferred() に掛かった時間 (ナノ秒。工場の検索、clone、EvalInfo の作成) */
     public long childNanos = 0;
 
     /** evaluatePending() が呼ばれた回数 (= 推論のバッチの数) */
@@ -30,7 +30,7 @@ public class MarkExplorerMinMax extends EngineExplorerMinMax {
      * @param tensoInterface TensorFlow のインタフェース (計測ではダミーを渡す)
      * @param topOpBadTeableSet ダメな手の局面テーブルのセット
      */
-    public MarkExplorerMinMax(TensoInterface tensoInterface, Set<AbstractTable> topOpBadTeableSet) {
+    public MarkExplorerMinMax(TensoInterface tensoInterface, Set<TableInfo> topOpBadTeableSet) {
         super(tensoInterface, topOpBadTeableSet);
     }
 
@@ -43,9 +43,9 @@ public class MarkExplorerMinMax extends EngineExplorerMinMax {
     }
 
     @Override
-    protected MinMaxEvalTable findTableDeferred(Table child, int nowLevel) {
+    protected EvalInfo findTableDeferred(Table child, int nowLevel) {
         final long start = System.nanoTime();
-        final MinMaxEvalTable result = super.findTableDeferred(child, nowLevel);
+        final EvalInfo result = super.findTableDeferred(child, nowLevel);
         childNanos += System.nanoTime() - start;
         childCount++;
         return result;

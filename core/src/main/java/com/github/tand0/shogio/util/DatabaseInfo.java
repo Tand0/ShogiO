@@ -6,7 +6,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.Locale;
 
 /** 勝ち負け 手テーブル */
-public class DatabaseTable extends AbstractTable implements Comparable<DatabaseTable> {
+public class DatabaseInfo extends TableInfo implements Comparable<DatabaseInfo> {
     /** getWinLosToRate(win, los) の値 (比べるたびに計算しないように、作るときに 1 回だけ求める) */
     private final float rate;
 
@@ -121,7 +121,7 @@ public class DatabaseTable extends AbstractTable implements Comparable<DatabaseT
      * @param win 先手勝数
      * @param los 先手負数
      */
-    public DatabaseTable(Table table, long win, long los) {
+    public DatabaseInfo(Table table, long win, long los) {
         super(table);
         this.win = win;
         this.los = los;
@@ -160,7 +160,7 @@ public class DatabaseTable extends AbstractTable implements Comparable<DatabaseT
      * @return 小さい場合は負、同じ場合は 0、大きい場合は正
      */
     @Override
-    public int compareTo(@NotNull DatabaseTable o) {
+    public int compareTo(@NotNull DatabaseInfo o) {
         if (super.equals(o)) {
             return 0; // 局面が同じなら同じになる
         }

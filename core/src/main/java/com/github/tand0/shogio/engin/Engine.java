@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.engin;
 
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -220,7 +220,7 @@ public abstract class Engine implements Runnable, SendListener {
     public final void fail(EngineRequest r) {
         //
         // displayするか否か設定する
-        List<AbstractTable> displayTable;
+        List<TableInfo> displayTable;
         int turn;
         if (r == null) {
             turn = -1;

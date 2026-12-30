@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.linux.TFLiteManagerLinux;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.InputGen;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
@@ -295,10 +295,10 @@ public class A005DBOverlook extends MyTimer {
         for (int i = 0; i < end.length; i++) {
             final Table table = new TableKey(rows.get(i).key()).createTable();
             parents.add(table);
-            final List<AbstractTable> children = table.createChild();
+            final List<TableInfo> children = table.createChild();
             // createChild() は、勝ちの局面では元の局面を 1 つだけ返す
             if ((children.size() != 1) || !table.equals(children.getFirst().table)) {
-                for (AbstractTable child : children) {
+                for (TableInfo child : children) {
                     all.add(child.table);
                 }
             }

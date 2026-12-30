@@ -1,11 +1,11 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.DatabaseInfo;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -25,7 +25,7 @@ public class EngineDatabase extends Engine {
     }
 
     /** ダメな手の局面テーブルのセット */
-    private final Set<AbstractTable> topOpBadTeableSet;
+    private final Set<TableInfo> topOpBadTeableSet;
 
     /** データベース */
     private final MainDatabase db;
@@ -34,7 +34,7 @@ public class EngineDatabase extends Engine {
      * @param db データベース
      * @param topOpBadTeableSet ダメな手の局面テーブルのセット
      */
-    public EngineDatabase(MainDatabase db, Set<AbstractTable> topOpBadTeableSet) {
+    public EngineDatabase(MainDatabase db, Set<TableInfo> topOpBadTeableSet) {
         super();
         this.db = db;
         this.topOpBadTeableSet = topOpBadTeableSet;
@@ -48,9 +48,9 @@ public class EngineDatabase extends Engine {
     @Override
     public void createNow(EngineRequest r) {
         Table nowTable = r.addTableList().getLast().table;
-        List<AbstractTable> nextAddTableList = nowTable.createChild();
+        List<TableInfo> nextAddTableList = nowTable.createChild();
         nextAddTableList.removeAll(this.topOpBadTeableSet); // ダメな手は外す
-        List<AbstractTable> displayAddTableList = (r.display()) ?  new ArrayList<>() : null;
+        List<TableInfo> displayAddTableList = (r.display()) ?  new ArrayList<>() : null;
         Table nextTable;
         float eval = 0.5f;
         int side = nowTable.getSide();
@@ -62,7 +62,7 @@ public class EngineDatabase extends Engine {
             // 勝ち数が 0 の手 (負けた対局でしか指されていない手) は選ばない。
             // 選べる手が無ければ指し手を返さず、ほかのエンジン (探索など) に任せる
             double best = 0;
-            for (AbstractTable addTable : nextAddTableList) {
+            for (TableInfo addTable : nextAddTableList) {
                 if (Repetition.judge(r.addTableList(), addTable.table) != Repetition.Result.NONE) {
                     continue;  // 千日手になる手は、探索に任せる (引き分けでよいかは評価値による)
                 }
@@ -82,19 +82,19 @@ public class EngineDatabase extends Engine {
                     if (r.display()) {
                         // 表示モードの時はこちら
                         displayAddTableList.add(
-                                new DatabaseTable(addTable.table, win, los));
+                                new DatabaseInfo(addTable.table, win, los));
                     }
                 }
             }
             if (r.display()) {
                 // 表示モードの時はこちら
                 displayAddTableList = displayAddTableList.stream()
-                        .map(x -> (DatabaseTable) x)
+                        .map(x -> (DatabaseInfo) x)
                         .sorted(Comparator.comparing(
                                 x -> Integer.MAX_VALUE - x.win - x.los))
                         .collect(Collectors.toList());
                 // 先頭に前局面を乗せる
-                displayAddTableList.addFirst(new AbstractTable(nowTable));
+                displayAddTableList.addFirst(new TableInfo(nowTable));
             }
         }
         this.setNow(new EngineResponse(

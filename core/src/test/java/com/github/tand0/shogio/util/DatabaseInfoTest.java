@@ -3,8 +3,8 @@ package com.github.tand0.shogio.util;
 import org.junit.Assert;
 import org.junit.Test;
 
-/** DatabaseTable のテスト */
-public class DatabaseTableTest {
+/** DatabaseInfo のテスト */
+public class DatabaseInfoTest {
     /** compareTo() のテスト */
     @Test
     public void compareToTest() {
@@ -16,10 +16,10 @@ public class DatabaseTableTest {
         Table table2 = new Table(table1,Table.changeTeStringToInt("+7776FU"));
         table2 = new Table(table2,Table.changeTeStringToInt("-3334FU"));
         //
-        DatabaseTable eT11 = new DatabaseTable(table1, late1Win, late1Los);
-        DatabaseTable eT12 = new DatabaseTable(table1, late2Win, late2Los);
-        DatabaseTable eT21 = new DatabaseTable(table2, late1Win, late1Los);
-        DatabaseTable eT22 = new DatabaseTable(table2, late2Win, late2Los);
+        DatabaseInfo eT11 = new DatabaseInfo(table1, late1Win, late1Los);
+        DatabaseInfo eT12 = new DatabaseInfo(table1, late2Win, late2Los);
+        DatabaseInfo eT21 = new DatabaseInfo(table2, late1Win, late1Los);
+        DatabaseInfo eT22 = new DatabaseInfo(table2, late2Win, late2Los);
         Assert.assertEquals(eT11, eT12); // 同じ値
         Assert.assertEquals(eT21, eT22); // 同じ値
         Assert.assertEquals(0  , eT11.compareTo(eT12)); // 同じ値
@@ -32,8 +32,8 @@ public class DatabaseTableTest {
     @Test
     public void displayTest() {
         Table table1 = new Table(null, 0);
-        AbstractTable evalTable =
-                new DatabaseTable(table1, 1, 9);
+        TableInfo evalTable =
+                new DatabaseInfo(table1, 1, 9);
         String string = evalTable.display(table1);
         Assert.assertNotNull(string);
         Assert.assertEquals("=======  12.26% w:1 l:9", string);
@@ -43,18 +43,18 @@ public class DatabaseTableTest {
     @Test
     public void getWinLosToRateWithTurnTest() {
         // データが無ければ 0.5
-        Assert.assertEquals(0.5f, DatabaseTable.getWinLosToRate(0, 0, 10), 0f);
+        Assert.assertEquals(0.5f, DatabaseInfo.getWinLosToRate(0, 0, 10), 0f);
         // 片方だけなら 0.0 / 1.0
-        Assert.assertEquals(0.0f, DatabaseTable.getWinLosToRate(0, 3, 10), 0f);
-        Assert.assertEquals(1.0f, DatabaseTable.getWinLosToRate(3, 0, 10), 0f);
+        Assert.assertEquals(0.0f, DatabaseInfo.getWinLosToRate(0, 3, 10), 0f);
+        Assert.assertEquals(1.0f, DatabaseInfo.getWinLosToRate(3, 0, 10), 0f);
         // 総手数 100 として計算する
         for (long turn : new long[]{0, 50, 99, 200}) {
-            Assert.assertEquals(DatabaseTable.getWinLosToRate(2, 1, turn, 100),
-                    DatabaseTable.getWinLosToRate(2, 1, turn), 0f);
+            Assert.assertEquals(DatabaseInfo.getWinLosToRate(2, 1, turn, 100),
+                    DatabaseInfo.getWinLosToRate(2, 1, turn), 0f);
         }
         // 終盤ほど平滑化が弱まり、実測の勝率に近づく
-        float early = DatabaseTable.getWinLosToRate(9, 1, 0);
-        float late = DatabaseTable.getWinLosToRate(9, 1, 99);
+        float early = DatabaseInfo.getWinLosToRate(9, 1, 0);
+        float late = DatabaseInfo.getWinLosToRate(9, 1, 99);
         Assert.assertTrue(early < late);
         Assert.assertTrue(late < 0.9f);
     }
@@ -63,16 +63,16 @@ public class DatabaseTableTest {
     @Test
     public void priorTest() {
         // 1 局だけ (先手勝ち: win=10, los=1) の序盤の局面
-        final float neutral = DatabaseTable.getWinLosToRate(10, 1, 0, 100);
-        final float sameAsNeutral = DatabaseTable.getWinLosToRate(10, 1, 0, 100, 0.5);
+        final float neutral = DatabaseInfo.getWinLosToRate(10, 1, 0, 100);
+        final float sameAsNeutral = DatabaseInfo.getWinLosToRate(10, 1, 0, 100, 0.5);
         Assert.assertEquals(neutral, sameAsNeutral, 1e-6f);
         // 先手が負けた対局でも、先手の駒得が大きければ 0.5 より上に寄る
-        final float lost = DatabaseTable.getWinLosToRate(1, 10, 0, 100, 0.5);
-        final float lostWithMaterial = DatabaseTable.getWinLosToRate(1, 10, 0, 100, 0.9);
+        final float lost = DatabaseInfo.getWinLosToRate(1, 10, 0, 100, 0.5);
+        final float lostWithMaterial = DatabaseInfo.getWinLosToRate(1, 10, 0, 100, 0.9);
         Assert.assertTrue(lost < lostWithMaterial);
         // 対局数が多いと、事前の勝率の影響は小さい
-        final float many = DatabaseTable.getWinLosToRate(1000, 10000, 0, 100, 0.9);
-        final float manyNeutral = DatabaseTable.getWinLosToRate(1000, 10000, 0, 100, 0.5);
+        final float many = DatabaseInfo.getWinLosToRate(1000, 10000, 0, 100, 0.9);
+        final float manyNeutral = DatabaseInfo.getWinLosToRate(1000, 10000, 0, 100, 0.5);
         Assert.assertEquals(manyNeutral, many, 0.001f);
     }
 
@@ -85,19 +85,19 @@ public class DatabaseTableTest {
     public void regressionTest() {
         final java.util.List<Table> tables = RegressionHelper.randomTables(10, 80);
         final java.util.Random r = new java.util.Random(11);
-        final java.util.List<DatabaseTable> list = new java.util.ArrayList<>();
+        final java.util.List<DatabaseInfo> list = new java.util.ArrayList<>();
         for (int i = 0; i < 600; i++) {
             final Table t = tables.get(r.nextInt(tables.size()));
-            list.add(new DatabaseTable(t, r.nextInt(4) * 10L, r.nextInt(4) * 10L));
+            list.add(new DatabaseInfo(t, r.nextInt(4) * 10L, r.nextInt(4) * 10L));
         }
         final String actual = RegressionHelper.digest(out -> {
             for (int i = 0; i < list.size(); i++) {
-                final DatabaseTable a = list.get(i);
-                out.writeFloat(DatabaseTable.getWinLosToRate(a.win, a.los));
-                out.writeFloat(DatabaseTable.getWinLosToRate(a.win, a.los, i % 100));
-                out.writeFloat(DatabaseTable.getWinLosToRate(a.win, a.los, i % 100, 1 + (i % 7)));
+                final DatabaseInfo a = list.get(i);
+                out.writeFloat(DatabaseInfo.getWinLosToRate(a.win, a.los));
+                out.writeFloat(DatabaseInfo.getWinLosToRate(a.win, a.los, i % 100));
+                out.writeFloat(DatabaseInfo.getWinLosToRate(a.win, a.los, i % 100, 1 + (i % 7)));
                 for (int j = 0; j < 40; j++) {
-                    final DatabaseTable b = list.get((i * 7 + j * 13) % list.size());
+                    final DatabaseInfo b = list.get((i * 7 + j * 13) % list.size());
                     out.writeInt(a.compareTo(b));
                     out.writeBoolean(a.equals(b));
                 }

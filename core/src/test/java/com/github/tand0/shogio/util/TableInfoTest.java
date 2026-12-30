@@ -8,13 +8,13 @@ import java.util.List;
 import java.util.Map;
 
 /** TeTable の Test */
-public class AbstractTableTest {
+public class TableInfoTest {
 
     /** display：LOS の場合は ------- が返る **/
     @Test
     public void displayLosTest() {
         Table table = new Table(null, 0);
-        AbstractTable tt = new AbstractTable(table);
+        TableInfo tt = new TableInfo(table);
         //
         Assert.assertEquals(Table.WIN_STRING, tt.display(table));
     }
@@ -23,7 +23,7 @@ public class AbstractTableTest {
     @Test
     public void displayNormalTest() {
         Table table = new Table(null, 0);
-        AbstractTable tt = new AbstractTable(table);
+        TableInfo tt = new TableInfo(table);
         //
         Assert.assertNotNull(tt.display(table));
     }
@@ -34,8 +34,8 @@ public class AbstractTableTest {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(null, 0);
 
-        AbstractTable a = new AbstractTable(t1);
-        AbstractTable b = new AbstractTable(t2);
+        TableInfo a = new TableInfo(t1);
+        TableInfo b = new TableInfo(t2);
         Assert.assertEquals(a, b);
     }
 
@@ -45,7 +45,7 @@ public class AbstractTableTest {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(null, 0);
 
-        AbstractTable a = new AbstractTable(t1);
+        TableInfo a = new TableInfo(t1);
 
         Assert.assertEquals(a.table, t2);
     }
@@ -56,8 +56,8 @@ public class AbstractTableTest {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(t1, Table.changeTeStringToInt("+7776FU"));
         //
-        AbstractTable a = new AbstractTable(t1);
-        AbstractTable b = new AbstractTable(t2);
+        TableInfo a = new TableInfo(t1);
+        TableInfo b = new TableInfo(t2);
 
         Assert.assertNotEquals(a, b);
     }
@@ -66,7 +66,7 @@ public class AbstractTableTest {
     @Test
     public void equalsInvalidTest() {
         Table t1 = new Table(null, 0);
-        AbstractTable a = new AbstractTable(t1);
+        TableInfo a = new TableInfo(t1);
 
         Assert.assertNotEquals(null, a);
     }
@@ -77,15 +77,15 @@ public class AbstractTableTest {
     @Test
     public void hashEqualsTest() {
         Table table = new Table(null, 0);
-        List<AbstractTable> tableList1 = table.createChild();
-        List<AbstractTable> tableList2 = table.createChild();
-        Map<AbstractTable,PnDnTable> factory = new HashMap<>();
-        for (AbstractTable addTable : tableList1) {
-            PnDnTable pnDn = new PnDnTable(addTable.table, 1);
+        List<TableInfo> tableList1 = table.createChild();
+        List<TableInfo> tableList2 = table.createChild();
+        Map<TableInfo,PnDnInfo> factory = new HashMap<>();
+        for (TableInfo addTable : tableList1) {
+            PnDnInfo pnDn = new PnDnInfo(addTable.table, 1);
             factory.put(pnDn, pnDn);
         }
-        for (AbstractTable addTable : tableList2) {
-            PnDnTable pnDnTable = factory.get(addTable);
+        for (TableInfo addTable : tableList2) {
+            PnDnInfo pnDnTable = factory.get(addTable);
             Assert.assertNotNull(pnDnTable);
         }
     }

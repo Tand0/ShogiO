@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 
 import java.util.ArrayList;
@@ -56,7 +56,7 @@ final class Repetition {
      * @param next 指した後の局面
      * @return 判定の結果
      */
-    static Result judge(List<? extends AbstractTable> history, Table next) {
+    static Result judge(List<? extends TableInfo> history, Table next) {
         final List<Table> line = tables(history);
         line.add(next);
         return judge(line);
@@ -66,9 +66,9 @@ final class Repetition {
      * @param history 対局の始めから今までの局面
      * @return 局面 (書き換えてよい)
      */
-    static List<Table> tables(List<? extends AbstractTable> history) {
+    static List<Table> tables(List<? extends TableInfo> history) {
         final List<Table> list = new ArrayList<>(history.size() + 1);
-        for (AbstractTable x : history) {
+        for (TableInfo x : history) {
             list.add(x.table);
         }
         return list;

@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 
@@ -35,7 +35,7 @@ public final class HandMoves {
      */
     public static Set<String> legal(Table table) {
         final Set<String> moves = new LinkedHashSet<>();
-        for (AbstractTable child : table.createChildWithoutDeclare()) {
+        for (TableInfo child : table.createChildWithoutDeclare()) {
             final String move = Table.changeTeIntToString(table.getNewTe(child.table));
             moves.add(move);
             if (!isPromotion(table, move)) {

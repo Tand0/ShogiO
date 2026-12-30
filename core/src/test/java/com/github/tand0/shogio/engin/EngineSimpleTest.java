@@ -8,9 +8,9 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.MainDatabase;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
@@ -51,13 +51,13 @@ public class EngineSimpleTest {
     @Test
     public void randomInitTest() {
         Table init = EngineTestUtil.initTable();
-        List<AbstractTable> children = init.createChild();
+        List<TableInfo> children = init.createChild();
         EngineRandom e = new EngineRandom();
         for (int i = 0; i < 20; i++) {
             EngineResponse res = EngineTestUtil.think(e, EngineTestUtil.request(init, 0, false));
             assertSame(init, res.oldTable());
             assertNotNull(res.newTable());
-            assertTrue("合法手から選ばれる", children.contains(new AbstractTable(res.newTable())));
+            assertTrue("合法手から選ばれる", children.contains(new TableInfo(res.newTable())));
             assertNull(res.displayList());
             assertNotEquals(TableDefine.LOS, res.te());
         }
@@ -91,7 +91,7 @@ public class EngineSimpleTest {
                 new EngineEval(EngineTestUtil.HASH_TENSO, new HashSet<>()),
                 EngineTestUtil.request(init, 0, true));
         float max = -1;
-        for (AbstractTable c : init.createChild()) {
+        for (TableInfo c : init.createChild()) {
             max = Math.max(max, EngineTestUtil.HASH_TENSO.runCompiledModel(c.table));
         }
         assertEquals("先手は評価値最大の手を選ぶ", max, res.eval(), 0f);
@@ -100,10 +100,10 @@ public class EngineSimpleTest {
         assertEquals(31, res.displayList().size());
         assertEquals(init, res.displayList().getFirst().table);
         assertSame("現局面は評価していないので、評価値を付けない",
-                AbstractTable.class, res.displayList().getFirst().getClass());
+                TableInfo.class, res.displayList().getFirst().getClass());
         for (int i = 2; i < res.displayList().size(); i++) {
-            float a = ((MinMaxEvalTable) res.displayList().get(i - 1)).eval;
-            float b = ((MinMaxEvalTable) res.displayList().get(i)).eval;
+            float a = ((EvalInfo) res.displayList().get(i - 1)).eval;
+            float b = ((EvalInfo) res.displayList().get(i)).eval;
             assertTrue("降順", a >= b);
         }
     }
@@ -127,7 +127,7 @@ public class EngineSimpleTest {
                 new EngineEval(EngineTestUtil.HASH_TENSO, new HashSet<>()),
                 EngineTestUtil.request(t, 1, false));
         float min = 2;
-        for (AbstractTable c : t.createChild()) {
+        for (TableInfo c : t.createChild()) {
             min = Math.min(min, EngineTestUtil.HASH_TENSO.runCompiledModel(c.table));
         }
         assertEquals("後手は評価値最小の手を選ぶ", min, res.eval(), 0f);
@@ -141,8 +141,8 @@ public class EngineSimpleTest {
         Table best = EngineTestUtil.think(
                 new EngineEval(EngineTestUtil.HASH_TENSO, new HashSet<>()),
                 EngineTestUtil.request(init, 0, false)).newTable();
-        Set<AbstractTable> bad = new HashSet<>();
-        bad.add(new AbstractTable(best));
+        Set<TableInfo> bad = new HashSet<>();
+        bad.add(new TableInfo(best));
         EngineResponse res = EngineTestUtil.think(
                 new EngineEval(EngineTestUtil.HASH_TENSO, bad),
                 EngineTestUtil.request(init, 0, true));
@@ -156,8 +156,8 @@ public class EngineSimpleTest {
         Table best = EngineTestUtil.think(
                 new EngineEval(EngineTestUtil.HASH_TENSO, new HashSet<>()),
                 EngineTestUtil.request(init, 0, false)).newTable();
-        Set<AbstractTable> bad = new HashSet<>();
-        bad.add(new AbstractTable(best));
+        Set<TableInfo> bad = new HashSet<>();
+        bad.add(new TableInfo(best));
         // 推論した局面を記録する
         List<Table> evaluated = new ArrayList<>();
         EngineResponse res = EngineTestUtil.think(
@@ -200,9 +200,9 @@ public class EngineSimpleTest {
      * @param list 棋譜
      * @return 手数
      */
-    private static List<Long> recordLevels(EngineRecordEval e, int turn, List<AbstractTable> list) {
+    private static List<Long> recordLevels(EngineRecordEval e, int turn, List<TableInfo> list) {
         e.createNow(new EngineRequest(EngineTestUtil.NOP_LISTENER, turn, list, true, 0));
-        return e.getNow().displayList().stream().map(x -> ((MinMaxEvalTable) x).nowLevel()).toList();
+        return e.getNow().displayList().stream().map(x -> ((EvalInfo) x).nowLevel()).toList();
     }
 
     @Test
@@ -214,15 +214,15 @@ public class EngineSimpleTest {
         e.createNow(new EngineRequest(EngineTestUtil.NOP_LISTENER, 0, new ArrayList<>(), true, 0));
         assertNull(e.getNow());
         //
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(EngineTestUtil.initTable()));
-        list.add(new AbstractTable(EngineTestUtil.play("+7776FU")));
-        list.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU")));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(EngineTestUtil.initTable()));
+        list.add(new TableInfo(EngineTestUtil.play("+7776FU")));
+        list.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU")));
         e.createNow(new EngineRequest(EngineTestUtil.NOP_LISTENER, 2, list, true, 0));
         EngineResponse res = e.getNow();
         assertEquals(3, res.displayList().size());
         for (int i = 0; i < 3; i++) {
-            MinMaxEvalTable m = (MinMaxEvalTable) res.displayList().get(i);
+            EvalInfo m = (EvalInfo) res.displayList().get(i);
             assertEquals(list.get(i).table, m.table);
             assertEquals(EngineTestUtil.HASH_TENSO.runCompiledModel(m.table), m.eval, 0f);
         }
@@ -266,8 +266,8 @@ public class EngineSimpleTest {
         assertEquals(b, res.displayList().get(2).table);
         //
         // 悪手に登録すると選ばれない
-        Set<AbstractTable> bad = new HashSet<>();
-        bad.add(new AbstractTable(b));
+        Set<TableInfo> bad = new HashSet<>();
+        bad.add(new TableInfo(b));
         res = EngineTestUtil.think(new EngineDatabase(db, bad), EngineTestUtil.request(init, 0, false));
         assertEquals(a, res.newTable());
         assertNull(res.displayList());

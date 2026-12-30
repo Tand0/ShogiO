@@ -3,24 +3,24 @@ package com.github.tand0.shogio.util;
 import org.junit.Assert;
 import org.junit.Test;
 
-/** PnDnTable の Test */
-public class PnDnTableTest {
+/** PnDnInfo の Test */
+public class PnDnInfoTest {
 
     /** equals() のテスト */
     @Test
     public void equalsTest() {
         Table t1 = new Table(null, 0);
         Table t2 = new Table(t1,Table.changeTeStringToInt("+7776FU"));
-        AbstractTable addTable1A = new AbstractTable(t1);
-        AbstractTable addTable1B = new AbstractTable(t1);
-        AbstractTable addTable2 = new AbstractTable(t2);
+        TableInfo addTable1A = new TableInfo(t1);
+        TableInfo addTable1B = new TableInfo(t1);
+        TableInfo addTable2 = new TableInfo(t2);
         //
         Assert.assertEquals(addTable1A, addTable1B);
         Assert.assertNotEquals(addTable1A, addTable2);
         //
-        PnDnTable p1a = new PnDnTable(addTable1A.table, 1);
-        PnDnTable p1b = new PnDnTable(addTable1B.table, 1);
-        PnDnTable p2 = new PnDnTable(addTable2.table, 1);
+        PnDnInfo p1a = new PnDnInfo(addTable1A.table, 1);
+        PnDnInfo p1b = new PnDnInfo(addTable1B.table, 1);
+        PnDnInfo p2 = new PnDnInfo(addTable2.table, 1);
         //
         Assert.assertEquals(p1a, p1b);
         Assert.assertNotEquals(p1a, p2);
@@ -54,56 +54,44 @@ public class PnDnTableTest {
     /** isNotExpand() / setExpand() のテスト */
     @Test
     public void expandTest() {
-        PnDnTable p = new PnDnTable(new Table(null, 0), 1);
+        PnDnInfo p = new PnDnInfo(new Table(null, 0), 1);
         Assert.assertTrue(p.isNotExpand());
         p.setExpand();
         Assert.assertFalse(p.isNotExpand());
         Assert.assertTrue(p.expandFlag);
     }
 
-    /** 指定した Pn, Dn の子局面リストを作る */
-    private static java.util.List<PnDnTable> children(int or, int[] pn, int[] dn) {
-        java.util.List<PnDnTable> list = new java.util.ArrayList<>();
+    /** 指定した Pn, Dn の子局面を作る */
+    private static PnDnInfo[] children(int or, int[] pn, int[] dn) {
+        final PnDnInfo[] list = new PnDnInfo[pn.length];
         for (int i = 0; i < pn.length; i++) {
-            PnDnTable p = new PnDnTable(new Table(null, 0), 1);
-            p.setPn(or, pn[i]);
-            p.setDn(or, dn[i]);
-            list.add(p);
+            list[i] = new PnDnInfo(new Table(null, 0), 1);
+            list[i].setPn(or, pn[i]);
+            list[i].setDn(or, dn[i]);
         }
         return list;
     }
 
-    /** setPnMin() のテスト */
+    /** setPnDn() のテスト (Pn は最小値、Dn は合計値) */
     @Test
-    public void setPnMinTest() {
+    public void setPnDnTest() {
+        final int max = Integer.MAX_VALUE;
         for (int or = 0; or < 2; or++) {
-            PnDnTable p = new PnDnTable(new Table(null, 0), 1);
-            p.setPnMin(children(or, new int[]{3, 1, 2}, new int[]{9, 9, 9}), or);
+            PnDnInfo p = new PnDnInfo(new Table(null, 0), 1);
+            p.setPnDn(children(or, new int[]{3, 1, 2}, new int[]{1, 2, 3}), or);
             Assert.assertEquals(1, p.getPn(or));
-            Assert.assertEquals(1, p.getDn(or)); // Dn は変わらない
-            // 0 があれば 0 (途中で打ち切り)
-            p.setPnMin(children(or, new int[]{3, 0, -1}, new int[]{9, 9, 9}), or);
-            Assert.assertEquals(0, p.getPn(or));
-            // 空なら MAX_VALUE
-            p.setPnMin(new java.util.ArrayList<>(), or);
-            Assert.assertEquals(Integer.MAX_VALUE, p.getPn(or));
-        }
-    }
-
-    /** setDnSum() のテスト */
-    @Test
-    public void setDnSumTest() {
-        for (int or = 0; or < 2; or++) {
-            PnDnTable p = new PnDnTable(new Table(null, 0), 1);
-            p.setDnSum(children(or, new int[]{9, 9, 9}, new int[]{1, 2, 3}), or);
             Assert.assertEquals(6, p.getDn(or));
-            Assert.assertEquals(1, p.getPn(or)); // Pn は変わらない
-            // MAX_VALUE があれば MAX_VALUE
-            p.setDnSum(children(or, new int[]{9, 9, 9},
-                    new int[]{1, Integer.MAX_VALUE, 3}), or);
-            Assert.assertEquals(Integer.MAX_VALUE, p.getDn(or));
-            // 空なら 0
-            p.setDnSum(new java.util.ArrayList<>(), or);
+            // 詰み (Pn が 0) の子局面があれば、Pn は 0、Dn は MAX_VALUE
+            p.setPnDn(children(or, new int[]{3, 0, 2}, new int[]{1, max, 3}), or);
+            Assert.assertEquals(0, p.getPn(or));
+            Assert.assertEquals(max, p.getDn(or));
+            // 決着済み (Dn が 0) の子局面は、結果に影響しない
+            p.setPnDn(children(or, new int[]{max, 4, max}, new int[]{0, 5, 0}), or);
+            Assert.assertEquals(4, p.getPn(or));
+            Assert.assertEquals(5, p.getDn(or));
+            // 空なら Pn は MAX_VALUE、Dn は 0
+            p.setPnDn(new PnDnInfo[0], or);
+            Assert.assertEquals(max, p.getPn(or));
             Assert.assertEquals(0, p.getDn(or));
         }
     }
@@ -119,19 +107,18 @@ public class PnDnTableTest {
         final Table t = new Table(null, 0);
         final String actual = RegressionHelper.digest(out -> {
             for (int n = 0; n < 2000; n++) {
-                final java.util.List<PnDnTable> list = new java.util.ArrayList<>();
+                final java.util.List<PnDnInfo> list = new java.util.ArrayList<>();
                 final int size = r.nextInt(6);
                 for (int i = 0; i < size; i++) {
-                    final PnDnTable c = new PnDnTable(t, r.nextInt(5));
+                    final PnDnInfo c = new PnDnInfo(t, r.nextInt(5));
                     final int pick = r.nextInt(10);
                     c.setPn(r.nextInt(2), (pick == 0) ? Integer.MAX_VALUE : r.nextInt(1000));
                     c.setDn(r.nextInt(2), (pick == 1) ? Integer.MAX_VALUE : r.nextInt(1000));
                     list.add(c);
                 }
                 final int or = r.nextInt(2);
-                final PnDnTable p = new PnDnTable(t, 1);
-                p.setPnMin(list, or);
-                p.setDnSum(list, or);
+                final PnDnInfo p = new PnDnInfo(t, 1);
+                p.setPnDn(list.toArray(new PnDnInfo[0]), or);
                 for (int s = 0; s < 2; s++) {
                     out.writeInt(p.getPn(s));
                     out.writeInt(p.getDn(s));

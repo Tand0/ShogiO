@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.mark;
 
 import com.github.tand0.shogio.engin.EngineRequest;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TensoInterface;
 
@@ -147,7 +147,7 @@ public class MoveGenBenchmark {
      */
     static void perft(Table t, int depth, long[] count) {
         count[1]++;
-        for (AbstractTable a : t.createChild()) {
+        for (TableInfo a : t.createChild()) {
             if ((depth <= 1) || a.table.equals(t)) { // 勝ちの場合は同じ局面が返るので展開しない
                 count[0]++;
             } else {
@@ -170,7 +170,7 @@ public class MoveGenBenchmark {
         final long start = System.nanoTime();
         for (Table t : positions) {
             final EngineRequest r = new EngineRequest(
-                    null, 0, List.of(new AbstractTable(t)), false, 0);
+                    null, 0, List.of(new TableInfo(t)), false, 0);
             engine.createNow(r);
         }
         final long nanos = System.nanoTime() - start;
@@ -225,7 +225,7 @@ public class MoveGenBenchmark {
     static Table randomPosition(Random rand, int moves) {
         Table t = new Table(null, 0);
         for (int i = 0; i < moves; i++) {
-            final List<AbstractTable> c = t.createChild();
+            final List<TableInfo> c = t.createChild();
             if (c.size() <= 1) {
                 return null;
             }

@@ -11,7 +11,7 @@ model の構造:
 
 app.model.kind で選んだ model の置き場 (model.keras のフォルダ) に、次のファイルを作る。
   - policy_saved_model   : 勝率と Policy の両方を出力する SavedModel (PC の対局用。TFLiteManagerLinux.playModelDir())
-  - model_policy.tflite  : Policy だけを出力する Android 用の model。app の assets にもコピーする
+  - model_policy.tflite  : 勝率と Policy の両方を出力する Android 用の model。app の assets にもコピーする
   - model_policy.keras   : 学習した Policy (最後に保存する。これが model.keras と学習データより新しければ、学習を飛ばす)
 
 実行方法 (CLAUDE.md を参照):
@@ -280,7 +280,10 @@ def save_play_model(lower: models.Model, head: models.Model, path: str, channel_
 
 
 def convert_policy(value_model: models.Model, head: models.Model, path: str, build_fn, channel_max: int) -> None:
-    """Android 用に、Policy だけを出力する tflite を作る (float32 の model に作り直してから変換する)。
+    """Android 用に、勝率と Policy を一緒に出力する tflite を作る (float32 の model に作り直してから変換する)。
+
+    勝率の model と分けると、下の部分の同じ計算を 2 回することになるので、1 つにまとめる。
+    2 つの出力の順番は決まっていないので、使う側は大きさで見分ける。
 
     Args:
         value_model: 勝率の model。
@@ -295,7 +298,7 @@ def convert_policy(value_model: models.Model, head: models.Model, path: str, bui
     try:
         lower32, head32 = build_policy(base.rebuild_with_policy(value_model, 'float32', shape, build_fn))
         head32.set_weights(head.get_weights())
-        full = models.Model(lower32.input, head32(lower32.output[1]))
+        full = models.Model(lower32.input, [lower32.output[0], head32(lower32.output[1])])
         base.convert_to_tflite(base.fixed_batch_model(full, shape, base.INFERENCE_BATCH_SIZE), path)
     finally:
         tf.keras.mixed_precision.set_global_policy(old)

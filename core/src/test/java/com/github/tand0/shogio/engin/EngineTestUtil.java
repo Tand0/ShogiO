@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.DatabaseInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TensoInterface;
@@ -78,7 +78,7 @@ final class EngineTestUtil {
         Random rand = new Random(seed);
         Table t = initTable();
         for (int i = 0; i < moves; i++) {
-            List<AbstractTable> c = t.createChild();
+            List<TableInfo> c = t.createChild();
             if (c.size() <= 1) {
                 break;
             }
@@ -99,7 +99,7 @@ final class EngineTestUtil {
      */
     static Table loadCsa(String dir, String name) throws IOException {
         File file = new File(new File(".").getAbsoluteFile(), "src/test/assets/" + dir + "/" + name);
-        List<DatabaseTable> eval = new ArrayList<>();
+        List<DatabaseInfo> eval = new ArrayList<>();
         try (FileInputStream fr = new FileInputStream(file)) {
             Assert.assertTrue(file.getName(), TableDefine.runFile(file.getAbsolutePath(), fr, eval, false, 0));
         }
@@ -115,8 +115,8 @@ final class EngineTestUtil {
      * @return リクエスト
      */
     static EngineRequest request(Table table, int turn, boolean display) {
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(table));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(table));
         return new EngineRequest(NOP_LISTENER, turn, list, display, 0);
     }
 

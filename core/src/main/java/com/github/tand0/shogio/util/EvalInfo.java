@@ -3,7 +3,7 @@ package com.github.tand0.shogio.util;
 import java.util.Locale;
 
 /** min/max用の評価データ */
-public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxEvalTable> {
+public class EvalInfo extends TableInfo implements Comparable<EvalInfo> {
     /** 評価値 (先手勝率)。探索中は探索結果で上書きされ、次の探索の並び替えに使う */
     public float eval;
 
@@ -14,7 +14,7 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
     public final long nowLevel;
 
     /** 子局面のキャッシュ (探索エンジンの高速化用。生成順のまま保持する) */
-    public MinMaxEvalTable[] childCache = null;
+    public EvalInfo[] childCache = null;
 
     /** 置換表: 値が無い */
     public static final byte TT_NONE = 0;
@@ -38,7 +38,7 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
     private float ttValue = 0f;
 
     /** 置換表: この局面で前に一番良かった手 (無ければ null)。次に読むとき最初に読む */
-    public MinMaxEvalTable ttBest = null;
+    public EvalInfo ttBest = null;
 
     /**
      * 置換表に読んだ値を入れる。読みを途中で打ち切った値は入れないこと
@@ -86,7 +86,7 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
      * @param eval 評価値 (先手勝率)
      * @param nowLevel 手数
      */
-    public MinMaxEvalTable(Table table, float eval, long nowLevel) {
+    public EvalInfo(Table table, float eval, long nowLevel) {
         super(table);
         this.eval = eval;
         this.staticEval = eval;
@@ -121,7 +121,7 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
     @Override
     public boolean equals(Object o) {
         // 評価値の比較を先にする (局面の比較より軽い。結果は前と同じ)
-        if ((o instanceof MinMaxEvalTable ett) && (Float.compare(ett.eval, this.eval) == 0)) {
+        if ((o instanceof EvalInfo ett) && (Float.compare(ett.eval, this.eval) == 0)) {
             return true;
         }
         return super.equals(o); // 局面が同じなら同じになる
@@ -132,7 +132,7 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
      * @return 小さい場合は負、同じ場合は 0、大きい場合は正
      */
     @Override
-    public int compareTo(MinMaxEvalTable o) {
+    public int compareTo(EvalInfo o) {
         // 評価値の比較を先にして、評価値が違うときだけ局面を比べる (結果は前と同じ)。
         // 評価値が同じ、または局面が同じなら 0
         final int c = Float.compare(o.eval, this.eval);

@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.util.MaxMoves;
-import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.DatabaseInfo;
 import com.github.tand0.shogio.util.InputGen;
 import com.github.tand0.shogio.util.Material;
 import com.github.tand0.shogio.util.PropertyDefine;
@@ -323,7 +323,7 @@ public class A006DBWrite extends DBBase {
      */
     public static float resultRate(Table table, long win, long los, long turn, long max) {
         final double prior = USE_MATERIAL_PRIOR ? Material.senteRate(table) : 0.5;
-        return DatabaseTable.getWinLosToRate(win, los, turn, max, prior);
+        return DatabaseInfo.getWinLosToRate(win, los, turn, max, prior);
     }
 
     /** 探索値を混ぜる割合 (序盤。進行度 0.0)。序盤ほど勝敗が当てにならないので、探索値を多くする */

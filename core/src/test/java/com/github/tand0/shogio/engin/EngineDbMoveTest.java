@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.DatabaseInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableKey;
 import org.junit.Test;
@@ -21,15 +21,15 @@ public class EngineDbMoveTest {
      * @param values 子局面の番号 → DB の値
      * @return 表示用リスト
      */
-    private static List<? extends AbstractTable> display(Map<Integer, long[]> values) {
+    private static List<? extends TableInfo> display(Map<Integer, long[]> values) {
         final Table root = new Table(null, 0);
-        final List<AbstractTable> children = root.createChild();
+        final List<TableInfo> children = root.createChild();
         final Map<String, long[]> db = new HashMap<>();
         values.forEach((i, v) ->
                 db.put(Arrays.toString(new TableKey(children.get(i).table).getKey()), v));
         final EngineDbMove engine = new EngineDbMove(key -> db.get(Arrays.toString(key)));
         engine.createNow(new EngineRequest(
-                x -> { }, 1, List.of(new AbstractTable(root)), true, Long.MAX_VALUE));
+                x -> { }, 1, List.of(new TableInfo(root)), true, Long.MAX_VALUE));
         assertNull(engine.getNow().newTable());  // 指し手は作らない
         return engine.getNow().displayList();
     }
@@ -40,7 +40,7 @@ public class EngineDbMoveTest {
         final Table sente = new Table(null, 0);
         final Table gote = sente.createChild().getFirst().table;
         for (Table root : List.of(sente, gote)) {
-            final List<AbstractTable> children = root.createChild();
+            final List<TableInfo> children = root.createChild();
             final Map<String, long[]> db = new HashMap<>();
             final long[][] values = {{200, 200}, {300, 100}, {100, 300}, {210, 190}};
             for (int i = 0; i < values.length; i++) {
@@ -48,11 +48,11 @@ public class EngineDbMoveTest {
             }
             final EngineDbMove engine = new EngineDbMove(key -> db.get(Arrays.toString(key)));
             engine.createNow(new EngineRequest(
-                    x -> { }, -1, List.of(new AbstractTable(root)), true, Long.MAX_VALUE));
+                    x -> { }, -1, List.of(new TableInfo(root)), true, Long.MAX_VALUE));
             final boolean first = root.getSide() == 0;
-            final DatabaseTable top = (DatabaseTable) engine.getNow().displayList().get(1);
+            final DatabaseInfo top = (DatabaseInfo) engine.getNow().displayList().get(1);
             assertEquals(children.get(first ? 1 : 2).table, top.table);
-            assertEquals(DatabaseTable.getWinLosToRate(top.win, top.los), engine.getNow().eval(), 0f);
+            assertEquals(DatabaseInfo.getWinLosToRate(top.win, top.los), engine.getNow().eval(), 0f);
             assertEquals(first, 0.5f < engine.getNow().eval());
         }
     }
@@ -61,8 +61,8 @@ public class EngineDbMoveTest {
     @Test
     public void partOfMovesTest() {
         final Table root = new Table(null, 0);
-        final List<AbstractTable> children = root.createChild();
-        final List<? extends AbstractTable> list =
+        final List<TableInfo> children = root.createChild();
+        final List<? extends TableInfo> list =
                 display(Map.of(0, new long[]{100, 300}, 3, new long[]{300, 100}));
         assertEquals(3, list.size());
         assertEquals(root, list.get(0).table);  // 先頭は今の局面

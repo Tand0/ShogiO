@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TensoInterface;
 
@@ -55,8 +55,8 @@ public class EnginePonderTest {
      * @return 先読みの要求
      */
     private static EnginePonder ponderRequest(Table root) {
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(root));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(root));
         return new EnginePonder(list, 2);
     }
 
@@ -176,8 +176,8 @@ public class EnginePonderTest {
         //
         BlockingQueue<Object> results = new LinkedBlockingQueue<>();
         Table reply = EngineTestUtil.play("+7776FU", "-3334FU");
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(reply));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(reply));
         long start = System.currentTimeMillis();
         e.send(new EngineRequest(results::put, 3, list, false, start + 1000));
         Object res = results.poll(10, TimeUnit.SECONDS);
@@ -199,8 +199,8 @@ public class EnginePonderTest {
         e.send(ponderRequest(ponderRoot()));
         Thread.sleep(300);
         // createNowExclusive() は、先読みをやめさせて、やめ終わるのを待ってから読む (結果は getNow() で取る)
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU")));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU")));
         long start = System.currentTimeMillis();
         e.createNowExclusive(new EngineRequest(r -> { }, 3, list, false, start + 1000));
         assertNotNull("先読みをやめずに結果が出ない", e.getNow());
@@ -214,7 +214,7 @@ public class EnginePonderTest {
         final RecordingEngine e = new RecordingEngine();
         start(e);
         e.createNowExclusive(new EngineRequest(r -> { }, 1,
-                List.of(new AbstractTable(ponderRoot())), false, 0));
+                List.of(new TableInfo(ponderRoot())), false, 0));
         e.send(ponderRequest(ponderRoot()));
         assertNotNull("先読みが飛ばされた", e.ponders.poll(5, TimeUnit.SECONDS));
     }

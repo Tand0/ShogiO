@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.DatabaseInfo;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -13,16 +13,16 @@ public class A006DBWriteProgressTest {
     public void progressIgnoresGameLengthTest() {
         final long turn = 40;
         // 60 手で終わった対局と 200 手で終わった対局で、同じ手数の局面の教師信号が同じ
-        float shortGame = DatabaseTable.getWinLosToRate(
+        float shortGame = DatabaseInfo.getWinLosToRate(
                 10, 1, turn, A006DBWrite.toProgressMax(60));
-        float longGame = DatabaseTable.getWinLosToRate(
+        float longGame = DatabaseInfo.getWinLosToRate(
                 10, 1, turn, A006DBWrite.toProgressMax(200));
         Assert.assertEquals(shortGame, longGame, 0f);
         //
         // 手数が進むほど平滑化が弱くなる (勝率が 0.5 から離れる)
-        float early = DatabaseTable.getWinLosToRate(
+        float early = DatabaseInfo.getWinLosToRate(
                 10, 1, 0, A006DBWrite.toProgressMax(100));
-        float late = DatabaseTable.getWinLosToRate(
+        float late = DatabaseInfo.getWinLosToRate(
                 10, 1, A006DBWrite.PROGRESS_FULL_TURN, A006DBWrite.toProgressMax(100));
         Assert.assertTrue(early + " < " + late, early < late);
     }
@@ -34,8 +34,8 @@ public class A006DBWriteProgressTest {
         Assert.assertEquals(0, A006DBWrite.toProgressMax(0));
         Assert.assertEquals(A006DBWrite.PROGRESS_FULL_TURN, A006DBWrite.toProgressMax(2));
         Assert.assertEquals(
-                DatabaseTable.getWinLosToRate(10, 1, 0, 1),
-                DatabaseTable.getWinLosToRate(10, 1, 0, A006DBWrite.toProgressMax(1)), 0f);
+                DatabaseInfo.getWinLosToRate(10, 1, 0, 1),
+                DatabaseInfo.getWinLosToRate(10, 1, 0, A006DBWrite.toProgressMax(1)), 0f);
     }
 
     /** 学習の重み */

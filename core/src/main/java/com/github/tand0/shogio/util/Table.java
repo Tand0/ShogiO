@@ -1049,11 +1049,11 @@ public class Table implements Comparable<Table> {
     /** 合法手のリストの取得
      * @return 合法手のリスト
      */
-    public List<AbstractTable> createChild() {
+    public List<TableInfo> createChild() {
         return this.createChild((table) ->
                 // TODO: table をそのまま渡した方がメモリ節約できそうだなぁ……
                 //       でもそうするとコードの修正量がすごい量になりそうだなぁ……
-            new AbstractTable(table.clone()) // cloneを使って変更されないようにコピーを取る
+            new TableInfo(table.clone()) // cloneを使って変更されないようにコピーを取る
         );
     }
 
@@ -1065,7 +1065,7 @@ public class Table implements Comparable<Table> {
      * @param <T> リストの要素の型
      * @return 合法手のリスト
      */
-    public  <T extends AbstractTable> List<T> createChild(Function1<Table, T> creator) {
+    public  <T extends TableInfo> List<T> createChild(Function1<Table, T> creator) {
         return createChild(creator, false);
     }
 
@@ -1080,7 +1080,7 @@ public class Table implements Comparable<Table> {
      * @param <T> リストの要素の型
      * @return 合法手のリスト
      */
-    public  <T extends AbstractTable> List<T> createChild(Function1<Table, T> creator, boolean onlyCheck) {
+    public  <T extends TableInfo> List<T> createChild(Function1<Table, T> creator, boolean onlyCheck) {
         return createChild(creator, onlyCheck, true);
     }
 
@@ -1088,8 +1088,8 @@ public class Table implements Comparable<Table> {
      * (createChild() は、入玉宣言できる局面では指し手を返さない)
      * @return 合法手のリスト
      */
-    public List<AbstractTable> createChildWithoutDeclare() {
-        return createChild(table -> new AbstractTable(table.clone()), false, false);
+    public List<TableInfo> createChildWithoutDeclare() {
+        return createChild(table -> new TableInfo(table.clone()), false, false);
     }
 
     /** 合法手のリストの取得
@@ -1099,7 +1099,7 @@ public class Table implements Comparable<Table> {
      * @param <T> リストの要素の型
      * @return 合法手のリスト
      */
-    private <T extends AbstractTable> List<T> createChild(
+    private <T extends TableInfo> List<T> createChild(
             Function1<Table, T> creator, boolean onlyCheck, boolean declare) {
         // [高速化] 合法手は数十～百数十手あるので、最初から大きめに取って配列の作り直しを避ける
         final List<T> list = new ArrayList<>(CHILD_CAPACITY);
@@ -1140,7 +1140,7 @@ public class Table implements Comparable<Table> {
      * @param undo 元の局面データ
      * @param <T> 子局面の型
      */
-    private <T extends AbstractTable> void emitChild(
+    private <T extends TableInfo> void emitChild(
             List<T> list, Function1<Table, T> creator, long[] undo) {
         final T createResult = creator.invoke(this);
         if (createResult != null) {  // 不要でなければ追加する (null をリストに入れない)
@@ -1159,7 +1159,7 @@ public class Table implements Comparable<Table> {
      * @param checkKing 王手だけを作るときの相手の玉の位置 (-1 なら省かない)
      * @param <T> 子局面の型
      */
-    private <T extends AbstractTable> void generateNormal(
+    private <T extends TableInfo> void generateNormal(
             int side, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator, int checkKing) {
         all.prepareMove(this, side);
         final long[] board = all.getNotEnemyBoard();
@@ -1183,7 +1183,7 @@ public class Table implements Comparable<Table> {
      * @param checkKing 王手だけを作るときの相手の玉の位置 (-1 なら省かない)
      * @param <T> 子局面の型
      */
-    private <T extends AbstractTable> void generateDrops(
+    private <T extends TableInfo> void generateDrops(
             int side, int pos, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator,
             int checkKing) {
         final int oldX = pos % B_MAX;
@@ -1234,7 +1234,7 @@ public class Table implements Comparable<Table> {
      * @param checkKing 王手だけを作るときの相手の玉の位置 (-1 なら省かない)
      * @param <T> 子局面の型
      */
-    private <T extends AbstractTable> void generateMoves(
+    private <T extends TableInfo> void generateMoves(
             int side, int pos, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator,
             int checkKing) {
         final int oldX = pos % B_MAX;
@@ -1304,7 +1304,7 @@ public class Table implements Comparable<Table> {
      * @param creator 子局面を作る関数
      * @param <T> 子局面の型
      */
-    private <T extends AbstractTable> void generateOute(
+    private <T extends TableInfo> void generateOute(
             int side, long[] undo, AllBitboard all, List<T> list, Function1<Table, T> creator) {
         final int ou = this.getMyOu(side);
         final int ouX = ou % B_MAX;

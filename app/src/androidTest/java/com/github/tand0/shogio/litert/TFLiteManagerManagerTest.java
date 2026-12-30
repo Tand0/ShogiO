@@ -7,7 +7,7 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.util.Log;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.MoveLabel;
 import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.Table;
@@ -62,7 +62,7 @@ public class TFLiteManagerManagerTest {
                     + " batch=" + manager.getBatchAccelerator() + " size=" + manager.getBatchSize());
             // まとめて推論するモデルを使うくらいの局面数にする (初期局面の子局面)
             final List<Table> tables = new ArrayList<>();
-            for (AbstractTable child : new Table(null, 0).createChild()) {
+            for (TableInfo child : new Table(null, 0).createChild()) {
                 tables.add(child.table);
             }
             final Float[][] results = new Float[1][];
@@ -216,12 +216,14 @@ public class TFLiteManagerManagerTest {
             int same = 0;
             for (int i = 0; i < tables.size(); i++) {
                 Assert.assertEquals(MoveLabel.SIZE, actual.get(i).policy().length);
+                Assert.assertEquals("勝率も一緒に求まる", cpu.runCompiledModel(tables.get(i)), actual.get(i).value(),
+                        TFLiteManager.MODEL_MATCH_TOLERANCE);
                 if (bestMove(tables.get(i), expected.get(i).policy()) == bestMove(tables.get(i), actual.get(i).policy())) {
                     same++;
                 }
             }
             for (int i = tables.size(); i < actual.size(); i++) {
-                Assert.assertNotNull("勝率も一緒に求まる", actual.get(i).value());
+                Assert.assertNotNull("勝率だけを頼んだ局面", actual.get(i).value());
             }
             for (TFLiteManager m : List.of(manager, cpu)) {
                 final long t0 = System.nanoTime();
@@ -245,7 +247,7 @@ public class TFLiteManagerManagerTest {
         final MoveLabel label = new MoveLabel(table);
         int best = 0;
         float max = Float.NEGATIVE_INFINITY;
-        for (AbstractTable child : table.createChild()) {
+        for (TableInfo child : table.createChild()) {
             final int te = table.getNewTe(child.table);
             final int index = label.toIndex(te);
             if ((0 <= index) && (max < policy[index])) {
@@ -279,9 +281,9 @@ public class TFLiteManagerManagerTest {
         List<Table> list = new ArrayList<>();
         Table init = new Table(null, 0);
         list.add(init);
-        for (AbstractTable a : init.createChild()) {
+        for (TableInfo a : init.createChild()) {
             list.add(a.table);
-            for (AbstractTable b : a.table.createChild()) {
+            for (TableInfo b : a.table.createChild()) {
                 list.add(b.table);
             }
         }

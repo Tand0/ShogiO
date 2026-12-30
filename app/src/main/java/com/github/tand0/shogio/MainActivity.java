@@ -52,7 +52,7 @@ import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.tabs.TabLayoutMediator;
 
@@ -382,13 +382,13 @@ public class MainActivity extends AppCompatActivity {
             case EngineStop ignored -> viewModel.setEngineRequest(null); // 削除
             case OldNewTable table -> viewModel.setOldNewTable(table);
             case Table ignore -> viewModel.appendLog("Got a Table!");
-            case AbstractTable ignore -> viewModel.appendLog("Got a AbstractTable!");
+            case TableInfo ignore -> viewModel.appendLog("Got a TableInfo!");
             case List<?> e -> viewModel.appendLog("Got a " + e.getClass().getName());
             case EngineKifuResponse res -> {
                 //
                 // 移し替える
-                List<AbstractTable> addTableList =
-                        res.displayList().stream().map(y->(AbstractTable)y).toList();
+                List<TableInfo> addTableList =
+                        res.displayList().stream().map(y->(TableInfo)y).toList();
                 //
                 // 対局の始め (1 局面だけ) も、前の対局の最後の局面が残らないように、開始局面を表示する
                 viewModel.showLastTable(addTableList);

@@ -6,11 +6,11 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import com.github.tand0.shogio.util.DatabaseTable;
-import com.github.tand0.shogio.util.PnDnTable;
+import com.github.tand0.shogio.util.DatabaseInfo;
+import com.github.tand0.shogio.util.PnDnInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -58,8 +58,8 @@ public class EnginePnDnTest {
     public void firstTest() {
         Table table = new Table(null, 0);
         //
-        List<AbstractTable> addTableList = new ArrayList<>();
-        addTableList.add(new AbstractTable(table));
+        List<TableInfo> addTableList = new ArrayList<>();
+        addTableList.add(new TableInfo(table));
         EngineRequest req = new EngineRequest(
                 null, -1, addTableList, false, 0);
         mate.fail(req);
@@ -72,7 +72,7 @@ public class EnginePnDnTest {
         String teString = "+4736FU"; // 一手進める
         table = new Table(table, Table.changeTeStringToInt(teString));
         addTableList.clear();
-        addTableList.add(new AbstractTable(table));
+        addTableList.add(new TableInfo(table));
         req = new EngineRequest(null, -1, addTableList, false, 0);
         mate.createNow(req);
         // 不詰めが取れる
@@ -134,7 +134,7 @@ public class EnginePnDnTest {
                 "P-",
                 "-",
                 "");
-        List<DatabaseTable> eval = new ArrayList<>();
+        List<DatabaseInfo> eval = new ArrayList<>();
         try (InputStream in = new ByteArrayInputStream(csa.getBytes(StandardCharsets.UTF_8))) {
             Assert.assertTrue(TableDefine.runFile("ponder.csa", in, eval, false, 0));
         }
@@ -150,8 +150,8 @@ public class EnginePnDnTest {
      * @return 応答
      */
     private static EngineResponse thinkWithoutTime(EnginePnDn e, Table table) {
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(table));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(table));
         EngineRequest req = new EngineRequest(null, -1, list, true, 0);
         e.targetTime(1);  // もう時間を過ぎている
         e.fail(req);
@@ -170,20 +170,20 @@ public class EnginePnDnTest {
         //
         // 先読みで、相手の応手の後の詰みを見つけておく
         EnginePnDn pondered = new EnginePnDn();
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(p.before()));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(p.before()));
         pondered.ponder(new EnginePonder(list, 1));
         EngineResponse res = thinkWithoutTime(pondered, p.mate());
         assertNotEquals(TableDefine.LOS, res.te());
         assertEquals((p.mate().getSide() == 0) ? 1.0f : 0.0f, res.eval(), 0f);
         // 表示の一覧は、元の局面と詰みの手の 2 件
         assertEquals(2, res.displayList().size());
-        assertTrue(res.displayList().getLast() instanceof PnDnTable);
+        assertTrue(res.displayList().getLast() instanceof PnDnInfo);
         //
         // 時間があるときに探索した手と同じ手を返す
         EnginePnDn normal = new EnginePnDn();
-        List<AbstractTable> list2 = new ArrayList<>();
-        list2.add(new AbstractTable(p.mate()));
+        List<TableInfo> list2 = new ArrayList<>();
+        list2.add(new TableInfo(p.mate()));
         EngineRequest req = new EngineRequest(null, -1, list2, false, 0);
         normal.fail(req);
         normal.createNow(req);
@@ -196,8 +196,8 @@ public class EnginePnDnTest {
         MatePosition p = matePosition();
         EnginePnDn e = new EnginePnDn();
         e.send(new EngineStop());  // 次の要求が来ている (スレッドは動かしていないのでキューに残る)
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(p.before()));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(p.before()));
         long start = System.currentTimeMillis();
         e.ponder(new EnginePonder(list, 1));
         assertTrue(System.currentTimeMillis() - start < 1000);
@@ -220,7 +220,7 @@ public class EnginePnDnTest {
         file = new File(file, "src/test/assets/mate_engine");
         file = new File(file, fileNameString);
         System.out.println(file.getAbsoluteFile());
-        List<DatabaseTable> eval = new ArrayList<>();
+        List<DatabaseInfo> eval = new ArrayList<>();
         //
         // データ構築
         try (FileInputStream fr = new FileInputStream(file)) {
@@ -232,8 +232,8 @@ public class EnginePnDnTest {
         Table table = eval.getLast().table;
         //
         // 学習
-        List<AbstractTable> tableList = new ArrayList<>();
-        tableList.add(new AbstractTable(table));
+        List<TableInfo> tableList = new ArrayList<>();
+        tableList.add(new TableInfo(table));
         EngineRequest req = new EngineRequest(
                 null, -1, tableList, true, 0);
         mate.fail(req); // まず失敗状態にする
@@ -248,8 +248,8 @@ public class EnginePnDnTest {
             // 表示の一覧は、元の局面 (先頭) と詰みの手 (最後) の 2 件
             Assert.assertEquals(2, mate.getNow().displayList().size());
             Assert.assertTrue(mate.getNow().displayList().getFirst().table.equalsTableOnly(table));
-            Assert.assertTrue(mate.getNow().displayList().getLast() instanceof PnDnTable);
-            PnDnTable pnDnTable = (PnDnTable) mate.getNow().displayList().getLast();
+            Assert.assertTrue(mate.getNow().displayList().getLast() instanceof PnDnInfo);
+            PnDnInfo pnDnTable = (PnDnInfo) mate.getNow().displayList().getLast();
             Assert.assertNotNull(pnDnTable);
             if (teWin) {
                 // mateで確認する

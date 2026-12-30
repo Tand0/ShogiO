@@ -120,7 +120,7 @@ cd ShogiO
 Android Studio で開いてビルドすることもできます。
 Android Gradle Plugin（`gradle/libs.versions.toml` の `agp`）は、使っている Android Studio が対応している版にしてください（alpha 版の AGP は、Canary 版の Android Studio でないと使えません）。
 
-定跡ファイル `app/src/main/assets/mytable_small.zip`（約 6.5MB）もリポジトリに入っているので、そのままビルドすれば定跡を使えます。定跡を作り直したいときは、`tool` の `A000All`（次の節）を動かし、`app.db.tmp` のフォルダにできた `mytable_small.zip` で上書きします。
+定跡ファイル `app/src/main/assets/mytable_small.zip`（約 5.3MB）もリポジトリに入っているので、そのままビルドすれば定跡を使えます。定跡を作り直したいときは、`tool` の `A000All`（次の節）を動かし、`app.db.tmp` のフォルダにできた `mytable_small.zip` で上書きします。
 
 ### モデルを学習する
 
@@ -178,7 +178,7 @@ Android Gradle Plugin（`gradle/libs.versions.toml` の `agp`）は、使って�
 
 1. [`A008PolicyWrite.java`](tool/src/main/java/com/github/tand0/shogio/tool/A008PolicyWrite.java) が、floodgate の棋譜からレート 2500 以上の側の指し手を選び、`bin_policy` フォルダに書き出します（1 局から 8 局面まで。`app.load.target` の zip と 7z を使います）。
 2. A009 が [`A004_create_policy.py`](tool/src/main/python/A004_create_policy.py) を動かします。今のモデルの勝率を出す部分は変えずに、Policy を出す部分だけを足して学習します。
-3. PC の対局用の `policy_saved_model` と、アプリ用の `model_policy.tflite` を作り、`model_policy.tflite` をアプリの assets にコピーします。
+3. PC の対局用の `policy_saved_model` と、アプリ用の `model_policy.tflite` を作り（どちらも、1 回の推論で勝率と Policy の両方を求めます）、`model_policy.tflite` をアプリの assets にコピーします。
 
 Policy は勝率のモデルごとに学習し直します。勝率のモデルより古い `policy_saved_model` は、PC の対局では使いません。`model_policy.tflite` が無いときや、端末で動かないときは、アプリは勝率だけで手を選びます。A004 の読み直しでは、Policy を使いません。
 
@@ -299,7 +299,7 @@ Android 端末（スマホやタブレット）の中だけで考える、将棋
 ### 他者の作成したデータ、ライブラリ
 
 - **学習に使う棋譜**：floodgate の公開棋譜と、自分のプログラムどうしの対局の棋譜。Policy の手本にするのは、floodgate の棋譜の指し手だけです
-- **対局で使う定跡**：上の棋譜と、[shogibench-books](https://github.com/saihyou/shogibench-books)（saihyou さん作、CC0 1.0）を集計して作ったもの。shogibench-books は、floodgate の棋譜から作られた互角の局面集です。30 手目までを使い、学習にも使います。
+- **対局で使う定跡**：上の棋譜と、[shogibench-books](https://github.com/saihyou/shogibench-books)（saihyou さん作、CC0 1.0）を集計して作ったもの。shogibench-books は、floodgate の棋譜から作られた互角の局面集です。30 手目までを使います。この局面集だけにある局面は、学習データに入れません（棋譜にも出てくる局面では、勝敗の集計に五分の局面として加わります）。
     - **選定理由**：CC0 で公開されていて、選手権の対局にも使えるためです（第7条）。floodgate の実戦から選ばれた互角の局面なので、序盤の指し手の幅を広げながら、どちらかに偏った形を避けられると考えました。
     - **改良点**：手順の一覧を、アプリが読める定跡の形式に変換しました。1 回しか出てこない珍しい手は外し、2 本以上の手順に出てくる手だけを使っています。評価値は使わず、五分の局面として加え、floodgate と自分のプログラムどうしの対局の勝敗と合わせて集計しています。
 - **ライブラリ**：LiteRT（端末での推論）、TensorFlow / Keras（学習）など

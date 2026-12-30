@@ -4,7 +4,7 @@ import com.github.tand0.shogio.tool.MyPropertiesAccess;
 import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.engin.EngineClock;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.AllBitboard;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
@@ -382,12 +382,12 @@ public final class CsaServer implements Closeable {
         } catch (RuntimeException e) {
             return null;
         }
-        final List<AbstractTable> children = now.createChild();
+        final List<TableInfo> children = now.createChild();
         if ((children.size() == 1) && key(children.getFirst().table).equals(key(now))) {
             return next;  // 入玉宣言できる局面では合法手を作らないので、確かめずに通す
         }
         final String key = key(next);
-        for (AbstractTable child : children) {
+        for (TableInfo child : children) {
             if (key(child.table).equals(key)) {
                 return next;
             }

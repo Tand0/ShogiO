@@ -2,7 +2,7 @@ package com.github.tand0.shogio.linux;
 
 import com.github.tand0.shogio.engin.EngineExplorerMinMax;
 import com.github.tand0.shogio.tool.A004DBSearch;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 
 import org.junit.AfterClass;
@@ -49,9 +49,9 @@ public class TFLiteManagerLinuxTest {
         List<Table> list = new ArrayList<>();
         Table init = new Table(null, 0);
         list.add(init);
-        for (AbstractTable a : init.createChild()) {
+        for (TableInfo a : init.createChild()) {
             list.add(a.table);
-            for (AbstractTable b : a.table.createChild()) {
+            for (TableInfo b : a.table.createChild()) {
                 list.add(b.table);
             }
         }

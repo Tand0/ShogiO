@@ -7,7 +7,7 @@ import com.github.tand0.shogio.engin.MessageDisplayResponse;
 import com.github.tand0.shogio.engin.MessageRequest;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.engin.StatusManager;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.MainDatabase;
 
 import java.io.IOException;
@@ -157,7 +157,7 @@ public class CsaMyAppBridge {
                 System.out.println(engineRequest);
             }
             case EngineStop ignored -> System.out.println("EngineStop");
-            case AbstractTable table -> {
+            case TableInfo table -> {
                 System.out.println("AbstractAddTable");
                 System.out.println(table);
             }

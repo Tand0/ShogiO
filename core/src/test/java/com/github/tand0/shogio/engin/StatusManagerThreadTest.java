@@ -5,7 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
 
@@ -173,7 +173,7 @@ public class StatusManagerThreadTest {
     /** GUI とエンジンに渡した棋譜は、その後に対局が進んでも変わらないこと */
     @Test
     public void copyListTest() {
-        final List<AbstractTable> list = new ArrayList<>(List.of(new AbstractTable(new Table(null, 0))));
+        final List<TableInfo> list = new ArrayList<>(List.of(new TableInfo(new Table(null, 0))));
         final EngineKifuResponse kifu = new EngineKifuResponse(list);
         final EngineRequest request = new EngineRequest(null, 1, list, false, 0);
         list.add(list.getFirst());
@@ -255,13 +255,13 @@ public class StatusManagerThreadTest {
     /** ダメな手の一覧は、読んでいる途中で追加されても壊れないこと */
     @Test
     public void badTableSetTest() {
-        final Set<AbstractTable> set = manager.topObBadTeTableSet();
+        final Set<TableInfo> set = manager.topObBadTeTableSet();
         final Table root = new Table(null, 0);
-        final List<AbstractTable> children = new ArrayList<>(root.createChild());
+        final List<TableInfo> children = new ArrayList<>(root.createChild());
         set.add(children.get(0));
         set.add(children.get(1));
         int read = 0;
-        for (AbstractTable ignored : set) {
+        for (TableInfo ignored : set) {
             set.add(children.get(2 + read));
             read++;
             if (10 < read) {
@@ -363,7 +363,7 @@ public class StatusManagerThreadTest {
     @Test
     public void engineErrorTest() throws Exception {
         final EngineRequest request =
-                new EngineRequest(gui::add, 1, List.of(new AbstractTable(new Table(null, 0))), false, 0);
+                new EngineRequest(gui::add, 1, List.of(new TableInfo(new Table(null, 0))), false, 0);
         final Engine engine = new Engine() {
             @Override
             public String getEngineId() {
@@ -407,7 +407,7 @@ public class StatusManagerThreadTest {
         final Table root = new Table(null, 0);
         final Field list = StatusManager.class.getDeclaredField("allTableList");
         list.setAccessible(true);
-        ((List<AbstractTable>) list.get(manager)).add(new AbstractTable(root));
+        ((List<TableInfo>) list.get(manager)).add(new TableInfo(root));
         final Field turn = StatusManager.class.getDeclaredField("engineTurn");
         turn.setAccessible(true);
         turn.setInt(manager, 1);  // この手番で考えさせている

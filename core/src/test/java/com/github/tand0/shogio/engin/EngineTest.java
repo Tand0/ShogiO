@@ -7,7 +7,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.TableDefine;
 
 import org.junit.Test;
@@ -92,8 +92,8 @@ public class EngineTest {
         th.start();
         try {
             // 時間指定なし
-            List<AbstractTable> list = new ArrayList<>();
-            list.add(new AbstractTable(EngineTestUtil.initTable()));
+            List<TableInfo> list = new ArrayList<>();
+            list.add(new TableInfo(EngineTestUtil.initTable()));
             e.send(new EngineRequest(result::put, 3, list, false, 0));
             Object o = result.poll(10, TimeUnit.SECONDS);
             assertTrue(o instanceof EngineResponse);

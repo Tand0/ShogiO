@@ -42,7 +42,7 @@ public class MoveLabelTest {
         for (Table t : TABLES) {
             final MoveLabel label = new MoveLabel(t);
             final Set<Integer> used = new HashSet<>();
-            for (AbstractTable c : t.createChild()) {
+            for (TableInfo c : t.createChild()) {
                 final int te = t.getNewTe(c.table);
                 if (te == TableDefine.WIN) {
                     assertEquals(-1, label.toIndex(te));
@@ -72,7 +72,7 @@ public class MoveLabelTest {
             final MoveLabel h = new MoveLabel(t.flippingHorizontal());
             final MoveLabel v = new MoveLabel(t.flippingVertical());
             final MoveLabel hv = new MoveLabel(t.flippingVertical().flippingHorizontal());
-            for (AbstractTable c : t.createChild()) {
+            for (TableInfo c : t.createChild()) {
                 final int te = t.getNewTe(c.table);
                 if (te == TableDefine.WIN) {
                     continue;
@@ -93,7 +93,7 @@ public class MoveLabelTest {
             final Table t = TABLES.get(i);
             gen.updateTable(t);
             final Table input = gen.get3DToTable();  // 必ず先手番
-            for (AbstractTable c : t.createChild()) {
+            for (TableInfo c : t.createChild()) {
                 final int te = t.getNewTe(c.table);
                 if (te == TableDefine.WIN) {
                     continue;

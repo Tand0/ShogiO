@@ -5,9 +5,9 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.EndTable;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.EndInfo;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
 
@@ -84,9 +84,9 @@ public class StatusManagerExplorerButtonTest {
         assertTrue(id + ": " + result, result instanceof MessageDisplayResponse);
         final var list = ((MessageDisplayResponse) result).teTableList();
         assertTrue("手が無い: " + id, 2 <= list.size());
-        assertTrue("評価値が無い: " + id, list.getLast() instanceof MinMaxEvalTable);
+        assertTrue("評価値が無い: " + id, list.getLast() instanceof EvalInfo);
         for (var x : list.subList(1, list.size())) {
-            assertEquals(id, turn, ((MinMaxEvalTable) x).nowLevel());
+            assertEquals(id, turn, ((EvalInfo) x).nowLevel());
         }
     }
 
@@ -96,7 +96,7 @@ public class StatusManagerExplorerButtonTest {
      * @return 一覧
      * @throws Exception 例外
      */
-    private List<? extends AbstractTable> show(String id, Table table) throws Exception {
+    private List<? extends TableInfo> show(String id, Table table) throws Exception {
         manager.send(new MessageManualRequest(new OldNewTable(null, table), id));
         while (true) {
             final Object x = gui.poll(30, TimeUnit.SECONDS);
@@ -121,7 +121,7 @@ public class StatusManagerExplorerButtonTest {
             assertEquals(id, mated, list.getFirst().table);
             assertEquals(id, (mated.getSide() == 0) ? "詰み（先手の負け）" : "詰み（後手の負け）",
                     list.getFirst().display(mated));
-            assertEquals(id, (mated.getSide() == 0) ? 0f : 1f, ((MinMaxEvalTable) list.getFirst()).eval, 0f);
+            assertEquals(id, (mated.getSide() == 0) ? 0f : 1f, ((EvalInfo) list.getFirst()).eval, 0f);
         }
     }
 
@@ -140,10 +140,10 @@ public class StatusManagerExplorerButtonTest {
     /** まだ指せる手がある局面は、終わった局面にならないこと。相手の玉を取れる局面は、手番の側の勝ちになること */
     @Test
     public void endTableTest() {
-        assertNull(EndTable.of(new Table(null, 0)));
+        assertNull(EndInfo.of(new Table(null, 0)));
         // 王手を受けずに別の手を指した局面 (次に玉を取れる)
         final Table table = EngineTestUtil.play("+7776FU", "-5142OU", "+8833UM", "-9394FU");
-        final EndTable end = EndTable.of(table);
+        final EndInfo end = EndInfo.of(table);
         assertNotNull(end);
         assertEquals("終局（先手の勝ち）", end.display(null));
         assertEquals(1f, end.eval, 0f);

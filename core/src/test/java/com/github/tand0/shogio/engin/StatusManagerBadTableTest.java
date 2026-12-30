@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.Table;
 
 import org.junit.Test;
@@ -35,25 +35,25 @@ public class StatusManagerBadTableTest {
      * @param evals MOVES の各局面の評価値 (指す前の局面を含め MOVES.length + 1 個)。OPENING の間は evals[0] のまま
      * @return 評価値付き棋譜
      */
-    private static List<AbstractTable> record(float... evals) {
+    private static List<TableInfo> record(float... evals) {
         assertEquals(MOVES.length + 1, evals.length);
-        List<AbstractTable> list = new ArrayList<>();
+        List<TableInfo> list = new ArrayList<>();
         Table t = EngineTestUtil.initTable();
-        list.add(new MinMaxEvalTable(t, evals[0], 0));
+        list.add(new EvalInfo(t, evals[0], 0));
         assertEquals(SKIP, OPENING.length);
         for (String move : OPENING) {
             t = new Table(t, Table.changeTeStringToInt(move));
-            list.add(new MinMaxEvalTable(t, evals[0], list.size()));
+            list.add(new EvalInfo(t, evals[0], list.size()));
         }
         for (int i = 0; i < MOVES.length; i++) {
             t = new Table(t, Table.changeTeStringToInt(MOVES[i]));
-            list.add(new MinMaxEvalTable(t, evals[i + 1], list.size()));
+            list.add(new EvalInfo(t, evals[i + 1], list.size()));
         }
         return list;
     }
 
     /** 負けの原因になった手を指した直後の局面 (無ければ null) */
-    private static AbstractTable getBadTable(List<AbstractTable> list, int losSide) {
+    private static TableInfo getBadTable(List<TableInfo> list, int losSide) {
         StatusManager.BadMove bad = StatusManager.getBadMove(list, losSide);
         if (bad == null) {
             return null;
@@ -66,16 +66,16 @@ public class StatusManagerBadTableTest {
     @Test
     public void senteLosesTest() {
         //                                   初期  ▲    △    ▲    △    ▲    △
-        List<AbstractTable> list = record(0.5f, 0.5f, 0.5f, 0.2f, 0.3f, 0.25f, 0.2f);
-        AbstractTable bad = getBadTable(list, 0);
+        List<TableInfo> list = record(0.5f, 0.5f, 0.5f, 0.2f, 0.3f, 0.25f, 0.2f);
+        TableInfo bad = getBadTable(list, 0);
         assertSame(list.get(SKIP + 3), bad); // ▲2六歩 (指す前 0.5 → 相手が応じた後 0.3)
     }
 
     /** 後手負け: 後手の手で先手勝率が最も上がった手を選ぶ */
     @Test
     public void goteLosesTest() {
-        List<AbstractTable> list = record(0.5f, 0.5f, 0.6f, 0.6f, 0.9f, 0.9f, 0.95f);
-        AbstractTable bad = getBadTable(list, 1);
+        List<TableInfo> list = record(0.5f, 0.5f, 0.6f, 0.6f, 0.9f, 0.9f, 0.95f);
+        TableInfo bad = getBadTable(list, 1);
         assertSame(list.get(SKIP + 4), bad); // △8四歩 (0.6 → 0.9)
     }
 
@@ -83,17 +83,17 @@ public class StatusManagerBadTableTest {
     @Test
     public void dropAfterReplyTest() {
         // 先手負け。▲7六歩 (1 手目) の直後は変わらず、△3四歩 (2 手目) で先手勝率が大きく下がる
-        List<AbstractTable> list = record(0.5f, 0.5f, 0.1f, 0.1f, 0.1f, 0.0f, 0.0f);
-        AbstractTable bad = getBadTable(list, 0);
+        List<TableInfo> list = record(0.5f, 0.5f, 0.1f, 0.1f, 0.1f, 0.0f, 0.0f);
+        TableInfo bad = getBadTable(list, 0);
         assertSame(list.get(SKIP + 1), bad); // ▲7六歩 (0.5 → 0.1)
     }
 
     /** 序盤の BAD_MOVE_SKIP_TURNS 手までは、評価が大きく下がっても悪手にしない */
     @Test
     public void ignoreOpeningTest() {
-        List<AbstractTable> list = record(0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f);
+        List<TableInfo> list = record(0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f);
         for (int i = 0; i < SKIP - 1; i++) { // 9 手目 (先手) で 0.7 → 0.2 に下がる
-            list.set(i, new MinMaxEvalTable(list.get(i).table, 0.7f, i));
+            list.set(i, new EvalInfo(list.get(i).table, 0.7f, i));
         }
         assertNull(getBadTable(list, 0));
         // 11 手目 (先手) で下がったなら悪手
@@ -104,7 +104,7 @@ public class StatusManagerBadTableTest {
     /** 手番側を高く見る偏りだけで評価が上下しても、悪手にしない */
     @Test
     public void ignoreSideToMoveBiasTest() {
-        List<AbstractTable> list = record(0.65f, 0.35f, 0.65f, 0.35f, 0.65f, 0.35f, 0.65f);
+        List<TableInfo> list = record(0.65f, 0.35f, 0.65f, 0.35f, 0.65f, 0.35f, 0.65f);
         assertNull(getBadTable(list, 0));
         assertNull(getBadTable(list, 1));
     }
@@ -113,7 +113,7 @@ public class StatusManagerBadTableTest {
     @Test
     public void ignoreLastMoveWithoutReplyTest() {
         // 後手の最後の手 (6 手目) で先手勝率が大きく上がるが、その後の局面が無い
-        List<AbstractTable> list = record(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f);
+        List<TableInfo> list = record(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f);
         assertNull(getBadTable(list, 1));
     }
 
@@ -121,7 +121,7 @@ public class StatusManagerBadTableTest {
     @Test
     public void belowThresholdTest() {
         float d = StatusManager.BAD_MOVE_THRESHOLD / 4;
-        List<AbstractTable> list = record(0.5f, 0.5f - d, 0.5f - d, 0.5f - 2 * d,
+        List<TableInfo> list = record(0.5f, 0.5f - d, 0.5f - d, 0.5f - 2 * d,
                 0.5f - 2 * d, 0.5f - 3 * d, 0.5f - 3 * d);
         assertNull(getBadTable(list, 0));
     }
@@ -129,7 +129,7 @@ public class StatusManagerBadTableTest {
     /** 負けが決まった後の手は、低下量が大きくても選ばず、その前の原因になった手を選ぶ */
     @Test
     public void ignoreAfterLostTest() {
-        List<AbstractTable> list = record(0.5f, 0.5f, 0.3f, 0.3f, 0.3f, 0.0f, 0.0f);
+        List<TableInfo> list = record(0.5f, 0.5f, 0.3f, 0.3f, 0.3f, 0.0f, 0.0f);
         assertSame(list.get(SKIP + 1), getBadTable(list, 0)); // ▲7六歩 (0.5 → 0.3)。▲2五歩 (0.3 → 0.0) ではない
         // 初めから負けているなら、悪手は無い
         assertNull(getBadTable(record(0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.0f, 0.0f), 0));
@@ -142,18 +142,18 @@ public class StatusManagerBadTableTest {
     @Test
     public void ignoreTemporaryDropTest() {
         // ▲7六歩で 0.6 → 0.4 に下がるが 0.6 に戻る。▲2五歩で 0.6 → 0.35 に下がる
-        List<AbstractTable> list = record(0.6f, 0.6f, 0.4f, 0.4f, 0.6f, 0.6f, 0.35f);
+        List<TableInfo> list = record(0.6f, 0.6f, 0.4f, 0.4f, 0.6f, 0.6f, 0.35f);
         assertSame(list.get(SKIP + 5), getBadTable(list, 0));
     }
 
-    /** MinMaxEvalTable 以外や空リストは null */
+    /** EvalInfo 以外や空リストは null */
     @Test
     public void emptyOrOtherTypeTest() {
         assertNull(getBadTable(new ArrayList<>(), 0));
-        List<AbstractTable> list = new ArrayList<>();
+        List<TableInfo> list = new ArrayList<>();
         Table t = EngineTestUtil.initTable();
-        list.add(new AbstractTable(t));
-        list.add(new AbstractTable(new Table(t, Table.changeTeStringToInt(MOVES[0]))));
+        list.add(new TableInfo(t));
+        list.add(new TableInfo(new Table(t, Table.changeTeStringToInt(MOVES[0]))));
         assertNull(getBadTable(list, 0));
     }
 
@@ -163,7 +163,7 @@ public class StatusManagerBadTableTest {
         StatusManager manager = new StatusManager();
         List<Object> gui = new ArrayList<>();
         manager.forGUI(gui::add);
-        List<AbstractTable> list = record(0.5f, 0.5f, 0.6f, 0.6f, 0.9f, 0.9f, 0.95f);
+        List<TableInfo> list = record(0.5f, 0.5f, 0.6f, 0.6f, 0.9f, 0.9f, 0.95f);
         //
         manager.registerBadTable(list, 1); // △8四歩 (0.6 → 0.9)
         assertEquals(1, manager.topObBadTeTableSet().size());

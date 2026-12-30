@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 
@@ -56,7 +56,7 @@ public class StatusManagerProtocolTest {
     }
 
     /** @return 開始局面からの局面のリスト */
-    private List<AbstractTable> allTableList() {
+    private List<TableInfo> allTableList() {
         return field("allTableList");
     }
 

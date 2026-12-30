@@ -223,7 +223,7 @@ public class TableKeyTest {
 			Table t = new Table(null, 0);
 			list.add(t);
 			for (int ply = 0; ply < 160; ply++) {
-				java.util.List<AbstractTable> ch = t.createChild();
+				java.util.List<TableInfo> ch = t.createChild();
 				if (ch.isEmpty() || ch.getFirst().table.equals(t)) {
 					break; // 詰み、または勝ち (玉を取れる・入玉宣言)
 				}

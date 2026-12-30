@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.engin;
 
 import com.github.tand0.shogio.util.Table;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.util.List;
 import java.util.Random;
@@ -29,7 +29,7 @@ public class EngineRandom extends Engine {
     public void createNow(EngineRequest r) {
         Table nowTable = r.addTableList().getLast().table;
         // 合法手の取得
-        List<AbstractTable> nextAddTableList = nowTable.createChild();
+        List<TableInfo> nextAddTableList = nowTable.createChild();
         Table nextTable;
         if (nextAddTableList.isEmpty()) {
             nextTable = null; // 移動できない⇒投了する
@@ -37,7 +37,7 @@ public class EngineRandom extends Engine {
             // 合法手の中からランダムな手を得る
             Random rand = new Random();
             int index = rand.nextInt(nextAddTableList.size());
-            AbstractTable randomElement = nextAddTableList.get(index);
+            TableInfo randomElement = nextAddTableList.get(index);
             //
             nextTable = randomElement.table;
         }
@@ -45,7 +45,7 @@ public class EngineRandom extends Engine {
             nextAddTableList = null;
         } else {
             // もとに戻す手を先頭の乗せておく
-            nextAddTableList.addFirst(new AbstractTable(nowTable));
+            nextAddTableList.addFirst(new TableInfo(nowTable));
         }
         float eval = 0.5f;
         this.setNow(new EngineResponse(

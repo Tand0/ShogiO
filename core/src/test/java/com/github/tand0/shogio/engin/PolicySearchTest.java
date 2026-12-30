@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.MoveLabel;
 import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.Table;
@@ -23,7 +23,7 @@ public class PolicySearchTest {
         final MoveLabel label = new MoveLabel(table);
         final float[] policy = new float[81 * 27];
         int best = -1;
-        for (AbstractTable c : table.createChild()) {
+        for (TableInfo c : table.createChild()) {
             if (table.getNewTe(c.table) == Table.changeTeStringToInt("+2726FU")) {
                 best = list.size();
             }
@@ -49,13 +49,23 @@ public class PolicySearchTest {
     private static final class FakeTenso implements PolicyTenso {
         /** true: Policy を先に求める */
         private final boolean first;
+        /** true: Policy を頼んだ局面の勝率も返す */
+        private final boolean withValue;
         /** 勝率を頼まれた局面の数 */
         private int values = 0;
 
         /** コンストラクタ
          * @param first true: Policy を先に求める */
         FakeTenso(boolean first) {
+            this(first, !first);
+        }
+
+        /** コンストラクタ
+         * @param first true: Policy を先に求める
+         * @param withValue true: Policy を頼んだ局面の勝率も返す */
+        FakeTenso(boolean first, boolean withValue) {
             this.first = first;
+            this.withValue = withValue;
         }
 
         @Override
@@ -66,6 +76,11 @@ public class PolicySearchTest {
         @Override
         public boolean isPolicyFirst() {
             return first;
+        }
+
+        @Override
+        public boolean isValueWithPolicy() {
+            return withValue;
         }
 
         @Override
@@ -82,8 +97,8 @@ public class PolicySearchTest {
                 for (int i = 0; i < policy.length; i++) {
                     policy[i] = ((i * 31 + t.hashCode()) & 0xFF) / 64f;
                 }
-                // 一緒に求める推論 (PC の model) は、Policy を頼んだ局面の勝率も返す
-                outs.add(new Out(first ? null : runCompiledModel(t), policy));
+                // 一緒に求める推論では、頼まれた数には数えない
+                outs.add(new Out(withValue ? EngineTestUtil.MATERIAL_TENSO.runCompiledModel(t) : null, policy));
             }
             for (Table t : tables) {
                 outs.add(new Out(runCompiledModel(t), null));
@@ -100,7 +115,7 @@ public class PolicySearchTest {
         final EngineExplorerPuct.Node x = new EngineExplorerPuct.Node(table, 0.5f);
         final List<EngineExplorerPuct.Node> list = new ArrayList<>();
         int captures = 0;
-        for (AbstractTable c : table.createChild()) {
+        for (TableInfo c : table.createChild()) {
             final EngineExplorerPuct.Node y = new EngineExplorerPuct.Node(c.table, 0.5f);
             y.policyBias = -list.size();
             if (EngineExplorerMinMax.isTactical(table, c.table)) {
@@ -134,7 +149,7 @@ public class PolicySearchTest {
                 "P4 *  *  *  *  *  *  *  *  * ", "P5 *  *  *  *  *  *  *  *  * ", "P6 *  *  *  *  *  *  *  *  * ",
                 "P7 *  *  *  *  *  *  *  *  * ", "P8 *  *  *  *  *  *  *  *  * ", "P9 *  *  *  * +OU *  *  *  * ",
                 "P+00FU00KY00KE00GI00KI00KA", "P-", "+", "");
-        final List<com.github.tand0.shogio.util.DatabaseTable> read = new ArrayList<>();
+        final List<com.github.tand0.shogio.util.DatabaseInfo> read = new ArrayList<>();
         com.github.tand0.shogio.util.TableDefine.runFile("check.csa", new java.io.ByteArrayInputStream(
                 csa.getBytes(java.nio.charset.StandardCharsets.UTF_8)), read, false, 0);
         final Table check = read.getLast().table;
@@ -143,7 +158,7 @@ public class PolicySearchTest {
         final EngineExplorerPuct.Node x = new EngineExplorerPuct.Node(check, 0.5f);
         x.temperature = EngineExplorerPuct.POLICY_TEMPERATURE;
         final List<EngineExplorerPuct.Node> list = new ArrayList<>();
-        for (AbstractTable c : check.createChild()) {
+        for (TableInfo c : check.createChild()) {
             list.add(new EngineExplorerPuct.Node(c.table, 0.5f));
         }
         final int size = list.size();
@@ -164,6 +179,16 @@ public class PolicySearchTest {
         final int[] values = policyFirst(true);
         Assert.assertTrue(0 < values[0]);
         Assert.assertTrue(0 < values[1]);
+    }
+
+    /** Policy と一緒に勝率も求まる推論 (端末) なら、読む局面の勝率をほとんど別に頼まない。選ぶ手は変わらない */
+    @Test
+    public void lazyValueWithPolicyTest() {
+        final Table table = EngineTestUtil.randomPosition(5, 40);
+        final FakeTenso apart = new FakeTenso(true, false);
+        final FakeTenso together = new FakeTenso(true, true);
+        Assert.assertEquals(think(apart, true, table, 3000), think(together, true, table, 3000));
+        Assert.assertTrue(together.values + " < " + apart.values, together.values < apart.values / 4);
     }
 
     /** Policy を先に求める推論と、一緒に求める推論で読み、同じ木になることを確かめる

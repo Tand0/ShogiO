@@ -1,12 +1,10 @@
 package com.github.tand0.shogio.engin;
 
 import com.github.tand0.shogio.util.AllBitboard;
-import com.github.tand0.shogio.util.PnDnTable;
+import com.github.tand0.shogio.util.PnDnInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -35,12 +33,12 @@ public abstract class PnDnSearch {
     /**
      * 同一局面回避用
      */
-    private final HashSet<PnDnTable> stack = new HashSet<>(MAX_LEVEL);
+    private final HashSet<PnDnInfo> stack = new HashSet<>(MAX_LEVEL);
 
     /** 工場
-     * 同じ局面テーブルに対して同じ PnDnTable を返すためのキャッシュ
+     * 同じ局面テーブルに対して同じ PnDnInfo を返すためのキャッシュ
      */
-    private final HashMap<Table, PnDnTable> factory = new HashMap<>(MAX_TABLE);
+    private final HashMap<Table, PnDnInfo> factory = new HashMap<>(MAX_TABLE);
 
     /**
      * 詰みがあるか確認する
@@ -48,8 +46,8 @@ public abstract class PnDnSearch {
      * @param table 局面テーブル
      * @return 詰ませる手の PnDn テーブル (詰みが無い場合は null)
      */
-    public PnDnTable createNow(Table table) {
-        PnDnTable target;
+    public PnDnInfo createNow(Table table) {
+        PnDnInfo target;
         try {
             target = createNowFactoryStack(table);
         } finally {
@@ -68,7 +66,7 @@ public abstract class PnDnSearch {
      * @param maxTable 最大局面数
      * @return 詰ませる手の PnDn テーブル (詰みが無い場合は null)
      */
-    public PnDnTable createNow(Table table, int maxTable) {
+    public PnDnInfo createNow(Table table, int maxTable) {
         final int saved = this.maxTable;
         this.maxTable = maxTable;
         try {
@@ -83,13 +81,13 @@ public abstract class PnDnSearch {
      * @param table 局面テーブル
      * @return 詰ませる手の PnDn テーブル (詰みが無い場合は null)
      */
-    public PnDnTable createNowFactoryStack(Table table) {
+    public PnDnInfo createNowFactoryStack(Table table) {
         int or = 0; // or node 選択
-        PnDnTable next = new PnDnTable(table, 1);
-        PnDnTable target = null;
+        PnDnInfo next = new PnDnInfo(table, 1);
+        PnDnInfo target = null;
         //
         stack.add(next);
-        PnDnTable calculateResult = null;
+        PnDnInfo calculateResult = null;
         for (;;) {
             int factorySize = factory.size();
             if (maxTable <= factorySize) break;
@@ -113,7 +111,7 @@ public abstract class PnDnSearch {
      * @param t 現局面の PnDn テーブル
      * @return 次に探索する子局面の PnDn テーブル (無い場合は null)
      */
-    public PnDnTable calculateNode(int or, PnDnTable t) {
+    public PnDnInfo calculateNode(int or, PnDnInfo t) {
         int stackSize = stack.size();
         if ((MAX_LEVEL <= stackSize)
                 || isEnd()) {
@@ -128,62 +126,64 @@ public abstract class PnDnSearch {
             return null;
         }
         //
-        List<PnDnTable> resultList = createChildCached(or, t);
-        if (resultList.isEmpty()) {
-            // target が null ということは、指せる手(orの時は王手を掛けられる手)が一つもない
+        PnDnInfo[] children = t.getChildCache(or);
+        if (children == null) {
+            // 合法手の生成と、手番側がすぐに勝てるかの確認は、最初の 1 回だけ行う (局面は変わらないので結果も同じ)
+            final List<PnDnInfo> list = createChildList(or, t);
+            children = list.toArray(new PnDnInfo[0]);
+            t.setChildCache(or, children);
+            if (TableDefine.checkWinTeTableList(t.table, list)) {
+                // 手番側がすぐに勝てる (相手の玉を取れる、入玉宣言できる)。
+                // Pn/Dn を確定させないと、親が同じ子を選び続けて探索が終わらない
+                t.setPn(or, 0);  // or条件:詰み、and条件:不詰み
+                t.setDn(or, Integer.MAX_VALUE);
+                return children[0];
+            }
+        }
+        if (children.length == 0) {
+            // 指せる手(orの時は王手を掛けられる手)が一つもない
             t.setDn(or, 0); // or条件:詰み局面がない(不詰み)、and条件:詰み
             t.setPn(or, Integer.MAX_VALUE);
             return null;
         }
-        if (TableDefine.checkWinTeTableList(t.table, resultList)) {
-            // 手番側がすぐに勝てる (相手の玉を取れる、入玉宣言できる)。
-            // Pn/Dn を確定させないと、親が同じ子を選び続けて探索が終わらない
-            t.setPn(or, 0);  // or条件:詰み、and条件:不詰み
-            t.setDn(or, Integer.MAX_VALUE);
-            return resultList.getFirst();
-        }
         // collect 部分
         if (t.isNotExpand()) {
             t.setExpand();
-            if (!resultList.isEmpty()) {
-                return resultList.getFirst();
-            }
-            return null;
+            return children[0];
         }
         //
-        // すでに展開されている
-        // Dn==0なら削除する
-        this.removeIf(or, resultList);
-        //
-        // 最小のターゲットえを得る
-        PnDnTable target = this.getMinPnList(or, resultList);  // 最小の手を取るいたら消す
-        //
+        // すでに展開されている。
+        // Dn==0 (決着済み) を飛ばしながら、スタックに無い子局面から Pn が最小のものを選ぶ。
+        // [高速化] リストのコピーと削除をやめて、キャッシュの配列をそのまま 1 回だけ見る
+        PnDnInfo target = null;
+        int bestValue = Integer.MAX_VALUE;
+        boolean remain = false; // 決着していない子局面があるか
+        for (PnDnInfo x : children) {
+            if (x.getDn(or) == 0) {
+                continue;
+            }
+            remain = true;
+            final int value = x.getPn(or);
+            if ((value < bestValue) && (!stack.contains(x))) {
+                bestValue = value;
+                target = x;
+                if (value == 0) {
+                    break; // or条件:自局が勝ち(詰ませている), and条件:不詰み
+                }
+            }
+        }
         if (target != null) {
-            stack.add(target); // スタックを詰む
+            stack.add(target); // スタックを積む
             calculateNode(1 - or, target); // and/or条件を反転させて子供を計算
-            stack.remove(target); // スタックを詰む
+            stack.remove(target); // スタックから外す
             //
-            if (target.getDn(or) == 0) {
-                // Dn==0なら削除する
-                removeIf(or, resultList);
-                //
-            } else if (target.getPn(or) == 0) {
-                // Pn==0なら
+            if ((target.getDn(or) != 0) && (target.getPn(or) == 0)) {
                 target.setDn(or, Integer.MAX_VALUE);
                 t.setPn(or, 0);
                 t.setDn(or, Integer.MAX_VALUE);
-                //
-                // ターゲットを残して前消し
-                resultList.clear();
                 return target;
-            } else {
-                // まだ決着していない子局面は、Pn/Dn の集計に戻す。
-                // getMinPnList() でリストから外したままにすると、AND ノードで
-                // 「他の受けは全部詰み」のとき、調べ途中の一番良い受けが無視されて
-                // 受けが無い (= 詰み) と誤判定する (玉が逃げられるのに詰みとして王手を続けてしまう)
-                resultList.add(target);
             }
-        } else if (!resultList.isEmpty()) {
+        } else if (remain) {
             // 子局面は残っているが、どれもスタックにある (同じ局面に戻る手しかない)。
             // 連続王手の千日手は攻め方の負けなので、不詰みとして確定させる。
             // 子局面から Pn/Dn を計算し直すと値が変わらず、同じ局面を選び続けて探索が終わらない
@@ -192,72 +192,28 @@ public abstract class PnDnSearch {
             t.setDn(1, Integer.MAX_VALUE);  // and条件:不詰み
             t.setPn(1, 0);
             return null;
-        } else {
-            // target が null ということは、値が一つもない＝お前はもう詰んでいる
-            t.setPn(or, Integer.MAX_VALUE);
-            t.setDn(or, 0); // or条件:自局が詰んでいる(不詰み)、and条件:詰み
         }
         //
-        t.setPnMin(resultList, or); // Or条件: Pnは最小値を得る, And条件: Dnは最小値を得る
-        t.setDnSum(resultList, or); // Or条件: Dnは合計値を得る, And条件: Pnは合計値を得る
+        // Or条件: Pnは最小値、Dnは合計値を得る。And条件: Dnは最小値、Pnは合計値を得る。
+        // 調べた子局面も集計に入れる (外すと、AND ノードで調べ途中の一番良い受けが無視されて、詰みと誤判定する)。
+        // 決着していない子局面が無ければ、Pn は最大値、Dn は 0 (or条件:不詰み、and条件:詰み) になる
+        t.setPnDn(children, or);
         return target;
     }
 
     /**
-     * 子局面のリストを取得する。
-     * [高速化] 一度生成した子局面は PnDnTable にキャッシュして、再訪問時は合法手生成をしない。
-     * 子局面は factory 経由で同じインスタンスが返るので、キャッシュしても結果は変わらない。
-     * 呼び出し側でリストを書き換える(removeIf など)ので、毎回新しい ArrayList を返す。
+     * 子局面のリストを作る。
+     * 作った子局面は PnDnInfo に残して、再訪問時は合法手生成をしない (calculateNode)。
+     * 子局面は factory 経由で同じインスタンスが返るので、残しても結果は変わらない
      * @param or 0: OR ノード、 1: AND ノード
      * @param t 現局面の PnDn テーブル
-     * @return 子局面のリスト(書き換え可能)
+     * @return 子局面のリスト
      */
-    protected List<PnDnTable> createChildCached(int or, PnDnTable t) {
-        PnDnTable[] cache = t.getChildCache(or);
-        if (cache == null) {
-            List<PnDnTable> list = t.table.createChild(
-                    (x) -> findTable(or, t, x, t.table.equals(x) ? TableDefine.WIN : TableDefine.LOS),
-                    or == 0); // 攻め方 (OR ノード) は王手しか使わないので、王手にならない手は作らない
-            cache = list.toArray(new PnDnTable[0]);
-            t.setChildCache(or, cache);
-            return list;
-        }
-        return new ArrayList<>(Arrays.asList(cache));
+    protected List<PnDnInfo> createChildList(int or, PnDnInfo t) {
+        return t.table.createChild(
+                (x) -> findTable(or, t, x, t.table.equals(x) ? TableDefine.WIN : TableDefine.LOS),
+                or == 0); // 攻め方 (OR ノード) は王手しか使わないので、王手にならない手は作らない
     }
-
-    /**
-     * リストから最も小さい Pn を取得する
-     * 取得した要素はリストから削除する。スタックにある局面は除く
-     * @param or 0: OR ノード、 1: AND ノード
-     * @param pnDnTableList 子局面のリスト
-     * @return Pn が最も小さい PnDn テーブル (無い場合は null)
-     */
-	public PnDnTable getMinPnList(int or, List<PnDnTable> pnDnTableList) {
-        if (pnDnTableList.isEmpty()) { // empty なら終了
-            return null;
-        }
-		PnDnTable best = null;
-		int bestValue = Integer.MAX_VALUE;
-        //
-        int index = -1;
-        int bestIndex = -1;
-		for (PnDnTable x : pnDnTableList) {
-            index++;
-			int value = x.getPn(or);
-			if ((value < bestValue) && (! stack.contains(x))) {
-				bestValue = value;
-				best = x;
-                bestIndex = index;
-                if (bestValue == 0) {
-					break; // or条件:自局が勝ち(詰ませている), and条件:不詰み
-				}
-			}
-		}
-        if (bestIndex != -1) {
-            pnDnTableList.remove(bestIndex);  // 同じ手はループするので考慮しない
-        }
-        return best;
-	}
 
     /** 王手チェック用のビットボード (使い回す) */
     private final AllBitboard all = new AllBitboard(null);
@@ -270,13 +226,13 @@ public abstract class PnDnSearch {
      * @param te 指し手 (WIN の場合は勝ち局面として扱う)
      * @return 子局面の PnDn テーブル。不要な場合 (OR ノードで王手でない場合) は null
      */
-    protected PnDnTable findTable(int or, PnDnTable t, Table x, int te) {
+    protected PnDnInfo findTable(int or, PnDnInfo t, Table x, int te) {
         if (te == TableDefine.WIN) {
             t.setPn(or, 0);  // or条件:自局が勝ち(詰ませている), and条件:不詰み
             t.setDn(or, Integer.MAX_VALUE);
             // cloneを使って変更されないようにコピーを取る
             // [補足] x.clone() は table が mutable なのでせざるを得ない
-            PnDnTable winTable = new PnDnTable(x.clone(), te);
+            PnDnInfo winTable = new PnDnInfo(x.clone(), te);
             winTable.setPn(or, 0);  // or条件:自局が勝ち(詰ませている), and条件:不詰み
             winTable.setDn(or, Integer.MAX_VALUE);
             return winTable;
@@ -290,31 +246,14 @@ public abstract class PnDnSearch {
                 return null;
             }
         }
-        PnDnTable pnDnTable = factory.get(x);
+        PnDnInfo pnDnTable = factory.get(x);
         if (pnDnTable == null) {
             // factory にいなければ生成 (factoryにいるならcloneは取ら無くて良い)
             // cloneを使って変更されないようにコピーを取る
-            pnDnTable = new PnDnTable(x.clone(), 1);
+            pnDnTable = new PnDnInfo(x.clone(), 1);
             // factory にいなければ追加
             factory.put(pnDnTable.table, pnDnTable);
         }
         return pnDnTable;
-    }
-
-    /** removeIf() を streamを使わないように変更。
-     * Dn が 0 の要素をリストから削除する
-     * @param or 0: OR ノード、 1: AND ノード
-     * @param x 子局面のリスト
-     */
-    public void removeIf(int or, List<PnDnTable> x) {
-        int write = 0;
-        int size = x.size();
-        for (int read = 0; read < size; read++) {
-            PnDnTable p = x.get(read);
-            if (p.getDn(or) != 0) {
-                x.set(write++, p);
-            }
-        }
-        x.subList(write, size).clear();
     }
 }

@@ -120,9 +120,11 @@ def test_export(parts, tmp_path):
     size = base.INFERENCE_BATCH_SIZE
     interpreter.set_tensor(interpreter.get_input_details()[0]["index"], x.numpy()[:size])
     interpreter.invoke()
-    assert len(interpreter.get_output_details()) == 1
-    result = interpreter.get_tensor(interpreter.get_output_details()[0]["index"])
-    assert np.allclose(result, logits[:size], atol=1e-2)
+    # 勝率と Policy を一緒に出力する (順番は決まっていないので、大きさで見分ける)
+    results = {r.size: r for r in (interpreter.get_tensor(d["index"]) for d in interpreter.get_output_details())}
+    assert len(results) == 2
+    assert np.allclose(results[size].ravel(), value.numpy()[:size].ravel(), atol=1e-3)
+    assert np.allclose(results[logits[:size].size], logits[:size], atol=1e-2)
 
 
 def test_is_up_to_date(tmp_path):

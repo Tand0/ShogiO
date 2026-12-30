@@ -167,7 +167,7 @@ public interface TableDefine {
      * @throws IOException ファイルの読み込みに失敗した場合
      */
     static boolean runFile(
-            String file, InputStream stream, List<DatabaseTable> eval, boolean learn, int rate)
+            String file, InputStream stream, List<DatabaseInfo> eval, boolean learn, int rate)
             throws IOException {
         String extension = getExtension(file);
         //
@@ -201,7 +201,7 @@ public interface TableDefine {
      * @param tables 読み込んだ局面 (読み込めなかった場合は null)
      * @param message ログに出す文字列
      */
-    record KifuLoadResult(List<AbstractTable> tables, String message) {
+    record KifuLoadResult(List<TableInfo> tables, String message) {
         /** 読み込めたか
          * @return true:読み込めた
          */
@@ -229,7 +229,7 @@ public interface TableDefine {
             if (is == null) {
                 return new KifuLoadResult(null, "Load NG e=cannot open uri=" + source);
             }
-            final List<DatabaseTable> eval = new ArrayList<>();
+            final List<DatabaseInfo> eval = new ArrayList<>();
             if (EXTENSION_CSA.equals(extension)) {
                 runFileCsaStream(eval, false, is, 0);
             } else {
@@ -251,7 +251,7 @@ public interface TableDefine {
                     return new KifuLoadResult(null, "Load NG e=TableKey error index=" + i + " " + e.getMessage());
                 }
             }
-            final List<AbstractTable> tables = new ArrayList<>(eval);
+            final List<TableInfo> tables = new ArrayList<>(eval);
             return new KifuLoadResult(tables, "Load OK size=" + tables.size());
         } catch (Exception e) {
             return new KifuLoadResult(null, "Load NG e=" + e.getMessage());
@@ -376,7 +376,7 @@ public interface TableDefine {
      * @throws IOException ファイルの読み込みに失敗した場合
      */
     static void runFileCsaStream(
-            List<DatabaseTable> eval, boolean learn, InputStream is, int rate)
+            List<DatabaseInfo> eval, boolean learn, InputStream is, int rate)
             throws IOException {
         runFileCsaStream(eval, learn, is, rate, MAX_MATE);
     }
@@ -391,7 +391,7 @@ public interface TableDefine {
      * @throws IOException ファイルの読み込みに失敗した場合
      */
     static void runFileCsaStream(
-            List<DatabaseTable> eval, boolean learn, InputStream is, int rate, int maxMate)
+            List<DatabaseInfo> eval, boolean learn, InputStream is, int rate, int maxMate)
             throws IOException {
         ArrayDeque<Table> nextList = new ArrayDeque<>();
         // 棋譜の終わり方 (%TORYO など。無い場合は null)
@@ -535,7 +535,7 @@ public interface TableDefine {
         //
         // 詰みチェックをして、詰んでいる場合は消していく
         // 後ろの局面から順に作るので、先頭に足していく (ArrayList の先頭に足すと毎回ずらすので、ArrayDeque に溜めてから移す)
-        final ArrayDeque<DatabaseTable> front = new ArrayDeque<>();
+        final ArrayDeque<DatabaseInfo> front = new ArrayDeque<>();
         eval.clear();
         Table pre = null;
         long winMate = (winLos == -1) ? ONE_LOS : (winLos == 0) ? 1 : 0;
@@ -563,30 +563,30 @@ public interface TableDefine {
             Table now = it.next();
             if (declareFrom <= lastIndex - max) {
                 // 24 点法なら対局が終わっていた局面: 詰みと同じ扱いにする
-                front.addFirst(new DatabaseTable(now, winMate, losMate));
+                front.addFirst(new DatabaseInfo(now, winMate, losMate));
             } else if (notMate) {
-                front.addFirst(new DatabaseTable(now, winRemain, losRemain));
+                front.addFirst(new DatabaseInfo(now, winRemain, losRemain));
             } else if (pre == null) {  // 1手前は詰みにならないはず
-                PnDnTable target = EMI.createNow(now);
+                PnDnInfo target = EMI.createNow(now);
                 if (target != null) {
                     // 詰み手順がある
-                    front.addFirst(new DatabaseTable(now, winMate, losMate));
+                    front.addFirst(new DatabaseInfo(now, winMate, losMate));
                 } else {
                     pre = now;
                 }
             } else {  // 2手前は詰みになるパターンがある
                 // MAX_MATE手目まではチェックするがそれ以上はみない
                 //   ＜ 時間掛かりすぎるので。じっくり削除したいが…
-                PnDnTable target = (maxMate <= max) ? null : EMI.createNow(now);
+                PnDnInfo target = (maxMate <= max) ? null : EMI.createNow(now);
                 if (target != null) {
-                    front.addFirst(new DatabaseTable(pre, winMate, losMate));
-                    front.addFirst(new DatabaseTable(now, winMate, losMate));
+                    front.addFirst(new DatabaseInfo(pre, winMate, losMate));
+                    front.addFirst(new DatabaseInfo(now, winMate, losMate));
                     pre = null;
                 } else {
                     // 詰みがない
-                    front.addFirst(new DatabaseTable(pre, winRemain, losRemain));
+                    front.addFirst(new DatabaseInfo(pre, winRemain, losRemain));
                     pre = null;
-                    front.addFirst(new DatabaseTable(now, winRemain, losRemain));
+                    front.addFirst(new DatabaseInfo(now, winRemain, losRemain));
                     notMate = true;
                 }
             }
@@ -594,7 +594,7 @@ public interface TableDefine {
         //
         // 残処理
         if (pre != null) {
-            front.addFirst(new DatabaseTable(pre, winRemain, losRemain));
+            front.addFirst(new DatabaseInfo(pre, winRemain, losRemain));
         }
         eval.addAll(front);
         //
@@ -642,7 +642,7 @@ public interface TableDefine {
             if (!lower[k]) {
                 continue;
             }
-            final DatabaseTable y = eval.get(k);
+            final DatabaseInfo y = eval.get(k);
             long winLong = y.win;
             long losLong = y.los;
             if (winLos == 0) {
@@ -650,7 +650,7 @@ public interface TableDefine {
             } else {
                 losLong = 1 < losLong ? losLong - ONE_LOS : losLong;
             }
-            eval.set(k, new DatabaseTable(y.table, winLong, losLong));
+            eval.set(k, new DatabaseInfo(y.table, winLong, losLong));
         }
     }
 
@@ -709,7 +709,7 @@ public interface TableDefine {
      * @param eval 読み込んだ手テーブルの追加先
      * @throws IOException ファイルの読み込みに失敗した場合
      */
-    static void runFileDbStream(InputStream is, List<DatabaseTable> eval) throws IOException {
+    static void runFileDbStream(InputStream is, List<DatabaseInfo> eval) throws IOException {
         runFileDbStream(is, eval, false);
     }
 
@@ -721,7 +721,7 @@ public interface TableDefine {
      *               false:そこで読み込みをやめる (それまでに読んだ局面は残す)
      * @throws IOException ファイルの読み込みに失敗した場合 (strict のときは TableKey にできない局面があった場合も)
      */
-    static void runFileDbStream(InputStream is, List<DatabaseTable> eval, boolean strict) throws IOException {
+    static void runFileDbStream(InputStream is, List<DatabaseInfo> eval, boolean strict) throws IOException {
         //
         try (BufferedReader br = new BufferedReader(
                 new InputStreamReader(is, StandardCharsets.UTF_8))) {
@@ -751,7 +751,7 @@ public interface TableDefine {
                     //
                     // 定跡は勝ち負けありの５割とする
                     // (合計 52。app.border = 50 を超えないと、A002DBSmall でアプリの定跡から外れる)
-                    eval.add(new DatabaseTable(table,ONE_LOS*26,ONE_LOS*26));
+                    eval.add(new DatabaseInfo(table,ONE_LOS*26,ONE_LOS*26));
                     //
                 } else {
                     // 指し手チェック
@@ -769,7 +769,7 @@ public interface TableDefine {
      * @param eval 読み込んだ手テーブルの追加先
      */
     static void runFileDbStream(
-            Table table, String line, List<DatabaseTable> eval) {
+            Table table, String line, List<DatabaseInfo> eval) {
         for (String word : line.split("\\s+")) {
             if ((word.length() < 4) || word.equals("none")) {
                 return; // 終了
@@ -786,7 +786,7 @@ public interface TableDefine {
                     return; // 異常終了
                 }
                 // 定跡は勝ち負けなしの５割とする
-                eval.add(new DatabaseTable(table,100L,100L));
+                eval.add(new DatabaseInfo(table,100L,100L));
             }
         }
     }
@@ -805,7 +805,7 @@ public interface TableDefine {
         // 足切り倍率
         final long BORDER = 100;
         //
-        List<AbstractTable> childList = table.createChild();
+        List<TableInfo> childList = table.createChild();
         int side = table.getSide();
         if (childList.isEmpty()) {
             win = side; // 手番が0なら先手が詰み
@@ -819,8 +819,8 @@ public interface TableDefine {
         }
         //
         long maxWinLos = 0;
-        List<DatabaseTable> evalList = new ArrayList<>();
-        for (AbstractTable addTable : childList) {
+        List<DatabaseInfo> evalList = new ArrayList<>();
+        for (TableInfo addTable : childList) {
             TableKey teTableKey = new TableKey(addTable.table);
             long[] result = base.getData(teTableKey.getKey());
             if (result == null) {
@@ -830,7 +830,7 @@ public interface TableDefine {
             long l = result[1];
             long wl = w + l;
             maxWinLos = Math.max(wl, maxWinLos);
-            evalList.add(new DatabaseTable(addTable.table, result[0], result[1]));
+            evalList.add(new DatabaseInfo(addTable.table, result[0], result[1]));
         }
         if (evalList.isEmpty()) {
             // データがない場合は元の win/los を返す
@@ -839,8 +839,8 @@ public interface TableDefine {
         //
         // 足切り倍率で除算
         long border = maxWinLos / BORDER;
-        DatabaseTable best = null;
-        for (DatabaseTable eTable : evalList) {
+        DatabaseInfo best = null;
+        for (DatabaseInfo eTable : evalList) {
             long wl = eTable.win + eTable.los;
 
             // 足切り
@@ -866,7 +866,7 @@ public interface TableDefine {
      * @param teTableList 手テーブルのリスト (合法手)
      * @return True:勝っている, False:勝っていない
      */
-    static boolean checkWinTeTableList(Table parent, List<? extends AbstractTable> teTableList) {
+    static boolean checkWinTeTableList(Table parent, List<? extends TableInfo> teTableList) {
         if (teTableList.size() != 1) {
             return false;
         }

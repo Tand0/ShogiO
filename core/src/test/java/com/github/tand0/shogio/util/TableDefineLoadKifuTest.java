@@ -140,7 +140,7 @@ public class TableDefineLoadKifuTest {
     /** 学習用の読み込み (runFileDbStream の 2 引数) は、今までどおり TableKey にできない sfen の前までを残す */
     @Test
     public void dbLearnKeepsBeforeNgTest() throws Exception {
-        final java.util.List<DatabaseTable> eval = new java.util.ArrayList<>();
+        final java.util.List<DatabaseInfo> eval = new java.util.ArrayList<>();
         TableDefine.runFileDbStream(
                 new ByteArrayInputStream(DB_NG.getBytes(StandardCharsets.UTF_8)), eval);
         Assert.assertEquals(2, eval.size());

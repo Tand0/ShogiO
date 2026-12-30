@@ -1,13 +1,13 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.util.List;
 
 /**
  * 棋譜用の応答
  */
-public record EngineKifuResponse(List<? extends AbstractTable> displayList) {
+public record EngineKifuResponse(List<? extends TableInfo> displayList) {
     /**
      * 棋譜用の応答
      *
@@ -26,7 +26,7 @@ public record EngineKifuResponse(List<? extends AbstractTable> displayList) {
      * @return デバッグリスト
      */
     @Override
-    public List<? extends AbstractTable> displayList() {
+    public List<? extends TableInfo> displayList() {
         return this.displayList;
     }
 }

@@ -6,7 +6,8 @@ import android.util.Log;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.github.tand0.shogio.litert.TFLiteManager;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TensoInterface;
 
@@ -47,13 +48,13 @@ public class PolicySearchDeviceTest {
     private void think(String name, TensoInterface tenso, Table table, int turn) {
         final EngineExplorerPuct engine = new EngineExplorerPuct(tenso, new HashSet<>());
         final long start = EngineClock.now();
-        final EngineRequest r = new EngineRequest(x -> { }, turn, List.of(new AbstractTable(table)), false,
+        final EngineRequest r = new EngineRequest(x -> { }, turn, List.of(new TableInfo(table)), false,
                 start + THINK_MS);
         evals = 0;
         engine.fail(r);
         engine.createNow(r);
         int visits = 0;
-        for (AbstractTable child : table.createChild()) {
+        for (TableInfo child : table.createChild()) {
             visits += Math.max(0, engine.rootVisits(child.table));
         }
         final int te = engine.getNow().te();
@@ -61,6 +62,69 @@ public class PolicySearchDeviceTest {
                 + " 推論=" + evals + " 時間=" + (EngineClock.now() - start)
                 + "ms メモリ=" + Debug.getPss() / 1024 + "MB");
         Assert.assertTrue("合法手を返す", table.createChild().stream().anyMatch(c -> table.getNewTe(c.table) == te));
+    }
+
+    /** 推論の回数 */
+    private int batches;
+
+    /** 推論にかかった時間 (ナノ秒) */
+    private long inferNs;
+
+    /** Policy を頼まない推論の局面の数 */
+    private int valueEvals;
+
+    /** Policy を頼まない推論にかかった時間 (ナノ秒) */
+    private long valueNs;
+
+    /** 推論の回数と時間を数える
+     * @param manager 推論
+     * @return 数える推論
+     */
+    private PolicyTenso timed(TFLiteManager manager) {
+        batches = 0;
+        inferNs = 0;
+        valueEvals = 0;
+        valueNs = 0;
+        return new PolicyTenso() {
+            @Override
+            public boolean hasPolicy() {
+                return manager.hasPolicy();
+            }
+
+            @Override
+            public boolean isPolicyFirst() {
+                return manager.isPolicyFirst();
+            }
+
+            @Override
+            public boolean isValueWithPolicy() {
+                return manager.isValueWithPolicy();
+            }
+
+            @Override
+            public Float runCompiledModel(Table table) {
+                return manager.runCompiledModel(table);
+            }
+
+            @Override
+            public Float[] runCompiledModelBatch(List<Table> tables) {
+                final long t0 = System.nanoTime();
+                final Float[] values = manager.runCompiledModelBatch(tables);
+                valueNs += System.nanoTime() - t0;
+                valueEvals += tables.size();
+                return values;
+            }
+
+            @Override
+            public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
+                final long t0 = System.nanoTime();
+                final List<Out> outs = manager.runPolicyBatch(policyTables, tables);
+                inferNs += System.nanoTime() - t0;
+                batches++;
+                evals += policyTables.size() + tables.size();
+                return outs;
+            }
+        };
     }
 
     /** Policy あり・なしで読む */
@@ -89,7 +153,9 @@ public class PolicySearchDeviceTest {
                 }
                 manager.setCacheMaxSize(0);
                 think("なし", valueOnly, table, game.length() / 7);
-                think("あり", manager, table, game.length() / 7);
+                think("あり", timed(manager), table, game.length() / 7);
+                Log.i(TAG, "推論の回数=" + batches + " 局面=" + evals + " 推論の時間=" + inferNs / 1_000_000 + "ms"
+                        + " 勝率だけの局面=" + valueEvals + " 時間=" + valueNs / 1_000_000 + "ms");
             }
         }
     }

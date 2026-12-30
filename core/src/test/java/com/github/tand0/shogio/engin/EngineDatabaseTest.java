@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
@@ -47,15 +47,15 @@ public class EngineDatabaseTest {
      */
     private static Table choose(Map<Integer, long[]> values) {
         final Table root = new Table(null, 0);
-        final List<AbstractTable> children = root.createChild();
+        final List<TableInfo> children = root.createChild();
         final Map<String, long[]> db = new HashMap<>();
         for (Map.Entry<Integer, long[]> e : values.entrySet()) {
             db.put(java.util.Arrays.toString(new TableKey(children.get(e.getKey()).table).getKey()), e.getValue());
         }
         final MainDatabase base = key -> db.get(java.util.Arrays.toString(key));
         final EngineDatabase engine = new EngineDatabase(base, new HashSet<>());
-        final List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(root));
+        final List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(root));
         final EngineRequest r = new EngineRequest(x -> { }, 1, list, false, Long.MAX_VALUE);
         engine.createNow(r);
         return engine.getNow().newTable();
@@ -65,7 +65,7 @@ public class EngineDatabaseTest {
     @Test
     public void chooseByWinCountTest() {
         final Table root = new Table(null, 0);
-        final List<AbstractTable> children = root.createChild();
+        final List<TableInfo> children = root.createChild();
         final Map<Integer, long[]> values = new HashMap<>();
         // 0 番: 先手 10 勝 200 敗 → win の値は 300 (以前はこちらが選ばれていた)
         values.put(0, value(10, 200));

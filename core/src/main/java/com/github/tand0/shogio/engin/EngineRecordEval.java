@@ -1,9 +1,9 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TensoInterface;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,24 +44,24 @@ public class EngineRecordEval extends Engine {
             return; // データ取れない
         }
         //
-        List<AbstractTable> displayList = r.display() ? new ArrayList<>() : null;
+        List<TableInfo> displayList = r.display() ? new ArrayList<>() : null;
         if (r.display()) {
             //
             // 棋譜の局面をまとめて推論する
             List<Table> tables = new ArrayList<>(r.addTableList().size());
-            for (AbstractTable addTable : r.addTableList()) {
+            for (TableInfo addTable : r.addTableList()) {
                 tables.add(addTable.table);
             }
             Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
             // 最初の局面が何手目を指した後か。turn は「次に指す手が何手目か」なので、最後の局面は turn - 1 手目を指した後
             final int first = r.turn() - r.addTableList().size();
             for (int i = 0; i < r.addTableList().size() ; i++) {
-                AbstractTable addTable = r.addTableList().get(i);
+                TableInfo addTable = r.addTableList().get(i);
                 Float result = results[i];
                 if (result == null) {
                     continue; // 初期化が終わってない
                 }
-                MinMaxEvalTable eTable = new MinMaxEvalTable(
+                EvalInfo eTable = new EvalInfo(
                         addTable.table, result, (r.turn() < 0) ? -1 : (first + i));
                 displayList.add(eTable);
             }

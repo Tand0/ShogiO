@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.PnDnTable;
+import com.github.tand0.shogio.util.PnDnInfo;
 import com.github.tand0.shogio.util.Table;
 
 import java.util.Collections;
@@ -233,7 +233,7 @@ final class MateProver implements Runnable {
             return;  // 同じ局面が 2 回送られた
         }
         working = job.generation();
-        final PnDnTable mate;
+        final PnDnInfo mate;
         try {
             mate = impl.createNow(job.table(), job.budget());
         } finally {

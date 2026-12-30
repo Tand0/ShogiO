@@ -4,7 +4,7 @@ import com.github.tand0.shogio.engin.EngineExplorerMinMax;
 import com.github.tand0.shogio.engin.EngineRequest;
 import com.github.tand0.shogio.engin.EngineResponse;
 import com.github.tand0.shogio.linux.TFLiteManagerLinux;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableKey;
@@ -431,7 +431,7 @@ public class A004DBSearch extends MyTimer {
     public static Float searchOne(EngineExplorerMinMax engine, Table table, int turn) {
         // 探索エンジンは、手番側がもう詰んでいる局面と、すぐ勝てる (相手の玉を取れる、入玉宣言できる) 局面では
         // 指し手を返さない。勝敗は決まっているので、探索せずに手番側の勝率を返す (以前はここが fail になっていた)
-        final List<AbstractTable> children = table.createChild();
+        final List<TableInfo> children = table.createChild();
         if (children.isEmpty()) {
             return 0.0f;  // 指せる手が無い (詰み)
         }
@@ -439,7 +439,7 @@ public class A004DBSearch extends MyTimer {
             return 1.0f;  // すぐ勝てる (createChild() は勝ちのとき元の局面を 1 つだけ返す)
         }
         EngineRequest r = new EngineRequest(x -> { }, turn,
-                List.of(new AbstractTable(table)), false, 0);
+                List.of(new TableInfo(table)), false, 0);
         engine.fail(r);
         engine.createNow(r);
         EngineResponse res = engine.getNow();

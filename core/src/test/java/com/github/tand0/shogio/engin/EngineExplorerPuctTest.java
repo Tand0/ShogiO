@@ -1,8 +1,8 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
-import com.github.tand0.shogio.util.PnDnTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.EvalInfo;
+import com.github.tand0.shogio.util.PnDnInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TensoInterface;
@@ -48,7 +48,7 @@ public class EngineExplorerPuctTest {
      * @param extended 延長したときの時間
      * @return 要求
      */
-    private static EngineRequest match(SendListener listener, List<AbstractTable> history, long millis, long extended) {
+    private static EngineRequest match(SendListener listener, List<TableInfo> history, long millis, long extended) {
         final long start = System.currentTimeMillis();
         return new EngineRequest(listener, history.size(), history, false, start + millis, start + extended);
     }
@@ -57,8 +57,8 @@ public class EngineExplorerPuctTest {
      * @param table 局面
      * @return 履歴
      */
-    private static List<AbstractTable> one(Table table) {
-        return List.of(new AbstractTable(table));
+    private static List<TableInfo> one(Table table) {
+        return List.of(new TableInfo(table));
     }
 
     /** 推論に時間がかかるモックを作る (待つのではなく計算を続けるので、OS のタイマーの粗さに影響されない)
@@ -118,15 +118,15 @@ public class EngineExplorerPuctTest {
     @Test(timeout = 60_000)
     public void mateTest() {
         EngineExplorerPuct e = engine(EngineTestUtil.MATERIAL_TENSO, 100_000);
-        final List<AbstractTable> history = new ArrayList<>(one(new Table(MATE_IN_1_SFEN)));
+        final List<TableInfo> history = new ArrayList<>(one(new Table(MATE_IN_1_SFEN)));
         for (int i = 0; i < 10; i++) {
             final long start = System.currentTimeMillis();
             EngineResponse res = EngineTestUtil.think(e, match(EngineTestUtil.NOP_LISTENER, history, 10_000, 10_000));
             assertEquals(EngineExplorerMinMax.MAX_VALUE, res.eval(), 0f);
             assertEquals(EngineExplorerPuct.class, res.cls());
             assertTrue(System.currentTimeMillis() - start < 8000);
-            history.add(new AbstractTable(res.newTable()));
-            final List<AbstractTable> replies = res.newTable().createChild();
+            history.add(new TableInfo(res.newTable()));
+            final List<TableInfo> replies = res.newTable().createChild();
             if (replies.isEmpty()) {
                 return;  // 詰ませた
             }
@@ -162,7 +162,7 @@ public class EngineExplorerPuctTest {
                 match(EngineTestUtil.NOP_LISTENER, one(table), 1500, 1500));
         assertNotEquals(capture, res.newTable());
         int total = 0;
-        for (AbstractTable x : table.createChild()) {
+        for (TableInfo x : table.createChild()) {
             total += Math.max(0, e.rootVisits(x.table));
         }
         final int visits = e.rootVisits(capture);
@@ -273,13 +273,13 @@ public class EngineExplorerPuctTest {
     /** ダメな手は選ばない。対局の後に追加された分も、木を使い回さずに反映する */
     @Test
     public void badMoveTest() {
-        final Set<AbstractTable> bad = new HashSet<>();
+        final Set<TableInfo> bad = new HashSet<>();
         EngineExplorerPuct e = new EngineExplorerPuct(EngineTestUtil.HASH_TENSO, bad);
         e.maxTableFactory(3000);
         final Table init = EngineTestUtil.initTable();
         final Table first = EngineTestUtil.think(e,
                 match(EngineTestUtil.NOP_LISTENER, one(init), 500, 500)).newTable();
-        bad.add(new AbstractTable(first));
+        bad.add(new TableInfo(first));
         final Table second = EngineTestUtil.think(e,
                 match(EngineTestUtil.NOP_LISTENER, one(init), 500, 500)).newTable();
         assertNotNull(second);
@@ -296,7 +296,7 @@ public class EngineExplorerPuctTest {
         EngineResponse res = EngineTestUtil.think(e, match(EngineTestUtil.NOP_LISTENER, one(root), 5000, 5000));
         assertNotNull(res.newTable());
         assertNotEquals(mated, res.newTable());
-        final PnDnTable mate = new PnDnSearch() {
+        final PnDnInfo mate = new PnDnSearch() {
             @Override
             public boolean isEnd() {
                 return false;
@@ -313,18 +313,18 @@ public class EngineExplorerPuctTest {
                 table -> base[0] + (table.hashCode() & 0xFF) / 10000f, 20), 1_000_000);
         e.maxEvalCache(0);
         final List<Object> sent = new ArrayList<>();
-        final List<AbstractTable> history = new ArrayList<>(one(EngineTestUtil.initTable()));
+        final List<TableInfo> history = new ArrayList<>(one(EngineTestUtil.initTable()));
         EngineTestUtil.think(e, match(sent::add, history, 500, 2000));
         assertTrue(sent.isEmpty());  // 比べる相手が無い
         //
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU")));
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU")));
         EngineTestUtil.think(e, match(sent::add, history, 500, 2000));
         assertTrue(sent.isEmpty());  // ほとんど動いていない
         //
         base[0] = 0.2f;
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU", "+9796FU")));
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU", "+9796FU", "-9394FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU", "+9796FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU", "+9796FU", "-9394FU")));
         e.createNow(new EngineRequest(EngineTestUtil.NOP_LISTENER, 1,
                 one(EngineTestUtil.play("+2726FU")), true, System.currentTimeMillis() + 100));  // 木を捨てさせる
         final long start = System.currentTimeMillis();
@@ -345,7 +345,7 @@ public class EngineExplorerPuctTest {
         assertTrue(System.currentTimeMillis() - start < EngineExplorerPuct.NO_LIMIT_MS + 2000);
         assertEquals(init, res.displayList().getFirst().table);
         assertTrue(2 <= res.displayList().size());
-        final MinMaxEvalTable last = (MinMaxEvalTable) res.displayList().getLast();
+        final EvalInfo last = (EvalInfo) res.displayList().getLast();
         assertEquals(res.newTable(), last.table);
         assertEquals(res.eval(), last.eval, 0f);
     }
@@ -368,7 +368,7 @@ public class EngineExplorerPuctTest {
     public void ponderReuseTest() {
         final Table root = EngineTestUtil.play("+7776FU");
         int max = 0;
-        for (AbstractTable reply : root.createChild()) {
+        for (TableInfo reply : root.createChild()) {
             EngineExplorerPuct e = engine(EngineTestUtil.HASH_TENSO, 5000);
             e.ponder(new EnginePonder(List.of(), 0));  // 読む局面が無くても例外にならない
             e.ponder(new EnginePonder(one(root), 2));
@@ -376,7 +376,7 @@ public class EngineExplorerPuctTest {
             e.maxTableFactory(1);
             // 対局と同じように、先読みのときの局面の続きを渡す
             EngineTestUtil.think(e, new EngineRequest(x -> { }, 3,
-                    List.of(new AbstractTable(root), reply), false, 0));
+                    List.of(new TableInfo(root), reply), false, 0));
             max = Math.max(max, e.getFactorySize());
         }
         assertTrue("先読みした木が残っていない: " + max, 500 < max);

@@ -75,7 +75,7 @@ N*4e 8h7g+ 0 0 2
         int rate = 0;
         try (InputStream is = new ByteArrayInputStream(
                 baseString.getBytes(StandardCharsets.UTF_8))) {
-            List<DatabaseTable> eval = new ArrayList<>();
+            List<DatabaseInfo> eval = new ArrayList<>();
             boolean result = runFile(fileName, is, eval, learn, rate);
             Assert.assertEquals(5, eval.size());
             Assert.assertFalse(result);
@@ -345,9 +345,9 @@ N*4e 8h7g+ 0 0 2
         System.out.println(now); // 準備完了
         //
         //
-        List<AbstractTable> child = now.createChild();
+        List<TableInfo> child = now.createChild();
         // System.out.println(b);
-        for (AbstractTable newTable : child) {
+        for (TableInfo newTable : child) {
             int te = now.getNewTe(newTable.table);
             boolean flag = false;
             for (String teString : teStrings) {
@@ -381,7 +381,7 @@ N*4e 8h7g+ 0 0 2
             Table table = new Table(null, 0);
             //
             // 先手
-            List<AbstractTable> child = table.createChild();
+            List<TableInfo> child = table.createChild();
             Assert.assertEquals(30, child.size()); // 30局面
             //
             // 後手
@@ -428,7 +428,7 @@ N*4e 8h7g+ 0 0 2
         Table table = new Table(null, 0);
         System.out.println(table);
         //
-        List<AbstractTable> child;
+        List<TableInfo> child;
         child = table.createChild();
         Assert.assertEquals(30, child.size()); // 初期盤面の合法手
         //
@@ -453,7 +453,7 @@ N*4e 8h7g+ 0 0 2
         Assert.assertNotNull(files);
         for (File file : files) {
             System.out.println("f=" + file.getAbsolutePath());
-            List<DatabaseTable> eval = new ArrayList<>();
+            List<DatabaseInfo> eval = new ArrayList<>();
             try (FileInputStream fr = new FileInputStream(file)) {
                 boolean result = runFile(file.getAbsolutePath(), fr, eval, false, 0);
                 Assert.assertTrue(result);
@@ -465,7 +465,7 @@ N*4e 8h7g+ 0 0 2
             Table table = eval.getFirst().table;
             //
             // 普通に詰んでいるかチェック
-            List<AbstractTable> child = table.createChild(); // 合法手の取得
+            List<TableInfo> child = table.createChild(); // 合法手の取得
             Assert.assertTrue(child.isEmpty());
             //
             // 自分の王の位置を特定する
@@ -490,54 +490,54 @@ N*4e 8h7g+ 0 0 2
         File dir = new File(".").getAbsoluteFile();
         File file = new File(dir, "src/test/assets/mate_engine/test_07_tume.csa");
         Table table = getTableFromFile(file);
-        List<AbstractTable> tables = table.createChild();
+        List<TableInfo> tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+3113UM"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-2113KE"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         Assert.assertEquals(1, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+0021KA"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-1222OU"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         Assert.assertEquals(1, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+2132UM"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-2232OU"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         Assert.assertEquals(2, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+0031KI"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-3222OU"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         Assert.assertEquals(1, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+4142RY"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("-0032FU"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         Assert.assertEquals(7, tables.size());
         //
         tables = table.createChild();
         table = new Table(table, Table.changeTeStringToInt("+4232RY"));
-        Assert.assertTrue(tables.contains(new AbstractTable(table)));
+        Assert.assertTrue(tables.contains(new TableInfo(table)));
         //
         tables = table.createChild();
         Assert.assertEquals(0, tables.size());
@@ -555,7 +555,7 @@ N*4e 8h7g+ 0 0 2
         Assert.assertNotNull(files);
         for (File file : files) {
             Table table = getTableFromFile(file);
-            List<AbstractTable> childTableList = table.createChild(); // 合法手の取得
+            List<TableInfo> childTableList = table.createChild(); // 合法手の取得
             //
             if (file.getName().contains("112不詰み_竜で防ぐ.csa")) {
                 Assert.assertEquals(3, childTableList.size());
@@ -585,7 +585,7 @@ N*4e 8h7g+ 0 0 2
      * @throws IOException ファイル例外
      */
     public Table getTableFromFile(File file) throws IOException {
-        List<DatabaseTable> fileTable = new ArrayList<>();
+        List<DatabaseInfo> fileTable = new ArrayList<>();
         try (FileInputStream fr = new FileInputStream(file)) {
             boolean result = runFile(file.getAbsolutePath(), fr, fileTable, false, 0);
             Assert.assertTrue(result);
@@ -782,7 +782,7 @@ N*4e 8h7g+ 0 0 2
                 assertEquals(msg, declarations[i], t.getDeclaration());
                 assertEquals(msg, wins[side][i], t.isKingWin(side, new AllBitboard(t)));
                 // 探索: 勝ちは元の局面を 1 つだけ、負けは空、宣言できないときは普通の合法手
-                final List<AbstractTable> children = t.createChild();
+                final List<TableInfo> children = t.createChild();
                 assertEquals(msg, wins[side][i] == 1, TableDefine.checkWinTeTableList(t, children));
                 assertEquals(msg, wins[side][i] == -1, children.isEmpty());
             }
@@ -917,15 +917,15 @@ N*4e 8h7g+ 0 0 2
     @Test
     public void hashEqualsTest() {
         Table table = new Table(null, 0);
-        List<AbstractTable> tableList1 = table.createChild();
-        List<AbstractTable> tableList2 = table.createChild();
-        Map<Table,PnDnTable> factory = new HashMap<>();
-        for (AbstractTable addTable : tableList1) {
-            PnDnTable pnDn = new PnDnTable(addTable.table, 1);
+        List<TableInfo> tableList1 = table.createChild();
+        List<TableInfo> tableList2 = table.createChild();
+        Map<Table,PnDnInfo> factory = new HashMap<>();
+        for (TableInfo addTable : tableList1) {
+            PnDnInfo pnDn = new PnDnInfo(addTable.table, 1);
             factory.put(pnDn.table, pnDn);
         }
-        for (AbstractTable addTable : tableList2) {
-            PnDnTable pnDnTable = factory.get(addTable.table);
+        for (TableInfo addTable : tableList2) {
+            PnDnInfo pnDnTable = factory.get(addTable.table);
             Assert.assertNotNull(pnDnTable);
         }
     }
@@ -971,10 +971,10 @@ N*4e 8h7g+ 0 0 2
      * @param flag true:手がある, false:手がない
      */
     protected void findTe(Table table, String teString, boolean flag) {
-        List<AbstractTable> list = table.createChild();
+        List<TableInfo> list = table.createChild();
         int te = Table.changeTeStringToInt(teString);
         boolean result = false;
-        for (AbstractTable addTable : list) {
+        for (TableInfo addTable : list) {
             int newTe = table.getNewTe(addTable.table);
             if (te == newTe) {
                 result = true;
@@ -1206,7 +1206,7 @@ N*4e 8h7g+ 0 0 2
      */
     static long[] perft(Table t, int depth) {
         long[] r = new long[2];
-        for (AbstractTable a : t.createChild()) {
+        for (TableInfo a : t.createChild()) {
             if ((depth <= 1) || a.table.equals(t)) {
                 r[0]++;
                 r[1] += a.table.hashCode();
@@ -1223,7 +1223,7 @@ N*4e 8h7g+ 0 0 2
         Random rand = new Random(seed);
         Table t = new Table(null, 0);
         for (int i = 0; i < moves; i++) {
-            List<AbstractTable> c = t.createChild();
+            List<TableInfo> c = t.createChild();
             if (c.size() <= 1) {
                 break;
             }
@@ -1320,7 +1320,7 @@ N*4e 8h7g+ 0 0 2
     /** createChild() (全部の手をまとめて作る) の手の列 */
     private static List<Integer> createChildMoves(Table parent) {
         List<Integer> moves = new ArrayList<>();
-        for (AbstractTable c : parent.createChild()) {
+        for (TableInfo c : parent.createChild()) {
             moves.add(c.table.equals(parent) ? WIN : parent.getNewTe(c.table));
         }
         return moves;
@@ -1344,7 +1344,7 @@ N*4e 8h7g+ 0 0 2
                 if (new AllBitboard(t).isKingAttacked(t.getSide())) {
                     oute++;
                 }
-                List<AbstractTable> c = t.createChild();
+                List<TableInfo> c = t.createChild();
                 if (c.isEmpty() || c.getFirst().table.equals(t)) {
                     break; // 詰み、または勝ち
                 }
@@ -1381,7 +1381,7 @@ N*4e 8h7g+ 0 0 2
         for (long seed = 1; seed <= 200; seed++) {
             Table t = randomPosition(seed, (int) (seed % 150));
             int side = t.getSide();
-            for (AbstractTable c : t.createChild()) {
+            for (TableInfo c : t.createChild()) {
                 if (c.table.equals(t)) {
                     continue; // 勝ち宣言
                 }
@@ -1435,14 +1435,14 @@ N*4e 8h7g+ 0 0 2
     public void noFuMateDropTest() {
         // 後手玉 1一, 後手桂 2一, 後手香 2二 (玉の逃げ道なし), 先手香 1三 (1二に利く), 先手玉 5九, 先手の持ち駒 歩
         Table t = new Table("sfen 7nk/7l1/8L/9/9/9/9/9/4K4 b P 1");
-        for (AbstractTable c : t.createChild()) {
+        for (TableInfo c : t.createChild()) {
             String te = Table.changeTeIntToString(t.getNewTe(c.table));
             assertNotEquals("打ち歩詰め " + te, "+0012FU", te);
         }
         // 玉の頭に打っても詰みでなければ打てる (香を外して 1二 の歩を玉で取れるようにする)
         Table t2 = new Table("sfen 7nk/7l1/9/9/9/9/9/9/4K4 b P 1");
         boolean found = false;
-        for (AbstractTable c : t2.createChild()) {
+        for (TableInfo c : t2.createChild()) {
             found |= "+0012FU".equals(Table.changeTeIntToString(t2.getNewTe(c.table)));
         }
         assertTrue("打ち歩詰めでない歩打ちが生成されない", found);
@@ -1453,11 +1453,11 @@ N*4e 8h7g+ 0 0 2
     public void noSameTableChildTest() {
         for (long seed = 1; seed <= 300; seed++) {
             Table t = randomPosition(seed, (int) (seed % 150));
-            List<AbstractTable> children = t.createChild();
+            List<TableInfo> children = t.createChild();
             if (children.size() <= 1) {
                 continue;
             }
-            for (AbstractTable c : children) {
+            for (TableInfo c : children) {
                 assertNotEquals("seed=" + seed + "\n" + t, c.table, t);
             }
         }
@@ -1495,7 +1495,7 @@ N*4e 8h7g+ 0 0 2
         Table before = new Table(SFEN);
         Table expected = dropPawn();
         boolean found = false;
-        for (AbstractTable child : before.createChild()) {
+        for (TableInfo child : before.createChild()) {
             if (child.table.equals(expected)) {
                 found = true;
                 break;
@@ -1551,9 +1551,9 @@ N*4e 8h7g+ 0 0 2
                 out.writeInt(Integer.signum(t.compareTo(prev)));
                 out.writeBoolean(t.equals(prev));
                 out.writeBoolean(t.equalsTableOnly(prev));
-                final List<AbstractTable> children = t.createChild();
+                final List<TableInfo> children = t.createChild();
                 out.writeInt(children.size());
-                for (AbstractTable c : children) {
+                for (TableInfo c : children) {
                     RegressionHelper.writeLongs(out, c.table.createUndo());
                     out.writeInt(c.table.hashCode());
                     out.writeInt(t.getNewTe(c.table));

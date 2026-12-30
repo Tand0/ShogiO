@@ -1,7 +1,7 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.PnDnTable;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.PnDnInfo;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 
 import java.util.ArrayList;
@@ -26,7 +26,7 @@ public class EnginePnDn extends Engine {
      * 詰みがある局面 → 詰ませる手 (指した後の局面と、詰み筋の表示に使う PnDn テーブル)。
      * 先読みで見つけた詰みを、相手が指した後に探索し直さずに返すために使う
      */
-    private final Map<Table, PnDnTable> mateCache = lruMap();
+    private final Map<Table, PnDnInfo> mateCache = lruMap();
 
     /**
      * 詰みが無かった局面 → 探索した最大局面数。
@@ -73,7 +73,7 @@ public class EnginePnDn extends Engine {
             return; // r が入ってなければ終了
         }
         // テーブルを取得する
-        AbstractTable lastTable = r.addTableList().getLast();
+        TableInfo lastTable = r.addTableList().getLast();
         if (lastTable == null) {
             fail(r);
             return; // データ取れない
@@ -81,7 +81,7 @@ public class EnginePnDn extends Engine {
         final Table root = lastTable.table;
         //
         // 先読みで詰みが見つかっている
-        final PnDnTable cached = mateCache.get(root);
+        final PnDnInfo cached = mateCache.get(root);
         if (cached != null) {
             setMate(r, root, cached);
             return;
@@ -92,7 +92,7 @@ public class EnginePnDn extends Engine {
             return;
         }
         //
-        PnDnTable target = emi.createNow(root);
+        PnDnInfo target = emi.createNow(root);
         //
         // 結果を出す
         if (target != null) {
@@ -113,12 +113,12 @@ public class EnginePnDn extends Engine {
      * @param root 今の局面
      * @param mate 詰ませる手 (指した後の局面の PnDn テーブル)
      */
-    private void setMate(EngineRequest r, Table root, PnDnTable mate) {
+    private void setMate(EngineRequest r, Table root, PnDnInfo mate) {
         if (Repetition.judge(r.addTableList(), mate.table) != Repetition.Result.NONE) {
             return;  // 詰みの筋でも、この王手で同じ局面が 4 回目になると、連続王手の千日手で負ける。探索に任せる
         }
         // displayするか否か設定する
-        List<AbstractTable> displayList = null;
+        List<TableInfo> displayList = null;
         if (r.display()) { // 詰み筋を表示ルーチン側に渡す
             displayList = new ArrayList<>();
             displayList.addFirst(r.addTableList().getFirst()); // 元の状況
@@ -142,9 +142,9 @@ public class EnginePnDn extends Engine {
             return;  // 読む局面が無い
         }
         final Table root = p.addTableList().getLast().table;  // 相手の手番の局面
-        final List<AbstractTable> replies = root.createChild();
+        final List<TableInfo> replies = root.createChild();
         for (int maxTable : PONDER_MAX_TABLE) {
-            for (AbstractTable reply : replies) {
+            for (TableInfo reply : replies) {
                 if (isInterruptOrTimeout()) {
                     return;
                 }
@@ -156,7 +156,7 @@ public class EnginePnDn extends Engine {
                 if ((tried != null) && (maxTable <= tried)) {
                     continue;  // この局面数ではもう読んだ
                 }
-                final PnDnTable target = emi.createNow(t, maxTable);
+                final PnDnInfo target = emi.createNow(t, maxTable);
                 if ((target != null) && (target.getPn(0) == 0)) {
                     mateCache.put(t, target);
                 } else if (!isInterruptOrTimeout()) {

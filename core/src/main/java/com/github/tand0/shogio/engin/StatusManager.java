@@ -1,14 +1,14 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.TensoInterface;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.AbstractTable;
-import com.github.tand0.shogio.util.EndTable;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.EndInfo;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -97,13 +97,13 @@ public class StatusManager implements SendListener, Runnable {
     private ST serverState = ST.START;
 
     /** 指し手の情報 */
-    private final List<AbstractTable> allTableList = new ArrayList<>();
+    private final List<TableInfo> allTableList = new ArrayList<>();
 
     /** true: 今の対局は投了 (#RESIGN) で終わった。投了した側が負け (createTopOpBad() で使う) */
     private boolean resigned;
 
     /** 最高にダメな手のリスト (このスレッドが追加し、エンジンのスレッドが読むので、同時に使えるものにする) */
-    private final Set<AbstractTable> topObBadAddTableSet = ConcurrentHashMap.newKeySet();
+    private final Set<TableInfo> topObBadAddTableSet = ConcurrentHashMap.newKeySet();
 
     /** true: 対局が終わり、エンジンが止まりきるのを待っている (エンジンのスレッドからも読む) */
     private volatile boolean waitingIdle;
@@ -474,7 +474,7 @@ public class StatusManager implements SendListener, Runnable {
     /** 最高にダメな手のリストの取得
      * @return 最高にダメな手のリスト
      */
-    public Set<AbstractTable> topObBadTeTableSet() {
+    public Set<TableInfo> topObBadTeTableSet() {
         return topObBadAddTableSet;
     }
 
@@ -1301,10 +1301,10 @@ public class StatusManager implements SendListener, Runnable {
                 allTableList.clear(); // クリアする
                 resigned = false;
                 if (summaryTables.isEmpty()) {
-                    allTableList.add(new AbstractTable(new Table(null, 0)));  // 平手
+                    allTableList.add(new TableInfo(new Table(null, 0)));  // 平手
                 } else {
                     for (Table table : summaryTables) {
-                        allTableList.add(new AbstractTable(table));
+                        allTableList.add(new TableInfo(table));
                     }
                 }
                 forGUI.send(new EngineKifuResponse(allTableList));
@@ -1475,12 +1475,12 @@ public class StatusManager implements SendListener, Runnable {
      * @throws InterruptedException 割り込まれた場合
      */
     public void invokeYourTurn(String teString) throws InterruptedException {
-        AbstractTable lastTable = allTableList.getLast();
+        TableInfo lastTable = allTableList.getLast();
         int te = Table.changeTeStringToInt(teString);
         Table newTable = new Table(lastTable.table, te);
         countTime(teString);  // 自分の手なら、使った時間を数える
         forGUI.send(gameRecord.timeLog(teString));  // 1 手の消費時間と、両者の累計
-        allTableList.add(new AbstractTable(newTable));
+        allTableList.add(new TableInfo(newTable));
         forGUI.send(new EngineKifuResponse(allTableList));
         //
         // 待ち時間を決める
@@ -1677,7 +1677,7 @@ public class StatusManager implements SendListener, Runnable {
      * @param turn 手数
      * @return 選んだ応答 (合法手が無い場合は、te() が LOS の応答)
      */
-    static EngineResponse chooseResponse(List<EngineStatus> statusList, AbstractTable now, int turn) {
+    static EngineResponse chooseResponse(List<EngineStatus> statusList, TableInfo now, int turn) {
         for (EngineStatus status : statusList) {
             final EngineResponse res = status.engine.getNow();  // ほかのスレッドが変えるので、1 回だけ読む
             if ((res != null) && now.table.equals(res.oldTable()) && (res.te() != TableDefine.LOS)) {
@@ -1754,7 +1754,7 @@ public class StatusManager implements SendListener, Runnable {
             }
             return;
         }
-        List<AbstractTable> addTableList = List.of(new AbstractTable(oldNewTable.newTable()));
+        List<TableInfo> addTableList = List.of(new TableInfo(oldNewTable.newTable()));
         // MinMax は時間制限が無いと長く止まることがあるので、MCTS (PUCT) と同じ時間で打ち切る
         final long limit = (engine == explorerMinMax)
                 ? (EngineClock.now() + EngineExplorerPuct.NO_LIMIT_MS) : 0;
@@ -1784,13 +1784,13 @@ public class StatusManager implements SendListener, Runnable {
      * @return 1 行以上ある結果
      */
     static EngineResponse withShownRow(EngineResponse result, Table table) {
-        final List<? extends AbstractTable> list = result.displayList();
-        final EndTable end = EndTable.of(table);
+        final List<? extends TableInfo> list = result.displayList();
+        final EndInfo end = EndInfo.of(table);
         if ((end == null) && (list != null) && !list.isEmpty()) {
             return result;
         }
         return new EngineResponse(result.turn(), result.oldTable(), result.newTable(), result.cls(),
-                List.of((end != null) ? end : new AbstractTable(table)), (end != null) ? end.eval : result.eval());
+                List.of((end != null) ? end : new TableInfo(table)), (end != null) ? end.eval : result.eval());
     }
 
     /** 手動で探索し終えたときに GUI に知らせる文を作る
@@ -1816,7 +1816,7 @@ public class StatusManager implements SendListener, Runnable {
             forGUI.send("invokeDisplay() response==null");
             return;
         }
-        List<? extends AbstractTable> displayList = response.displayList();
+        List<? extends TableInfo> displayList = response.displayList();
         if (displayList == null) {
             forGUI.send("invokeDisplay() displayList==null");
             return;
@@ -1845,7 +1845,7 @@ public class StatusManager implements SendListener, Runnable {
                 null, allTableList.size(), allTableList, true, 0);
         engineRecordEval.createNow(req);
         EngineResponse res = engineRecordEval.getNow();
-        List<? extends AbstractTable> teTableList =
+        List<? extends TableInfo> teTableList =
                 (res != null) ? res.displayList() : new ArrayList<>();
         //
         // ここから、負けの原因になった手を探す
@@ -1868,7 +1868,7 @@ public class StatusManager implements SendListener, Runnable {
      * @param losSide 負けた側の手番 (0:先手, 1:後手)
      * @throws InterruptedException 割り込まれた場合
      */
-    void registerBadTable(List<? extends AbstractTable> teTableList, int losSide) throws InterruptedException {
+    void registerBadTable(List<? extends TableInfo> teTableList, int losSide) throws InterruptedException {
         final BadMove bad = getBadMove(teTableList, losSide);
         if ((bad == null) || ! topObBadAddTableSet.add(bad.table())) {
             return; // ダメな手が無い、または登録済み
@@ -1885,7 +1885,7 @@ public class StatusManager implements SendListener, Runnable {
      * @param before 指す前の勝率 (先手視点。平均)
      * @param after 指した後の勝率 (先手視点。平均)
      */
-    record BadMove(AbstractTable table, int turn, float before, float after) { }
+    record BadMove(TableInfo table, int turn, float before, float after) { }
 
     /** 対局が終わった後の悪手の確認が終わったことを GUI に知らせる文字列の先頭。
      * 悪手を覚えておく道具 (tool の CsaMyAppBridge) は、これを受け取ってから保存して終わる */
@@ -1918,7 +1918,7 @@ public class StatusManager implements SendListener, Runnable {
      * @param losSide 負けた側の手番 (0:先手, 1:後手)
      * @return 負けの原因になった手。無ければ null
      */
-    static BadMove getBadMove(List<? extends AbstractTable> teTableList, int losSide) {
+    static BadMove getBadMove(List<? extends TableInfo> teTableList, int losSide) {
         BadMove worst = null;
         float worstDrop = 0f;
         for (int i = BAD_MOVE_SKIP_TURNS + 1; i + 1 < teTableList.size(); i++) {
@@ -1950,9 +1950,9 @@ public class StatusManager implements SendListener, Runnable {
      * @param losSide 負けた側の手番 (0:先手, 1:後手)
      * @return 勝率 (0～1)。局面や評価値が無ければ NaN
      */
-    private static float loserRate(List<? extends AbstractTable> teTableList, int index, int losSide) {
+    private static float loserRate(List<? extends TableInfo> teTableList, int index, int losSide) {
         if ((index < 0) || (teTableList.size() <= index)
-                || !(teTableList.get(index) instanceof MinMaxEvalTable t)) {
+                || !(teTableList.get(index) instanceof EvalInfo t)) {
             return Float.NaN;
         }
         return (losSide == 0) ? t.eval : (1f - t.eval);

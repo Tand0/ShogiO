@@ -38,11 +38,11 @@ public class EngineExplorerMinMaxTest {
     @Before
     public void setUp() {
         // ダミーの悪手セット
-        Set<AbstractTable> badSet = new HashSet<>();
+        Set<TableInfo> badSet = new HashSet<>();
         Table table = new Table(null, 0);
         int te =  Table.changeTeStringToInt("+9796FU");
         table = new Table(table, te);
-        badSet.add(new AbstractTable(table));
+        badSet.add(new TableInfo(table));
 
         engine = new EngineExplorerMinMax(mockTenso, badSet);
         engine.maxTableFactory(1000000);
@@ -82,9 +82,9 @@ public class EngineExplorerMinMaxTest {
     @Test
     public void createNowTest() {
         Table table = new Table(null, 0);
-        AbstractTable addTable = new AbstractTable(table);
+        TableInfo addTable = new TableInfo(table);
         int turn = -1;
-        List<AbstractTable> addTableList = new ArrayList<>();
+        List<TableInfo> addTableList = new ArrayList<>();
         addTableList.add(addTable);
         boolean display = false;
         EngineRequest req = new EngineRequest(forResult, turn, addTableList, display, 0);
@@ -99,7 +99,7 @@ public class EngineExplorerMinMaxTest {
     @Test
     public void alphaBetaTest() {
         Table table = new Table(null, 0);
-        MinMaxEvalTable evalTable = new MinMaxEvalTable(table, 0.3f, 20);
+        EvalInfo evalTable = new EvalInfo(table, 0.3f, 20);
 
         float alpha = EngineExplorerMinMax.MIN_VALUE;
         float beta = EngineExplorerMinMax.MAX_VALUE;
@@ -122,12 +122,12 @@ public class EngineExplorerMinMaxTest {
         e.maxSon(30);
         e.maxNoChange(1000);
         Table table = new Table(null, 0);
-        MinMaxEvalTable root = new MinMaxEvalTable(table, 0.5f, 0);
+        EvalInfo root = new EvalInfo(table, 0.5f, 0);
         e.alphaBeta(root, 0, 1, EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE, table, null);
         assertNotNull(root.childCache);
         assertEquals(30, root.childCache.length);
         assertEquals(30, count[0]);
-        MinMaxEvalTable[] snapshot = root.childCache.clone();
+        EvalInfo[] snapshot = root.childCache.clone();
         //
         e.alphaBeta(root, 0, 1, EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE, table, null);
         assertEquals("再展開では評価しない", 30, count[0]);
@@ -138,7 +138,7 @@ public class EngineExplorerMinMaxTest {
     @Test
     public void childCacheNotStoredWhenInterruptedTest() throws InterruptedException {
         Table table = new Table(null, 0);
-        MinMaxEvalTable root = new MinMaxEvalTable(table, 0.5f, 0);
+        EvalInfo root = new EvalInfo(table, 0.5f, 0);
         engine.send(new EngineStop());
         engine.alphaBeta(root, 0, 1, EngineExplorerMinMax.MIN_VALUE, EngineExplorerMinMax.MAX_VALUE, table, null);
         assertNull(root.childCache);
@@ -154,7 +154,7 @@ public class EngineExplorerMinMaxTest {
         Table table = new Table(null, 0);
         EngineResponse res = EngineTestUtil.think(e, EngineTestUtil.request(table, 0, false));
         float max = -1;
-        for (AbstractTable c : table.createChild()) {
+        for (TableInfo c : table.createChild()) {
             max = Math.max(max, EngineTestUtil.HASH_TENSO.runCompiledModel(c.table));
         }
         assertEquals(max, res.eval(), 0f);
@@ -213,7 +213,7 @@ public class EngineExplorerMinMaxTest {
                 return false;
             }
         };
-        PnDnTable mate = checker.createNow(table);
+        PnDnInfo mate = checker.createNow(table);
         return (mate != null) && (mate.getPn(0) == 0);
     }
 
@@ -225,20 +225,20 @@ public class EngineExplorerMinMaxTest {
         assertTrue(opponentHasMate(bad));  // 前提: ▲1六歩 は詰まされる
         //
         EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>());
-        List<MinMaxEvalTable> candidates = new ArrayList<>();
-        candidates.add(new MinMaxEvalTable(bad, 0.5f, 0));
-        for (AbstractTable c : root.createChild()) {
+        List<EvalInfo> candidates = new ArrayList<>();
+        candidates.add(new EvalInfo(bad, 0.5f, 0));
+        for (TableInfo c : root.createChild()) {
             if (!c.table.equals(bad)) {
-                candidates.add(new MinMaxEvalTable(c.table, 0.5f, 0));
+                candidates.add(new EvalInfo(c.table, 0.5f, 0));
             }
         }
-        MinMaxEvalTable chosen = e.chooseNotMated(candidates);
+        EvalInfo chosen = e.chooseNotMated(candidates);
         assertNotNull(chosen);
         assertNotEquals(bad, chosen.table);
         assertFalse(opponentHasMate(chosen.table));
         //
         // 詰まされる手しか無ければ null (最善手のままにする)
-        assertNull(e.chooseNotMated(List.of(new MinMaxEvalTable(bad, 0.5f, 0))));
+        assertNull(e.chooseNotMated(List.of(new EvalInfo(bad, 0.5f, 0))));
     }
 
     /** ほかの係がもう確かめた結果があれば、読み直さずに使う */
@@ -254,8 +254,8 @@ public class EngineExplorerMinMaxTest {
                 return afterMove.equals(other);
             }
         };
-        MinMaxEvalTable first = new MinMaxEvalTable(other, 0.5f, 0);
-        MinMaxEvalTable second = new MinMaxEvalTable(bad, 0.5f, 0);
+        EvalInfo first = new EvalInfo(other, 0.5f, 0);
+        EvalInfo second = new EvalInfo(bad, 0.5f, 0);
         assertSame(second, e.chooseNotMated(List.of(first, second)));  // 係の結果だけで決まる
     }
 
@@ -282,8 +282,8 @@ public class EngineExplorerMinMaxTest {
     public void avoidMatedMoveTest() {
         Table root = new Table(MATE_THREAT_SFEN);
         EngineExplorerMinMax e = new EngineExplorerMinMax(EngineTestUtil.HASH_TENSO, new HashSet<>());
-        List<AbstractTable> list = new ArrayList<>();
-        list.add(new AbstractTable(root));
+        List<TableInfo> list = new ArrayList<>();
+        list.add(new TableInfo(root));
         long start = System.currentTimeMillis();
         EngineRequest r = new EngineRequest(EngineTestUtil.NOP_LISTENER, 0, list, false, start + 2000);
         EngineResponse res = EngineTestUtil.think(e, r);
@@ -305,23 +305,23 @@ public class EngineExplorerMinMaxTest {
         e.maxNoChange(1000);
         e.maxEvalCache(0);
         List<Object> sent = new ArrayList<>();
-        List<AbstractTable> history = new ArrayList<>();
-        history.add(new AbstractTable(EngineTestUtil.play()));
+        List<TableInfo> history = new ArrayList<>();
+        history.add(new TableInfo(EngineTestUtil.play()));
         //
         // 1 手目: 比べる相手が無いので延長しない
         assertTrue(thinkMillis(e, sent, history) < 1000);
         assertTrue(sent.isEmpty());
         //
         // 評価がほとんど動かなければ延長しない
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU")));
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU")));
         assertTrue(thinkMillis(e, sent, history) < 1000);
         assertTrue(sent.isEmpty());
         //
         // 評価が大きく動いたら 1 回だけ延長する
         base[0] = 0.2f;
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU", "+2726FU")));
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU", "+2726FU", "-8384FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU", "+2726FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU", "+2726FU", "-8384FU")));
         long elapsed = thinkMillis(e, sent, history);
         assertTrue("延長していない: " + elapsed + " ms", 1000 <= elapsed);
         assertTrue("延長した時刻を過ぎた: " + elapsed + " ms", elapsed < 2500);
@@ -330,9 +330,9 @@ public class EngineExplorerMinMaxTest {
         //
         // 1 つ前の自分の手番を探索していなければ (別の対局など)、評価が違っても延長しない
         base[0] = 0.8f;
-        List<AbstractTable> other = List.of(new AbstractTable(EngineTestUtil.play("+2726FU")),
-                new AbstractTable(EngineTestUtil.play("+2726FU", "-8384FU")),
-                new AbstractTable(EngineTestUtil.play("+2726FU", "-8384FU", "+2625FU")));
+        List<TableInfo> other = List.of(new TableInfo(EngineTestUtil.play("+2726FU")),
+                new TableInfo(EngineTestUtil.play("+2726FU", "-8384FU")),
+                new TableInfo(EngineTestUtil.play("+2726FU", "-8384FU", "+2625FU")));
         assertTrue(thinkMillis(e, sent, other) < 1000);
         assertEquals(1, sent.size());
     }
@@ -352,15 +352,15 @@ public class EngineExplorerMinMaxTest {
         e.maxTableFactory(limit);
         e.maxNoChange(1000);
         List<Object> sent = new ArrayList<>();
-        List<AbstractTable> history = new ArrayList<>();
-        history.add(new AbstractTable(EngineTestUtil.play()));
+        List<TableInfo> history = new ArrayList<>();
+        history.add(new TableInfo(EngineTestUtil.play()));
         thinkMillis(e, sent, history);
         assertTrue(sent.isEmpty());
         //
         base[0] = 0.2f;
         e.maxEvalCache(0);
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU")));
-        history.add(new AbstractTable(EngineTestUtil.play("+7776FU", "-3334FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU")));
+        history.add(new TableInfo(EngineTestUtil.play("+7776FU", "-3334FU")));
         assertTrue(thinkMillis(e, sent, history) < 2500);
         assertEquals(1, sent.size());
         assertNotNull(e.getNow().newTable());
@@ -378,7 +378,7 @@ public class EngineExplorerMinMaxTest {
         }
         final int pos = p;  // 7六
         final Set<Table> firstMoves = new HashSet<>();
-        for (AbstractTable c : init.createChild()) {
+        for (TableInfo c : init.createChild()) {
             firstMoves.add(c.table);
         }
         final long start = System.currentTimeMillis();
@@ -403,7 +403,7 @@ public class EngineExplorerMinMaxTest {
         e.maxNoChange(1000);
         List<Object> sent = new ArrayList<>();
         EngineResponse res = EngineTestUtil.think(e, new EngineRequest(sent::add, 1,
-                List.of(new AbstractTable(init)), false, start + 2000, start + 4000));
+                List.of(new TableInfo(init)), false, start + 2000, start + 4000));
         assertTrue(slept[0]);
         assertEquals(List.of("extend time: 0.900 -> 0.300"),
                 sent.stream().map(x -> ((GUIMessage) x).message()).toList());
@@ -418,7 +418,7 @@ public class EngineExplorerMinMaxTest {
      * @param history 対局の履歴
      * @return かかった時間 (ミリ秒)
      */
-    private static long thinkMillis(EngineExplorerMinMax e, List<Object> sent, List<AbstractTable> history) {
+    private static long thinkMillis(EngineExplorerMinMax e, List<Object> sent, List<TableInfo> history) {
         long start = System.currentTimeMillis();
         EngineTestUtil.think(e, new EngineRequest(sent::add, history.size(), history, false,
                 start + 500, start + 2000));
@@ -430,17 +430,17 @@ public class EngineExplorerMinMaxTest {
      * 次の ▲4八銀→3九銀 は前の手を元に戻す手
      * @return [4 手前は無し] 2 手前 (▲3九銀の局面)、1 手前、今の局面
      */
-    private static List<AbstractTable> undoHistory() {
+    private static List<TableInfo> undoHistory() {
         Table h0 = new Table("sfen 4k4/9/9/9/9/9/9/9/4K1S2 b - 1");
         Table h1 = new Table(h0, Table.changeTeStringToInt("+3948GI"));
         Table h2 = new Table(h1, Table.changeTeStringToInt("-5141OU"));
-        return List.of(new AbstractTable(h0), new AbstractTable(h1), new AbstractTable(h2));
+        return List.of(new TableInfo(h0), new TableInfo(h1), new TableInfo(h2));
     }
 
     /** 駒を少し前にいたマスへ戻す手の判定と、履歴から自分の手番だった局面を取り出す処理 */
     @Test
     public void isReturnMoveTest() {
-        List<AbstractTable> history = undoHistory();
+        List<TableInfo> history = undoHistory();
         Table h0 = history.get(0).table;
         Table root = history.get(2).table;
         List<Table> past = EngineExplorerMinMax.pastMyTables(history);
@@ -460,8 +460,8 @@ public class EngineExplorerMinMaxTest {
         Table a2 = new Table(a1, Table.changeTeStringToInt("-5141OU"));
         Table a3 = new Table(a2, Table.changeTeStringToInt("+3938GI"));
         Table a4 = new Table(a3, Table.changeTeStringToInt("-4151OU"));
-        List<AbstractTable> h2 = List.of(new AbstractTable(a0), new AbstractTable(a1),
-                new AbstractTable(a2), new AbstractTable(a3), new AbstractTable(a4));
+        List<TableInfo> h2 = List.of(new TableInfo(a0), new TableInfo(a1),
+                new TableInfo(a2), new TableInfo(a3), new TableInfo(a4));
         Table kingBack = new Table(a4, Table.changeTeStringToInt("+4859OU"));
         assertTrue(EngineExplorerMinMax.isReturnMove(a4, kingBack, EngineExplorerMinMax.pastMyTables(h2), 0));
         // 範囲 (UNDO_WINDOW) より古い局面は見ない
@@ -494,7 +494,7 @@ public class EngineExplorerMinMaxTest {
     /** 駒を前にいたマスへ戻す手は、評価が少し良くても選ばない (履歴が無ければ選ぶ) */
     @Test
     public void penalizeUndoTest() {
-        List<AbstractTable> history = undoHistory();
+        List<TableInfo> history = undoHistory();
         Table root = history.get(2).table;
         Table undo = new Table(root, Table.changeTeStringToInt("+4839GI"));
         // 元に戻す手だけを、ほかの手より 1% 良く見る評価関数

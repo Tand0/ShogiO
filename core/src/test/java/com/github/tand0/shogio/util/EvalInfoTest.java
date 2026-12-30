@@ -3,8 +3,8 @@ package com.github.tand0.shogio.util;
 import org.junit.Assert;
 import org.junit.Test;
 
-/** MinMaxEvalTable のテスト */
-public class MinMaxEvalTableTest {
+/** EvalInfo のテスト */
+public class EvalInfoTest {
     /** 初期局面 (先手番) */
     private final Table sente = new Table(null, 0);
     /** 1手指した局面 (後手番) */
@@ -15,7 +15,7 @@ public class MinMaxEvalTableTest {
     /** コンストラクタと nowLevel() のテスト */
     @Test
     public void constructorTest() {
-        MinMaxEvalTable t = new MinMaxEvalTable(sente, 0.25f, 7);
+        EvalInfo t = new EvalInfo(sente, 0.25f, 7);
         Assert.assertSame(sente, t.table);
         Assert.assertEquals(0.25f, t.eval, 0f);
         Assert.assertEquals(7, t.nowLevel);
@@ -26,7 +26,7 @@ public class MinMaxEvalTableTest {
     /** display() のテスト */
     @Test
     public void displayTest() {
-        MinMaxEvalTable t = new MinMaxEvalTable(gote, 0.5f, 7);
+        EvalInfo t = new EvalInfo(gote, 0.5f, 7);
         String s = t.display(sente);
         Assert.assertTrue(s.startsWith(gote.display(sente)));
         Assert.assertTrue(s.contains("%"));
@@ -36,16 +36,16 @@ public class MinMaxEvalTableTest {
     /** equals() のテスト */
     @Test
     public void equalsTest() {
-        MinMaxEvalTable a = new MinMaxEvalTable(sente, 0.25f, 0);
+        EvalInfo a = new EvalInfo(sente, 0.25f, 0);
         Assert.assertEquals(a, a);
         // 局面が同じなら評価値が違っても同じ
-        Assert.assertEquals(a, new MinMaxEvalTable(sente, 0.75f, 1));
+        Assert.assertEquals(a, new EvalInfo(sente, 0.75f, 1));
         // 局面が違っても評価値が同じなら同じ
-        Assert.assertEquals(a, new MinMaxEvalTable(gote, 0.25f, 1));
+        Assert.assertEquals(a, new EvalInfo(gote, 0.25f, 1));
         // 局面も評価値も違えば異なる
-        Assert.assertNotEquals(a, new MinMaxEvalTable(gote, 0.75f, 1));
-        // MinMaxEvalTable 以外
-        Assert.assertNotEquals(a, new AbstractTable(gote));
+        Assert.assertNotEquals(a, new EvalInfo(gote, 0.75f, 1));
+        // EvalInfo 以外
+        Assert.assertNotEquals(a, new TableInfo(gote));
         Assert.assertNotEquals(a, "x");
         Assert.assertNotEquals(null, a);
     }
@@ -53,19 +53,19 @@ public class MinMaxEvalTableTest {
     /** compareTo() のテスト */
     @Test
     public void compareToTest() {
-        MinMaxEvalTable low = new MinMaxEvalTable(sente, 0.25f, 0);
-        MinMaxEvalTable high = new MinMaxEvalTable(gote, 0.75f, 1);
+        EvalInfo low = new EvalInfo(sente, 0.25f, 0);
+        EvalInfo high = new EvalInfo(gote, 0.75f, 1);
         // 同じなら 0
         Assert.assertEquals(0, low.compareTo(low));
-        Assert.assertEquals(0, low.compareTo(new MinMaxEvalTable(sente2, 0.25f, 2)));
+        Assert.assertEquals(0, low.compareTo(new EvalInfo(sente2, 0.25f, 2)));
         // 先手番: 相手の評価値が高いと -1、低いと 1
         Assert.assertEquals(-1, low.compareTo(high));
-        Assert.assertEquals(1, new MinMaxEvalTable(sente2, 0.75f, 2)
-                .compareTo(new MinMaxEvalTable(gote, 0.25f, 1)));
+        Assert.assertEquals(1, new EvalInfo(sente2, 0.75f, 2)
+                .compareTo(new EvalInfo(gote, 0.25f, 1)));
         // 後手番: 相手の評価値が高いと 1、低いと -1
         Assert.assertEquals(-1, high.compareTo(low));
-        Assert.assertEquals(1, new MinMaxEvalTable(gote, 0.25f, 1)
-                .compareTo(new MinMaxEvalTable(sente2, 0.75f, 2)));
+        Assert.assertEquals(1, new EvalInfo(gote, 0.25f, 1)
+                .compareTo(new EvalInfo(sente2, 0.75f, 2)));
     }
 
     /** 高速化の前に記録した regressionTest() の値 */
@@ -77,16 +77,16 @@ public class MinMaxEvalTableTest {
     public void regressionTest() {
         final java.util.List<Table> tables = RegressionHelper.randomTables(10, 80);
         final java.util.Random r = new java.util.Random(7);
-        final java.util.List<MinMaxEvalTable> list = new java.util.ArrayList<>();
+        final java.util.List<EvalInfo> list = new java.util.ArrayList<>();
         for (int i = 0; i < 600; i++) {
             final Table t = tables.get(r.nextInt(tables.size()));
-            list.add(new MinMaxEvalTable(t, r.nextInt(6) / 5f, i));
+            list.add(new EvalInfo(t, r.nextInt(6) / 5f, i));
         }
         final String actual = RegressionHelper.digest(out -> {
             for (int i = 0; i < list.size(); i++) {
                 for (int j = 0; j < 40; j++) {
-                    final MinMaxEvalTable a = list.get(i);
-                    final MinMaxEvalTable b = list.get((i * 7 + j * 13) % list.size());
+                    final EvalInfo a = list.get(i);
+                    final EvalInfo b = list.get((i * 7 + j * 13) % list.size());
                     out.writeInt(a.compareTo(b));
                     out.writeBoolean(a.equals(b));
                     out.writeBoolean(a.equals(b.table));
@@ -99,8 +99,8 @@ public class MinMaxEvalTableTest {
     /** 手数が分からないとき (負の値) は、手数を表示しない */
     @Test
     public void displayLevelTest() {
-        final String known = new MinMaxEvalTable(gote, 0.25f, 0).display(sente);
-        final String unknown = new MinMaxEvalTable(gote, 0.25f, -1).display(sente);
+        final String known = new EvalInfo(gote, 0.25f, 0).display(sente);
+        final String unknown = new EvalInfo(gote, 0.25f, -1).display(sente);
         Assert.assertTrue(known, known.endsWith(" te:0"));
         Assert.assertEquals(known.substring(0, known.length() - " te:0".length()), unknown);
     }
@@ -108,7 +108,7 @@ public class MinMaxEvalTableTest {
     /** 置換表: 同じ深さで、窓に対して意味のある値だけ使える */
     @Test
     public void ttTest() {
-        MinMaxEvalTable t = new MinMaxEvalTable(new Table(null, 0), 0.5f, 0);
+        EvalInfo t = new EvalInfo(new Table(null, 0), 0.5f, 0);
         Assert.assertFalse("何も入れていない", t.canUseTt(0, 0f, 1f));
         //
         t.storeTt(3, 0.5f, 0.2f, 0.8f); // 窓の中: 正確な値

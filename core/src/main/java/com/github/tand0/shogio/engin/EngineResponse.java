@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 
@@ -24,7 +24,7 @@ import java.util.Objects;
  * @param eval        先手勝率
  */
 public record EngineResponse(int turn, Table oldTable, Table newTable, Class<?> cls,
-                             List<? extends AbstractTable> displayList, float eval) {
+                             List<? extends TableInfo> displayList, float eval) {
     /**
      * 将棋エンジンの戻り値
      *
@@ -76,7 +76,7 @@ public record EngineResponse(int turn, Table oldTable, Table newTable, Class<?> 
      * @return デバッグリスト (null: 将棋サーバとの対戦処理の場合)
      */
     @Override
-    public List<? extends AbstractTable> displayList() {
+    public List<? extends TableInfo> displayList() {
         return displayList;
     }
 

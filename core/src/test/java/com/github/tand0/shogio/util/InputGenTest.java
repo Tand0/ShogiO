@@ -246,7 +246,7 @@ public class InputGenTest {
                     }
                 }
                 count++;
-                java.util.List<AbstractTable> children = table.createChild();
+                java.util.List<TableInfo> children = table.createChild();
                 if (children.isEmpty()) {
                     break;
                 }

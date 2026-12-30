@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.InputGen;
 import com.github.tand0.shogio.util.MoveLabel;
 import com.github.tand0.shogio.util.PropertyDefine;
@@ -250,13 +250,13 @@ public class A008PolicyWrite {
         putInput(row, inputGen.getInput());
         row.putShort((short) answer).putShort((short) turn);
         if (use == Use.VAL) {
-            final List<AbstractTable> children = table.createChild();
+            final List<TableInfo> children = table.createChild();
             if (LEGAL_MAX < children.size()) {
                 return null;
             }
             row.putShort((short) children.size());
             boolean found = false;
-            for (AbstractTable child : children) {
+            for (TableInfo child : children) {
                 final int index = label.toIndex(table.getNewTe(child.table));
                 found |= index == answer;
                 row.putShort((short) index);

@@ -1,10 +1,9 @@
 package com.github.tand0.shogio.util;
 
-import java.util.List;
 import java.util.Locale;
 
 /** PnDn 値を保持する */
-public class PnDnTable extends AbstractTable {
+public class PnDnInfo extends TableInfo {
 	/** 証明数・反証数の 1 つ目 (or = 0 のときの証明数。配列をやめて、添字の計算と範囲の確認を省く) */
 	private int pnDn0;
 
@@ -15,7 +14,7 @@ public class PnDnTable extends AbstractTable {
 	public boolean expandFlag = false;
 
 	/** 子局面のキャッシュ (探索エンジンの高速化用) */
-	private PnDnTable[] childCache = null;
+	private PnDnInfo[] childCache = null;
 
 	/** childCache を作った時の or 値 */
 	private int childCacheOr = -1;
@@ -25,7 +24,7 @@ public class PnDnTable extends AbstractTable {
 	 * @param or 0: OR ノード、 1: AND ノード
 	 * @return キャッシュ。無い場合(または or が異なる場合)は null
 	 */
-	public PnDnTable[] getChildCache(int or) {
+	public PnDnInfo[] getChildCache(int or) {
 		return (childCacheOr == or) ? childCache : null;
 	}
 
@@ -34,7 +33,7 @@ public class PnDnTable extends AbstractTable {
 	 * @param or 0: OR ノード、 1: AND ノード
 	 * @param childCache 子局面のキャッシュ
 	 */
-	public void setChildCache(int or, PnDnTable[] childCache) {
+	public void setChildCache(int or, PnDnInfo[] childCache) {
 		this.childCacheOr = or;
 		this.childCache = childCache;
 	}
@@ -44,7 +43,7 @@ public class PnDnTable extends AbstractTable {
 	 * @param addTable 局面テーブル
 	 * @param wait Pn と Dn の初期値 (重みづけ)
 	 */
-	public PnDnTable(Table addTable, int wait) {
+	public PnDnInfo(Table addTable, int wait) {
 		super(addTable);
 		this.pnDn0 = wait; // 重みづけ
 		this.pnDn1 = wait; // 重みづけ
@@ -118,50 +117,34 @@ public class PnDnTable extends AbstractTable {
 	}
 
 	/**
-	 * 最小の Pn を設定する
-	 * @param pnDnTableList 子局面のリスト
+	 * 子局面の Pn の最小値と、Dn の合計値を設定する。
+	 * Dn に Integer.MAX_VALUE があれば、合計も Integer.MAX_VALUE にする。
+	 * 子局面が無ければ、Pn は Integer.MAX_VALUE、Dn は 0 になる。
+	 * [高速化] 最小値と合計値を 1 回の走査で求める。決着済み (Dn が 0) の子局面は Pn が Integer.MAX_VALUE なので、
+	 * 外さなくても結果は変わらない
+	 * @param children 子局面
 	 * @param or 0: OR ノード、 1: AND ノード
 	 */
-	public void setPnMin(List<PnDnTable> pnDnTableList, int or) {
-		int minValue = Integer.MAX_VALUE;
-		for (PnDnTable x : pnDnTableList) {
-			int value = x.getPn(or);
-			if (value < minValue) {
-				minValue = value;
-				if (minValue == 0) {
-					break;
-				}
-			}
-		}
-		this.setPn(or, minValue);
-	}
-
-	/**
-	 * Dn の合計を設定する (Integer.MAX_VALUE を含む場合は Integer.MAX_VALUE)
-	 * @param pnDnTableList 子局面のリスト
-	 * @param or 0: OR ノード、 1: AND ノード
-	 */
-	public void setDnSum(List<PnDnTable> pnDnTableList, int or) {
+	public void setPnDn(PnDnInfo[] children, int or) {
+		int min = Integer.MAX_VALUE;
 		int sum = 0;
-		for (PnDnTable x : pnDnTableList) {
-			int dn = x.getDn(or);
-			if (dn == Integer.MAX_VALUE) {
-				sum = Integer.MAX_VALUE;
-				break;
-			}
-			sum += dn;
+		for (PnDnInfo x : children) {
+			min = Math.min(min, x.getPn(or));
+			final int dn = x.getDn(or);
+			sum = ((sum == Integer.MAX_VALUE) || (dn == Integer.MAX_VALUE)) ? Integer.MAX_VALUE : (sum + dn);
 		}
+		this.setPn(or, min);
 		this.setDn(or, sum);
 	}
 
 	/** 同じ局面か？
-	 * @param x 比較対象 (AbstractTable または Table)
+	 * @param x 比較対象 (TableInfo または Table)
 	 * @return true:同じ、 false:同じでない
 	 */
 	@Override
 	public boolean equals(Object x) {
         return switch (x) {
-            case AbstractTable addTable -> table.equals(addTable.table);
+            case TableInfo addTable -> table.equals(addTable.table);
             case Table ignored -> table.equals(x);
             case null, default -> false;
         };

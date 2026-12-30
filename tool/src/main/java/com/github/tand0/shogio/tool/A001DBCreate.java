@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.util.DatabaseTable;
+import com.github.tand0.shogio.util.DatabaseInfo;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
@@ -373,7 +373,7 @@ public class A001DBCreate extends MyTimer {
             throws IOException,SQLException {
         //
         // ロードする
-        final List<DatabaseTable> evalList = new ArrayList<>();
+        final List<DatabaseInfo> evalList = new ArrayList<>();
         final boolean isCsa = TableDefine.runFile(fileName, stream, evalList, learn, rate);
         if (evalList.isEmpty()) {
             return; // 空なら処理しない
@@ -385,7 +385,7 @@ public class A001DBCreate extends MyTimer {
         final boolean usePair = ps1.getParameterMetaData().getParameterCount() == PAIR_COLUMN;
         // 棋譜ではない定跡は、1 行ずつ別の対戦者として扱い、まとめない
         final long pair = isCsa ? pairOf(fileName) : 0;
-        for (DatabaseTable eval : evalList) {
+        for (DatabaseInfo eval : evalList) {
             turn = isCsa ? turn + 1: 0;
             //
             // テーブル更新

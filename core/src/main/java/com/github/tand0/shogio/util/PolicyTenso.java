@@ -6,7 +6,7 @@ import java.util.List;
 public interface PolicyTenso extends TensoInterface {
 
     /** 1 局面の推論の結果
-     * @param value 先手勝率 (取得できない場合や、Policy だけを計算した場合は null)
+     * @param value 先手勝率 (取得できない場合は null)
      * @param policy MoveLabel の番号ごとの、確率にする前の値 (Policy を頼んでいない場合や、取得できない場合は null)
      */
     record Out(Float value, float[] policy) {
@@ -20,10 +20,17 @@ public interface PolicyTenso extends TensoInterface {
     /** Policy を先に求めて、勝率を推論する手を減らした方が速いか。
      * 端末は 1 局面ごとの推論が遅いので、減らした方が速い。
      * PC の GPU は 1 回ごとの待ち時間が長いので、2 回に分けずに、全部の手を 1 回で推論した方が速い
-     * @return true: 先に Policy だけを求める。false: Policy を頼んだ局面の勝率も、一緒に返す
+     * @return true: 先に Policy を求める。false: Policy と、全部の手の勝率を 1 回で求める
      */
     default boolean isPolicyFirst() {
         return false;
+    }
+
+    /** Policy を頼んだ局面の勝率も、一緒に求まるか (一緒に求まるなら、その局面の勝率を別に頼まなくてよい)
+     * @return true: 一緒に求まる
+     */
+    default boolean isValueWithPolicy() {
+        return true;
     }
 
     /** まとめて推論する

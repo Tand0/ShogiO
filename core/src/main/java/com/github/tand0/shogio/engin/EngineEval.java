@@ -1,10 +1,10 @@
 package com.github.tand0.shogio.engin;
 
-import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.EvalInfo;
 import com.github.tand0.shogio.util.TensoInterface;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -34,10 +34,10 @@ public class EngineEval extends Engine {
      * @param tensoInterface TensorFlow のインタフェース
      * @param topOpBadTeableSet ダメな手の局面テーブルのセット
      */
-    public EngineEval(TensoInterface tensoInterface, Set<AbstractTable> topOpBadTeableSet) {
+    public EngineEval(TensoInterface tensoInterface, Set<TableInfo> topOpBadTeableSet) {
         super();
         this.tensoInterface = tensoInterface;
-        for (AbstractTable addTable : topOpBadTeableSet) {
+        for (TableInfo addTable : topOpBadTeableSet) {
             this.topOpBadTeableSet.add(addTable.table);
         }
     }
@@ -52,26 +52,26 @@ public class EngineEval extends Engine {
         Table nowTable = r.addTableList().getLast().table;
         //
         // 合法手を集める (ダメな手は推論しないので、ここで除く)
-        List<MinMaxEvalTable> childList = nowTable.createChild((table)-> {
+        List<EvalInfo> childList = nowTable.createChild((table)-> {
                 if (topOpBadTeableSet.contains(table)) {
                     return null;  // すでに存在するので見ない
                 }
                 // tableが書き換わらないように cloneを取る
-                return new MinMaxEvalTable(table.clone(), 0.5f, r.turn());
+                return new EvalInfo(table.clone(), 0.5f, r.turn());
             });
         //
         // まとめて推論する
         List<Table> tables = new ArrayList<>(childList.size());
-        for (MinMaxEvalTable child : childList) {
+        for (EvalInfo child : childList) {
             tables.add(child.table);
         }
         Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
-        List<MinMaxEvalTable> evalList = new ArrayList<>(childList.size());
+        List<EvalInfo> evalList = new ArrayList<>(childList.size());
         for (int i = 0; i < results.length; i++) {
             if (results[i] == null) {
                 continue;  // 評価値が取れない (モデルが無い) 手は除く
             }
-            MinMaxEvalTable child = childList.get(i);
+            EvalInfo child = childList.get(i);
             child.eval = results[i];
             evalList.add(child);
         }
@@ -86,13 +86,13 @@ public class EngineEval extends Engine {
         }
         //
         // eval 値を決定する (先にisEmpty()チェックしているのでnullになることはない)
-        MinMaxEvalTable target = evalList.getFirst();
-        List<AbstractTable> displayList = null;
+        EvalInfo target = evalList.getFirst();
+        List<TableInfo> displayList = null;
         if (r.display()) {
             // 表示モードの時はこちら
             // 先頭に前局面を乗せる (評価していないので、評価値は付けない。0 を付けると、グラフが後手の勝ちの棒になる)
             displayList = new ArrayList<>(evalList.size() + 1);
-            displayList.add(new AbstractTable(nowTable));
+            displayList.add(new TableInfo(nowTable));
             displayList.addAll(evalList);
         }
         Table nextTable = (target != null) ? target.table : null;

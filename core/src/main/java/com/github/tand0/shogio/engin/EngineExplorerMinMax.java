@@ -1,11 +1,11 @@
 package com.github.tand0.shogio.engin;
 
 import com.github.tand0.shogio.util.AllBitboard;
-import com.github.tand0.shogio.util.MinMaxEvalTable;
-import com.github.tand0.shogio.util.PnDnTable;
+import com.github.tand0.shogio.util.EvalInfo;
+import com.github.tand0.shogio.util.PnDnInfo;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.TensoInterface;
 
 import java.util.ArrayList;
@@ -37,10 +37,10 @@ public class EngineExplorerMinMax extends Engine {
     final TensoInterface tensoInterface;
 
     /** 想定する指し手 */
-    MinMaxEvalTable bestMove = null;
+    EvalInfo bestMove = null;
 
     /** 工場 (評価済みの局面テーブルのキャッシュ) */
-    private final HashMap<Table, MinMaxEvalTable> factory = new HashMap<>();
+    private final HashMap<Table, EvalInfo> factory = new HashMap<>();
 
     /** 推論の結果 (静的評価値) を、手をまたいで残しておく数の上限 (標準) */
     public static final int MAX_EVAL_CACHE = 200_000;
@@ -198,7 +198,7 @@ public class EngineExplorerMinMax extends Engine {
      * @param tensoInterface TensorFlow のインタフェース
      * @param topOpBadTeableSet ダメな手の局面テーブルのセット
      */
-    public EngineExplorerMinMax(TensoInterface tensoInterface, Set<AbstractTable> topOpBadTeableSet) {
+    public EngineExplorerMinMax(TensoInterface tensoInterface, Set<TableInfo> topOpBadTeableSet) {
         super();
         this.tensoInterface = tensoInterface;
         this.topOpBadTeableSet = topOpBadTeableSet;
@@ -206,7 +206,7 @@ public class EngineExplorerMinMax extends Engine {
     }
 
     /** ダメなテーブルのセット (StatusManager と共有しており、対局後に追加される) */
-    private final Set<AbstractTable> topOpBadTeableSet;
+    private final Set<TableInfo> topOpBadTeableSet;
 
     /** 探索中に参照するダメなテーブル (createNow のたびに topOpBadTeableSet から作り直す) */
     final Set<Table> badTables = new HashSet<>();
@@ -214,7 +214,7 @@ public class EngineExplorerMinMax extends Engine {
     /** ダメなテーブルを読み直す */
     final void refreshBadTables() {
         badTables.clear();
-        for (AbstractTable addTable : topOpBadTeableSet) {
+        for (TableInfo addTable : topOpBadTeableSet) {
             badTables.add(addTable.table);
         }
     }
@@ -283,7 +283,7 @@ public class EngineExplorerMinMax extends Engine {
     }
 
     /** 現在の深さで読むルートの手 (読む順)。時間を延長したときに、続きから読むために残す */
-    private MinMaxEvalTable[] rootOrder = null;
+    private EvalInfo[] rootOrder = null;
 
     /** rootOrder のうち、次に読む手の番号 (0 は、現在の深さで読み終えた手が無い) */
     private int rootNext = 0;
@@ -307,14 +307,14 @@ public class EngineExplorerMinMax extends Engine {
      * 推論の結果は evalCache に残るので、同じ局面をもう一度読んでも、多くは推論し直さない
      * @param root ルート局面の評価テーブル
      */
-    private void releaseFactory(MinMaxEvalTable root) {
+    private void releaseFactory(EvalInfo root) {
         factory.clear();
         pendingList.clear();
         factory.put(root.table, root);
         if (root.childCache == null) {
             return;
         }
-        for (MinMaxEvalTable child : root.childCache) {
+        for (EvalInfo child : root.childCache) {
             child.childCache = null;
             child.ttBest = null;
             factory.putIfAbsent(child.table, child);
@@ -322,7 +322,7 @@ public class EngineExplorerMinMax extends Engine {
     }
 
     /** 現在の深さでの最善手 (反復深化の深さごとに作り直す) */
-    private MinMaxEvalTable iterationBest = null;
+    private EvalInfo iterationBest = null;
 
     /** 現在の深さでの最善手の評価値 */
     private float iterationBestScore = 0.5f;
@@ -341,9 +341,9 @@ public class EngineExplorerMinMax extends Engine {
      */
     @Override
     public void createNow(EngineRequest r) {
-        AbstractTable table = r.addTableList().getLast();
+        TableInfo table = r.addTableList().getLast();
         //
-        List<AbstractTable> displayList;
+        List<TableInfo> displayList;
         if (r.display()) {
             // 表示モードの時はこちら
             // 先頭に前局面を乗せる
@@ -359,8 +359,8 @@ public class EngineExplorerMinMax extends Engine {
         refreshBadTables();
         //
         pastMyTables = pastMyTables(r.addTableList());  // 往復の判定に使う、自分の手番だった局面
-        MinMaxEvalTable root =
-                new MinMaxEvalTable(table.table, 0.5f, r.turn());
+        EvalInfo root =
+                new EvalInfo(table.table, 0.5f, r.turn());
         factory.put(root.table, root);
         //
         nowNoChange = 0;  // 変更なしの回数
@@ -376,7 +376,7 @@ public class EngineExplorerMinMax extends Engine {
         final Table prevRoot = (isMatch && (0 <= prevIndex)) ? r.addTableList().get(prevIndex).table : null;
         final int lastDepth = (0 < this.targetTime()) ? MAX_DEPTH : this.maxLevel();
         final boolean orNode = table.table.getSide() == 0;
-        MinMaxEvalTable prevBest = null;
+        EvalInfo prevBest = null;
         float prevScore = Float.NaN;  // 1 つ前の深さの評価値
         boolean resume = false;  // true: 同じ深さの続きから読む
         extended = false;
@@ -515,8 +515,8 @@ public class EngineExplorerMinMax extends Engine {
      * @param rootTable ルート局面の局面テーブル
      * @param displayList GUIでの表示用リスト (表示しない場合は null)
      */
-    private void avoidMatedMove(MinMaxEvalTable root, int turn, Table rootTable, List<AbstractTable> displayList) {
-        final MinMaxEvalTable best = bestMove;
+    private void avoidMatedMove(EvalInfo root, int turn, Table rootTable, List<TableInfo> displayList) {
+        final EvalInfo best = bestMove;
         if ((best == null) || (root.childCache == null) || best.table.equals(rootTable)) {
             return;  // 手が無い、または勝ち宣言
         }
@@ -524,11 +524,11 @@ public class EngineExplorerMinMax extends Engine {
             return;  // 読みの中で勝ち負けが決まっている
         }
         // 候補: 最善手、続けて評価の良い順
-        final MinMaxEvalTable[] sorted = root.childCache.clone();
+        final EvalInfo[] sorted = root.childCache.clone();
         Arrays.sort(sorted);
-        final List<MinMaxEvalTable> candidates = new ArrayList<>(MATE_CHECK_MOVES);
+        final List<EvalInfo> candidates = new ArrayList<>(MATE_CHECK_MOVES);
         candidates.add(best);
-        for (MinMaxEvalTable c : sorted) {
+        for (EvalInfo c : sorted) {
             if (MATE_CHECK_MOVES <= candidates.size()) {
                 break;
             }
@@ -536,7 +536,7 @@ public class EngineExplorerMinMax extends Engine {
                 candidates.add(c);
             }
         }
-        final MinMaxEvalTable chosen = chooseNotMated(candidates);
+        final EvalInfo chosen = chooseNotMated(candidates);
         if ((chosen == null) || (chosen == best)) {
             return;  // 最善手のままで良い、または全部詰まされる
         }
@@ -547,12 +547,12 @@ public class EngineExplorerMinMax extends Engine {
     }
 
     /** ディスプレイリストの末尾に追加する。同じ局面が既にあれば、古い方を消す (末尾が最後に選んだ手になる)。
-     * MinMaxEvalTable.equals() は評価値が同じなら違う手でも true になるので、contains() は使わず局面だけで比べる。
+     * EvalInfo.equals() は評価値が同じなら違う手でも true になるので、contains() は使わず局面だけで比べる。
      * 先頭は指す前の局面なので消さない
      * @param displayList GUIでの表示用リスト (表示しない場合は null)
      * @param target 追加するもの (null なら何もしない)
      */
-    public static void changeDisplayList(List<AbstractTable> displayList, AbstractTable target) {
+    public static void changeDisplayList(List<TableInfo> displayList, TableInfo target) {
         if ((displayList == null) || (target == null)) {
             return;
         }
@@ -568,8 +568,8 @@ public class EngineExplorerMinMax extends Engine {
      * @param candidates 候補の手 (指した後の局面。相手の手番)
      * @return 詰まされない手 (全部詰まされる場合は null)
      */
-    MinMaxEvalTable chooseNotMated(List<MinMaxEvalTable> candidates) {
-        for (MinMaxEvalTable c : candidates) {
+    EvalInfo chooseNotMated(List<EvalInfo> candidates) {
+        for (EvalInfo c : candidates) {
             final Boolean known = knownMate(c.table);
             if (known != null) {
                 if (!known) {
@@ -580,7 +580,7 @@ public class EngineExplorerMinMax extends Engine {
             if (this.isInterruptOrTimeout()) {
                 return c;  // 時間切れ: 確かめられない
             }
-            final PnDnTable mate = mateChecker.createNow(c.table, MATE_CHECK_MAX_TABLE);
+            final PnDnInfo mate = mateChecker.createNow(c.table, MATE_CHECK_MAX_TABLE);
             if ((mate == null) || (mate.getPn(0) != 0)) {
                 return c;  // 相手の詰みは見つからなかった
             }
@@ -612,7 +612,7 @@ public class EngineExplorerMinMax extends Engine {
      * @param history 対局の履歴 (最後が今の局面)
      * @return 自分の手番だった局面 (履歴が足りなければ、ある分だけ)
      */
-    static List<Table> pastMyTables(List<? extends AbstractTable> history) {
+    static List<Table> pastMyTables(List<? extends TableInfo> history) {
         final List<Table> list = new ArrayList<>(UNDO_WINDOW);
         for (int i = 1; i <= UNDO_WINDOW; i++) {
             final int index = history.size() - 1 - 2 * i;  // 最後 (size - 1) から 2i 手前
@@ -688,13 +688,13 @@ public class EngineExplorerMinMax extends Engine {
      * @return 評価値
      */
     protected float alphaBeta(
-            MinMaxEvalTable table,
+            EvalInfo table,
             int baseLevel,
             int depth,
             float alpha,
             float beta,
             Table isFirst,
-            List<AbstractTable> displayList) {
+            List<TableInfo> displayList) {
         //
         if ((isFirst == null) && isBadTable(table.table)) {
             // ダメなテーブルは展開せず、指した側にとって最悪の値を返す (ルートは対象外)
@@ -719,12 +719,12 @@ public class EngineExplorerMinMax extends Engine {
         // 合法手を入手して評価値に替えたあと sorted してリストに返す
         // [高速化] 反復深化で同じ局面を何度も展開するので、子局面は生成順のままキャッシュする。
         // 評価値は探索中に更新されるので、ソートは毎回行う。
-        MinMaxEvalTable[] children = table.childCache;
+        EvalInfo[] children = table.childCache;
         if (children == null) {
-            List<MinMaxEvalTable> created = table.table.createChild(
+            List<EvalInfo> created = table.table.createChild(
                     (x) -> findTableDeferred(x, baseLevel)); // findTableDeferred 内で clone を取る
             evaluatePending(); // 新しく作った子局面をまとめて推論する
-            children = created.toArray(new MinMaxEvalTable[0]);
+            children = created.toArray(new EvalInfo[0]);
             if (this.queueIsEmpty()) {
                 // 割り込みが来ていると findTable が null を返して欠けるのでキャッシュしない
                 table.childCache = children;
@@ -746,12 +746,12 @@ public class EngineExplorerMinMax extends Engine {
         }
         Arrays.sort(children); // 評価値でソート (安定ソート)
         moveToFront(children, table.ttBest); // 前に一番良かった手から読む
-        MinMaxEvalTable[] minMaxList = children;
+        EvalInfo[] minMaxList = children;
         //
         final float startAlpha = alpha;  // 置換表に入れる値の種類を決めるのに使う
         final float startBeta = beta;
         float value = lowValue;
-        MinMaxEvalTable best = null;
+        EvalInfo best = null;
         int quietNum = 0;
         int first = 0;
         if (isFirst != null) {
@@ -771,7 +771,7 @@ public class EngineExplorerMinMax extends Engine {
             }
         }
         for (int i = first; i < minMaxList.length; i++) {
-            final MinMaxEvalTable forTable = minMaxList[i];
+            final EvalInfo forTable = minMaxList[i];
             // 幅チェック: 駒を取る手と王手は幅に関係なく必ず読む
             if (!isTactical(table.table, forTable.table)) {
                 quietNum++;
@@ -841,7 +841,7 @@ public class EngineExplorerMinMax extends Engine {
      * @param children 子局面の配列
      * @param first 先頭にする手 (null や、配列に無い場合は何もしない)
      */
-    private static void moveToFront(MinMaxEvalTable[] children, MinMaxEvalTable first) {
+    private static void moveToFront(EvalInfo[] children, EvalInfo first) {
         if (first == null) {
             return;
         }
@@ -864,7 +864,7 @@ public class EngineExplorerMinMax extends Engine {
      * @param qDepth 残りの静止探索の深さ
      * @return 評価値
      */
-    protected float quiesce(MinMaxEvalTable table, int baseLevel, float alpha, float beta, int qDepth) {
+    protected float quiesce(EvalInfo table, int baseLevel, float alpha, float beta, int qDepth) {
         final float standPat = table.staticEval;  // 何も取らない場合の評価値
         if ((qDepth <= 0)
                 || isFactoryFull()
@@ -888,17 +888,17 @@ public class EngineExplorerMinMax extends Engine {
         // 駒を取る手 (手番側の持ち駒が増える手) だけを集める
         final int mover = parent.getSide();
         final int handNum = parent.getTegomaNum(mover);
-        List<MinMaxEvalTable> captures = parent.createChild(
+        List<EvalInfo> captures = parent.createChild(
                 (x) -> (handNum < x.getTegomaNum(mover)) ? findTableDeferred(x, baseLevel) : null);
         evaluatePending();
         if (captures.isEmpty()) {
             return standPat;
         }
-        MinMaxEvalTable[] children = captures.toArray(new MinMaxEvalTable[0]);
+        EvalInfo[] children = captures.toArray(new EvalInfo[0]);
         Arrays.sort(children);
         //
         float value = standPat;
-        for (MinMaxEvalTable child : children) {
+        for (EvalInfo child : children) {
             float score = quiesce(child, baseLevel + 1, alpha, beta, qDepth - 1);
             if (orNode) {
                 value = Math.max(value, score);
@@ -950,8 +950,8 @@ public class EngineExplorerMinMax extends Engine {
      * @param displayList GUIでの表示用リスト (表示しない場合は null)
      */
     public void checkNoChange(
-            MinMaxEvalTable forTable, float score, int baseLevel, Table isFirst, boolean orNode,
-            List<AbstractTable> displayList) {
+            EvalInfo forTable, float score, int baseLevel, Table isFirst, boolean orNode,
+            List<TableInfo> displayList) {
         if (isFirst == null) { // 次に指す手だけを考える
             return;
         }
@@ -972,7 +972,7 @@ public class EngineExplorerMinMax extends Engine {
     }
 
     /** まだ推論していない評価テーブルのリスト (evaluatePending() でまとめて推論する) */
-    private final List<MinMaxEvalTable> pendingList = new ArrayList<>();
+    private final List<EvalInfo> pendingList = new ArrayList<>();
 
     /**
      * テーブルの評価値を得る (推論は後でまとめて行う版)
@@ -983,24 +983,24 @@ public class EngineExplorerMinMax extends Engine {
      * @param nowLevel 手数
      * @return 子局面の評価テーブル (新しい要求が来ている場合は null)
      */
-    protected MinMaxEvalTable findTableDeferred(Table child, int nowLevel) {
+    protected EvalInfo findTableDeferred(Table child, int nowLevel) {
         if (! this.queueIsEmpty()) {
             return null; // 新しい要求が来たのであれば以降処理はしない
         }
-        MinMaxEvalTable value = factory.get(child);  // 工場から取って来る
+        EvalInfo value = factory.get(child);  // 工場から取って来る
         if (value == null) {
             Table cloneTable = child.clone();  // factoryに突っ込む前に変更されないようcloneを取る
             if (isBadTable(cloneTable)) {
                 // ダメなテーブルは評価せず最悪の値にする
-                value = new MinMaxEvalTable(cloneTable, badEval(cloneTable), nowLevel);
+                value = new EvalInfo(cloneTable, badEval(cloneTable), nowLevel);
             } else {
                 final Float cached = evalCache.get(cloneTable);
                 if (cached != null) {
                     // 先読みや前の探索で推論済み
-                    value = new MinMaxEvalTable(cloneTable, cached, nowLevel);
+                    value = new EvalInfo(cloneTable, cached, nowLevel);
                 } else {
                     // 評価値は evaluatePending() でまとめて求める
-                    value = new MinMaxEvalTable(cloneTable, 0.5f, nowLevel);
+                    value = new EvalInfo(cloneTable, 0.5f, nowLevel);
                     pendingList.add(value);
                 }
             }
@@ -1018,7 +1018,7 @@ public class EngineExplorerMinMax extends Engine {
             return;
         }
         List<Table> tables = new ArrayList<>(pendingList.size());
-        for (MinMaxEvalTable pending : pendingList) {
+        for (EvalInfo pending : pendingList) {
             tables.add(pending.table);
         }
         Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
@@ -1056,14 +1056,14 @@ public class EngineExplorerMinMax extends Engine {
         }
         final Table root = p.addTableList().getLast().table;
         createNow(new EngineRequest(NOP_LISTENER, p.turn(),
-                List.of(new AbstractTable(root)), false, 0));
+                List.of(new TableInfo(root)), false, 0));
         //
         for (Table reply : likelyReplies(root, PONDER_MOVES)) {
             if (this.isInterruptOrTimeout()) {
                 return;
             }
             createNow(new EngineRequest(NOP_LISTENER, p.turn() + 1,
-                    List.of(new AbstractTable(reply)), false, 0));
+                    List.of(new TableInfo(reply)), false, 0));
         }
     }
 
@@ -1078,7 +1078,7 @@ public class EngineExplorerMinMax extends Engine {
         final boolean senteToMove = root.getSide() == 0;
         final List<Table> replies = new ArrayList<>();
         final List<Float> evals = new ArrayList<>();
-        for (AbstractTable child : root.createChild()) {
+        for (TableInfo child : root.createChild()) {
             if (child.table.equals(root)) {
                 return new ArrayList<>();  // 相手がすぐに勝てる (読む必要がない)
             }

@@ -1,6 +1,6 @@
 package com.github.tand0.shogio.tool;
 
-import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.InputGen;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableKey;
@@ -45,7 +45,7 @@ public class A005DBOverlookTest {
         int i = 0;
         for (Table parent : new Table[] {sente, gote}) {
             Table best = null;
-            for (AbstractTable child : parent.createChild()) {
+            for (TableInfo child : parent.createChild()) {
                 final float v = FAKE.runCompiledModel(child.table);
                 if ((best == null) || ((i == 0) ? (FAKE.runCompiledModel(best) < v) : (v < FAKE.runCompiledModel(best)))) {
                     best = child.table;
@@ -78,7 +78,7 @@ public class A005DBOverlookTest {
              Statement st = c.createStatement()) {
             st.execute(MyTimer.CREATE_TABLE_SQL);
             st.execute(MyTimer.CREATE_TURN_TABLE_SQL);
-            for (AbstractTable child : new Table(null, 0).createChild()) {
+            for (TableInfo child : new Table(null, 0).createChild()) {
                 final long[] k = new InputGen().createInputGenKey(new TableKey(child.table)).getKey();
                 final String key = k[0] + "," + k[1] + "," + k[2] + "," + k[3];
                 count += st.executeUpdate("INSERT OR IGNORE INTO mytable VALUES (" + key + ",10,1)");
