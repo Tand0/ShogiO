@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>
  * TensorFlow Java には Windows 用のネイティブライブラリが無いので、Linux (WSL) で動かすこと
  * (tool/src/run_search.sh)。Windows で main() を呼んだ場合は、wsl.exe で run_search.sh を呼ぶ
- * (A006RunPython と同じ。A000All からそのまま呼べる)。
+ * (A007RunPython と同じ。A000All からそのまま呼べる)。
  * </p>
  * 引数は「名前=値」の形で指定する (省略した場合は標準値)。
  * <ul>
@@ -83,7 +83,7 @@ public class A004DBSearch extends MyTimer {
 
     /** 探索する局面を読む SQL (ランダムな順番)。
      * win か los が 0 の局面 (棋譜の詰み手順で、勝敗が確定している局面) は、
-     * A005DBWrite.mixTarget() が探索値を混ぜないので、探索しても無駄になる。最初から読まない
+     * A006DBWrite.mixTarget() が探索値を混ぜないので、探索しても無駄になる。最初から読まない
      */
     public static final String SELECT_TARGET_SQL = SELECT_ALL_TABLE
             + " WHERE (0 < m.win) AND (0 < m.los) ORDER BY RANDOM();";
@@ -232,10 +232,10 @@ public class A004DBSearch extends MyTimer {
     }
 
     /**
-     * Windows から WSL の run_search.sh を呼んで探索する (A006RunPython と同じ方法)。
+     * Windows から WSL の run_search.sh を呼んで探索する (A007RunPython と同じ方法)。
      * <ol>
      * <li>モデル (model_saved_model) が無い場合は、まだ学習していないので何もしない
-     *     (A005DBWrite は探索値なしで教師信号を作る)</li>
+     *     (A006DBWrite は探索値なしで教師信号を作る)</li>
      * <li>gradlew.bat :tool:copyRuntimeLibs で tool.jar を作り直す (古い jar で動かさないため)</li>
      * <li>wsl.exe -e bash ./tool/src/run_search.sh 引数 を実行する</li>
      * </ol>
@@ -472,7 +472,7 @@ public class A004DBSearch extends MyTimer {
         if ((modelDir == null) || !savedModelFile(modelDir).exists()) {
             // app.model.kind で新しい種類の model を選んだ直後は、まだ学習していないので model が無い。
             // 探索せずに進み、今ある探索値の DB (前の model で探索したもの) をそのまま使う
-            // (A006 で学習した後に B000All を動かすと、新しい model で探索し直す)
+            // (A007 で学習した後に B000All を動かすと、新しい model で探索し直す)
             System.out.println("skip db=" + searchDb + " : model がまだありません (先に学習します): " + modelDir);
             return;
         }

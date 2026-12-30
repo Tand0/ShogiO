@@ -1,5 +1,9 @@
 package com.github.tand0.shogio.server;
 
+import com.github.tand0.shogio.tool.MyPropertiesAccess;
+import com.github.tand0.shogio.util.MaxMoves;
+import com.github.tand0.shogio.util.PropertyDefine;
+import com.github.tand0.shogio.engin.EngineClock;
 import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.AllBitboard;
 import com.github.tand0.shogio.util.Table;
@@ -52,7 +56,7 @@ import java.util.regex.Pattern;
  *     対局名は {@code 名前-持ち時間-秒読み} (秒) の形。{@link #setOpening} で開始局面までの指し手を決めておける</li>
  * <li>Game_Summary、AGREE / REJECT、START、指し手の中継 ({@code +7776FU,T3})、LOGOUT</li>
  * <li>合法手の確認 (core の {@link Table#createChild()} を使う。打ち歩詰め、二歩、王手放置なども反則になる)</li>
- * <li>投了、時間切れ、入玉宣言 (24 点法)、千日手、連続王手の千日手、最大手数 ({@value #MAX_MOVES} 手)、切断</li>
+ * <li>投了、時間切れ、入玉宣言 (24 点法)、千日手、連続王手の千日手、最大手数 (config.properties の app.max.moves。無ければ 320 手)、切断</li>
  * <li>棋譜 (CSA。指し手の後ろの {@code ,'* 評価値} は {@code '** 評価値} として残す) と、通信の記録</li>
  * </ul>
  * できないこと: %% で始まる拡張コマンド (%%SETBUOY など)、観戦、レーティング、加算時間 (Increment)。
@@ -64,9 +68,6 @@ import java.util.regex.Pattern;
  * }</pre>
  */
 public final class CsaServer implements Closeable {
-    /** 最大手数 (開始局面までの指し手も数える。ruby の shogi-server と同じ) */
-    static final int MAX_MOVES = 256;
-
     /** 平手の初期局面 */
     public static final List<String> HIRATE = List.of(
             "P1-KY-KE-GI-KI-OU-KI-GI-KE-KY",
@@ -90,6 +91,9 @@ public final class CsaServer implements Closeable {
 
     /** 時刻の書き方 */
     private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+
+    /** 最大手数 (開始局面までの指し手も数える) */
+    private final int maxMoves;
 
     /** ポート */
     private final int port;
@@ -133,9 +137,11 @@ public final class CsaServer implements Closeable {
      * @param port ポート
      * @param out 記録を置くフォルダ (server.log と、棋譜のフォルダ kifu を作る)
      * @param event Game_ID の先頭に付ける名前
+     * @param maxMoves 最大手数
      * @throws IOException フォルダやファイルを作れない場合
      */
-    public CsaServer(int port, Path out, String event) throws IOException {
+    public CsaServer(int port, Path out, String event, int maxMoves) throws IOException {
+        this.maxMoves = maxMoves;
         this.port = port;
         this.event = event;
         this.kifuDir = out.resolve("kifu");
@@ -281,7 +287,7 @@ public final class CsaServer implements Closeable {
         } else if (line.startsWith("REJECT")) {
             game.reject(p);
         } else {
-            game.onMessage(p, line, System.currentTimeMillis());
+            game.onMessage(p, line, EngineClock.now());
         }
         return true;
     }
@@ -595,7 +601,7 @@ public final class CsaServer implements Closeable {
             write("V2");
             write("N+" + sides[0].name);
             write("N-" + sides[1].name);
-            write("'Max_Moves:" + MAX_MOVES);
+            write("'" + MaxMoves.KEY + maxMoves);
             write("'Least_Time_Per_Move:0");
             write("$EVENT:" + id);
             write("$START_TIME:" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss")));
@@ -621,7 +627,7 @@ public final class CsaServer implements Closeable {
                         .append("Your_Turn:").append(side == 0 ? '+' : '-').append('\n')
                         .append("Rematch_On_Draw:NO\n")
                         .append("To_Move:").append(now.getSide() == 0 ? '+' : '-').append('\n')
-                        .append("Max_Moves:").append(MAX_MOVES).append('\n')
+                        .append(MaxMoves.KEY).append(maxMoves).append('\n')
                         .append("BEGIN Time\n")
                         .append("Time_Unit:1sec\n")
                         .append("Total_Time:").append(total).append('\n')
@@ -653,7 +659,7 @@ public final class CsaServer implements Closeable {
                 for (Player s : sides) {
                     s.send("START:" + id + "\n");
                 }
-                startMs = System.currentTimeMillis();
+                startMs = EngineClock.now();
                 scheduleTimeout();
             }
         }
@@ -753,7 +759,7 @@ public final class CsaServer implements Closeable {
             if (checkRepetition()) {
                 return;
             }
-            if (history.size() - 1 >= MAX_MOVES) {
+            if (history.size() - 1 >= maxMoves) {
                 finish("max_moves", -2, "#MAX_MOVES\n");
                 return;
             }
@@ -804,7 +810,7 @@ public final class CsaServer implements Closeable {
             final int side = now.getSide();
             final long at = startMs + 1000L * (remain[side] + byoyomi);
             timeout = timer.schedule(() -> onTimer(ply, side),
-                    Math.max(0L, at - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+                    Math.max(0L, at - EngineClock.now()), TimeUnit.MILLISECONDS);
         }
 
         /**
@@ -814,7 +820,7 @@ public final class CsaServer implements Closeable {
          */
         private synchronized void onTimer(int ply, int side) {
             if (!over && (history.size() == ply)
-                    && isTimeUp(side, (int) ((System.currentTimeMillis() - startMs) / 1000L))) {
+                    && isTimeUp(side, (int) ((EngineClock.now() - startMs) / 1000L))) {
                 timeUp(side);
             }
         }
@@ -902,7 +908,8 @@ public final class CsaServer implements Closeable {
             args.put(a.substring(0, eq), a.substring(eq + 1));
         }
         final Path out = Path.of(args.get("out"));
-        final CsaServer server = new CsaServer(Integer.parseInt(args.get("port")), out, "csa");
+        final CsaServer server = new CsaServer(Integer.parseInt(args.get("port")), out, "csa",
+                MaxMoves.parse(MyPropertiesAccess.getString(PropertyDefine.APP_MAX_MOVES)));
         Runtime.getRuntime().addShutdownHook(new Thread(server::close));
         server.start();
         System.out.println("CSA サーバを動かしています。port=" + args.get("port") + " 記録=" + out.toAbsolutePath());

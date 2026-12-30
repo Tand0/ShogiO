@@ -12,6 +12,7 @@
     <string name="setting_pass">Password (not included in backups or device-to-device transfers)</string>
     <string name="setting_ip_hint">10.0.2.2</string>
     <string name="setting_port_hint">4081</string>
+    <string name="setting_port_error">Enter a port number from %1$d to %2$d.</string>
     <string name="setting_user_hint">tand0.shogio</string>
     <string name="setting_pass_hint">tand0.shogio</string>
     <string name="setting_manual">Manual Mode</string>
@@ -44,6 +45,14 @@
     <string name="engine_explorer_puct">Eval (MCTS)</string>
     <string name="engine_mate">Mate</string>
     <string name="engine_top_of_bad">Forbidden table</string>
+    <string name="engine_database_hint">Look up the current position in the opening book.\n- Database: moves in the book and their results\n- Eval from DB: results of the best reply to each move in the book</string>
+    <string name="engine_eval_hint">Ask the AI about the current position. The result appears in the Eval tab and in the graph beside the board.\n- One: win rate of each legal move estimated by the model (no search)\n- MinMax: move chosen by alpha-beta search and its evaluation\n- MCTS: move chosen by Monte Carlo tree search (as in real games) and its evaluation\n- Current: win rate of the current position estimated by the model</string>
+    <string name="engine_mate_hint">Check whether the current position has a forced mate.</string>
+    <string name="engine_random_hint">List all legal moves in the current position and pick one at random.</string>
+    <string name="engine_top_of_bad_hint">List the moves that caused past losses. The AI avoids them in later games (the list is cleared when the app is closed).</string>
+    <string name="engine_clean_hint">Reset the board to the starting position.</string>
+    <string name="action_show_thread_hint">Show memory usage and running threads in the Log tab (for troubleshooting).</string>
+    <string name="action_flipping_hint">Flip the current position.\n- Vertical: swap Black and White (pieces, pieces in hand and side to move)\n- Horizontal: swap files 1 and 9</string>
     <string name="engine_read_csa">Read CSA File</string>
     <string name="engine_read_csa_hint">Read CSA File from external storage</string>
     <string name="engine_save_csa">Save game record</string>

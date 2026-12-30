@@ -2,7 +2,6 @@ package com.github.tand0.shogio;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
@@ -10,26 +9,19 @@ import android.database.sqlite.SQLiteOpenHelper;
 import com.github.tand0.shogio.util.MainDatabase;
 import com.github.tand0.shogio.engin.SendListener;
 
-import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 /**
  * SQLiteOpenHelper を継承してDBアクセスできるようにする
  */
 public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase {
 
-    /** バージョンの定義 */
-    private static final int DATABASE_VERSION = 23;
+    /** バージョンの定義。定跡 (assets の zip) を差し替えたら、必ず 1 つ上げる。
+     * 上げないと、アプリを更新した端末で古い定跡のままになる (DatabaseVersionTest で確かめている) */
+    static final int DATABASE_VERSION = 23;
 
     /** ファイルの解凍を別スレッドで実施するためのクラス */
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -39,6 +31,9 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
      * False: DBはないのでデータ読みに行ったときはエラー
      */
     private volatile boolean okFlag = false;
+
+    /** 閉じたら true (閉じた後に読むと、データベースが開き直されてしまうため) */
+    private volatile boolean closed = false;
 
     /** GUI への通知先 */
     private final SendListener forGui;
@@ -52,130 +47,64 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
         // 別スレッドで forGui を使うので、スレッドを開始する前に設定する
         this.forGui = forGui;
-        this.getWritableDatabaseWithAssets(context);
+        this.executor.execute(() -> prepare(context));
     }
     /** バージョンを保存する SharedPreferences の名前 */
     private static final String PREF_NAME = "AppConfig";
     /** バージョンを保存するキー */
     private static final String KEY_VERSION = "version";
 
-    /** データベースを利用可能にする（読み書き用に開く）
-     * 内部ストレージに無い場合やバージョンが古い場合は、assets の zip から解凍してコピーする
+    /** 取り出しを同時に行わないための鍵。アプリを閉じてすぐに開き直すと、前の取り出しが続いていることがある */
+    private static final Object INSTALL_LOCK = new Object();
+
+    /** データベースを利用可能にする。
+     * 内部ストレージに無い場合やバージョンが古い場合は、assets の zip から取り出す。
+     * 重い処理なので GUI スレッドの外側で行う
      * @param context コンテキスト
      */
-    @SuppressWarnings("ResultOfMethodCallIgnored")
-    private void getWritableDatabaseWithAssets(Context context) {
-        // 内部ストレージのデータベースファイルを特定
-        final File dbFile = context.getDatabasePath(DATABASE_NAME);
-        // バージョンが古いかどうかチェック
-        boolean versionFlag = checkVersion(context);
-        // アセットマネージャを取得しておく
-        AssetManager assetManager = context.getAssets();
-        //
-        //
-        // 重い処理なのでGUIスレッドの外側で実行
-        executor.execute(() -> {
-            try {
-                //
-                // 存在しない場合またはバージョンが古いのとき、 assets からコピーを実行
-                if ((!dbFile.exists() || versionFlag)) {
+    private void prepare(Context context) {
+        try {
+            synchronized (INSTALL_LOCK) {
+                final File dbFile = context.getDatabasePath(DATABASE_NAME);
+                final SharedPreferences pref = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+                if (!dbFile.exists() || (pref.getInt(KEY_VERSION, 0) < DATABASE_VERSION)) {
                     forGui.send("Copy data base to inner storage");
-                    // 親の databases フォルダを強制的に作成
-                    File parentDir = dbFile.getParentFile();
-                    if (parentDir != null && !parentDir.exists()) {
-                        parentDir.mkdirs();
-                    }
-                    // ストリームコピーを実行
-                    copyDatabaseFromAssets(assetManager, dbFile);
+                    DatabaseInstaller.install(context.getAssets().open(DATABASE_ZIP_NAME), dbFile);
+                    // バージョンは、取り出し終わってから保存する。
+                    // 先に保存すると、途中で止まったときに、次からも壊れたデータベースを使ってしまう
+                    pref.edit().putInt(KEY_VERSION, DATABASE_VERSION).apply();
                 } else {
                     forGui.send("Loading database now ...");
                 }
-                //
-                // コピー完了後（または既存時）、親クラスのメソッドを呼んで安全にDBを開く
-                // これにより、必要に応じて onUpgrade() なども正しく動作します
-                // SQLiteDatabase db = super.getWritableDatabase();
-                // ↑ 直前まで呼ばなくて良いのでは？
-                //
-                okFlag = true; // OK 牧場は true に変換して読み込みOKにする
-                // OK 牧場はカウントより先にやらないと、カウント側がNGと見なされて失敗する
-                //
-                // いくつあるかカウントする
-                forGui.send("Loading database complete!");
-                //
-            } catch (IOException|InterruptedException|android.database.sqlite.SQLiteException e) {
-                dbFile.delete(); // 初期化失敗＝DB壊れているので削除する
-                okFlag = false; // 初期処理中に例外が出たら定跡は使わない
-                //
-                try {
-                    forGui.send("DB NG! // please re install");
-                    forGui.send(e);
-                } catch (InterruptedException ex) {
-                    // EMPTY
-                }
             }
-        });
-
-    }
-
-    /**
-     * InputStream と FileOutputStream によるストリームコピー
-     * assets の zip を、コピー先ファイルと同じフォルダに解凍する
-     * @param assetManager アセットマネージャ
-     * @param destFile コピー先のデータベースファイル
-     * @throws IOException ファイルの読み込みに失敗した場合
-     */
-    private void copyDatabaseFromAssets(AssetManager assetManager, File destFile) throws IOException {
-        Path destDir = Objects.requireNonNull(destFile.getParentFile()).toPath();
-        try (InputStream fis = assetManager.open(DATABASE_ZIP_NAME);
-             ZipInputStream zis = new ZipInputStream(fis)) {
-            //
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
-                Path filePath = destDir.resolve(entry.getName());
-                //
-                if (entry.isDirectory()) {
-                    // ディレクトリの場合は作成
-                    Files.createDirectories(filePath);
-                } else {
-                    // 親ディレクトリが存在しない場合（念のため）作成
-                    Files.createDirectories(filePath.getParent());
-                    //
-                    // ファイルを解凍して書き出し
-                    try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(filePath.toFile()))) {
-                        byte[] buffer = new byte[1024];
-                        int length;
-                        while ((length = zis.read(buffer)) > 0) {
-                            bos.write(buffer, 0, length);
-                        }
-                    }
-                }
-                zis.closeEntry();
-            }
+            okFlag = true;
+            forGui.send("Loading database complete!");
+        } catch (IOException | RuntimeException e) {
+            // 定跡は使わない。バージョンを保存していないので、次に起動したときに、もう一度取り出す
+            notifyError(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
-    /**
-     * バージョンのチェック
-     * 過去に設定したバージョンと異なる場合、trueを返す
-     * 合わせて、現在のバージョンを保存する
-     *
-     * @param context コンテキスト
-     * @return 保存されていたバージョンが現在のバージョンより古い場合は true
+    /** データベースを使えないことを GUI に知らせる
+     * @param e 原因
      */
-    private boolean checkVersion(Context context) {
-        // MODE_PRIVATEで他のアプリからアクセスできないようにする
-        SharedPreferences pref = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        //
-        // 第2引数はデータが存在しなかった場合のデフォルト値
-        int oldVersion = pref.getInt(KEY_VERSION, 0);
-        //
-        SharedPreferences.Editor editor = pref.edit();
-        editor.putInt(KEY_VERSION, MainDatabaseHelper.DATABASE_VERSION);
-        //
-        // apply()は非同期で保存するため、UIスレッドを止めず推奨される
-        editor.apply();
-        //
-        return oldVersion < MainDatabaseHelper.DATABASE_VERSION;
+    private void notifyError(Exception e) {
+        try {
+            forGui.send("DB NG! // please restart");
+            forGui.send(e);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** データベースを閉じ、準備用のスレッドも終わらせる。この後は getData() は null を返す */
+    @Override
+    public synchronized void close() {
+        closed = true;
+        executor.shutdown();  // 終わらせないと、アプリを開くたびにスレッドが 1 つずつ残る
+        super.close();
     }
 
     /** データベースが初めて作成される時に実行される
@@ -200,11 +129,12 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
 
     /** データ読み込み (Select) のメソッド
      * @param key 主キー (key1～key4)
-     * @return 戻り値 (先手勝数, 先手負数)。データが無い場合や準備ができていない場合は null
+     * 読んでいる途中で閉じられないように、close() と同じロックを使う
+     * @return 戻り値 (先手勝数, 先手負数)。データが無い場合、準備ができていない場合、閉じた後は null
      */
     @Override
-    public long[] getData(long[] key) {
-        if (!okFlag) {
+    public synchronized long[] getData(long[] key) {
+        if (!okFlag || closed) {
             return null; // 正常起動に失敗している
         }
         SQLiteDatabase db;

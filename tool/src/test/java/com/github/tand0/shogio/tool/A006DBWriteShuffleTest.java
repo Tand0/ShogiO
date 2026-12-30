@@ -25,8 +25,8 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
-/** A005DBWrite の並べ替え (ORDER BY RANDOM() のかわりの外部シャッフル) のテスト */
-public class A005DBWriteShuffleTest {
+/** A006DBWrite の並べ替え (ORDER BY RANDOM() のかわりの外部シャッフル) のテスト */
+public class A006DBWriteShuffleTest {
 
     /** 一時フォルダ */
     @Rule
@@ -35,25 +35,25 @@ public class A005DBWriteShuffleTest {
     /** 作業ファイルの数は、1 ファイルが RECORDS_PER_FILE 行くらいになる数 */
     @Test
     public void shardCountTest() {
-        Assert.assertEquals(1, A005DBWrite.toShardCount(0));
-        Assert.assertEquals(1, A005DBWrite.toShardCount(1));
-        Assert.assertEquals(1, A005DBWrite.toShardCount(A005DBWrite.RECORDS_PER_FILE));
-        Assert.assertEquals(2, A005DBWrite.toShardCount(A005DBWrite.RECORDS_PER_FILE + 1));
-        Assert.assertEquals(458, A005DBWrite.toShardCount(60_000_000L));
+        Assert.assertEquals(1, A006DBWrite.toShardCount(0));
+        Assert.assertEquals(1, A006DBWrite.toShardCount(1));
+        Assert.assertEquals(1, A006DBWrite.toShardCount(A006DBWrite.RECORDS_PER_FILE));
+        Assert.assertEquals(2, A006DBWrite.toShardCount(A006DBWrite.RECORDS_PER_FILE + 1));
+        Assert.assertEquals(458, A006DBWrite.toShardCount(60_000_000L));
     }
 
     /** 前に止まったときの作業ファイルが残っていても消してから始め、終わったら作業フォルダを消す */
     @Test
     public void shuffleDirTest() throws IOException {
-        Path dir = tmp.getRoot().toPath().resolve("bin_x" + A005DBWrite.SHUFFLE_DIR_SUFFIX);
+        Path dir = tmp.getRoot().toPath().resolve("bin_x" + A006DBWrite.SHUFFLE_DIR_SUFFIX);
         Files.createDirectories(dir);
-        Files.writeString(A005DBWrite.shardPath(dir, 3), "old");
-        A005DBWrite.prepareShuffleDir(dir);
+        Files.writeString(A006DBWrite.shardPath(dir, 3), "old");
+        A006DBWrite.prepareShuffleDir(dir);
         Assert.assertTrue(Files.isDirectory(dir));
-        Assert.assertFalse(Files.exists(A005DBWrite.shardPath(dir, 3)));
-        A005DBWrite.deleteShuffleDir(dir);
+        Assert.assertFalse(Files.exists(A006DBWrite.shardPath(dir, 3)));
+        A006DBWrite.deleteShuffleDir(dir);
         Assert.assertFalse(Files.exists(dir));
-        A005DBWrite.deleteShuffleDir(dir);  // 無くても例外にしない
+        A006DBWrite.deleteShuffleDir(dir);  // 無くても例外にしない
     }
 
     /** DB の全ての局面が、学習用か推定用のどちらかに 1 回ずつ書き出される */
@@ -101,7 +101,7 @@ public class A005DBWriteShuffleTest {
         java.lang.reflect.Field props = MyPropertiesAccess.class.getDeclaredField("properties");
         props.setAccessible(true);
         props.set(null, new java.util.Properties());
-        A005DBWrite w = new A005DBWrite();
+        A006DBWrite w = new A006DBWrite();
         w.setUseSearchFlag(false);
         w.setLoadDB(new String[]{db.getAbsolutePath()});
         w.setSelectSql(MyTimer.SELECT_ALL_TABLE + ";");
@@ -111,15 +111,15 @@ public class A005DBWriteShuffleTest {
         w.run();
         //
         Path outDir = Path.of(out);
-        String json = Files.readString(outDir.resolve(A005DBWrite.COUNT_FILE), StandardCharsets.UTF_8);
+        String json = Files.readString(outDir.resolve(A006DBWrite.COUNT_FILE), StandardCharsets.UTF_8);
         long records = 0;
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(outDir, "*" + A005DBWrite.RECORD_SUFFIX)) {
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(outDir, "*" + A006DBWrite.RECORD_SUFFIX)) {
             for (Path f : files) {
-                records += gunzipLength(f) / A005DBWrite.RECORD_BYTES;
+                records += gunzipLength(f) / A006DBWrite.RECORD_BYTES;
             }
         }
         Assert.assertEquals(json, keys.size(), records);
-        Assert.assertFalse(Files.exists(Path.of(out + A005DBWrite.SHUFFLE_DIR_SUFFIX)));
+        Assert.assertFalse(Files.exists(Path.of(out + A006DBWrite.SHUFFLE_DIR_SUFFIX)));
     }
 
     /** GZIP を展開した大きさ

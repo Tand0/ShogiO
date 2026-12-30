@@ -108,6 +108,18 @@ public class EngineSimpleTest {
         }
     }
 
+    /** ボタンから呼ぶとき、詰みの局面では、前に調べた局面の結果が残らないこと */
+    @Test
+    public void evalClearsPreviousResultTest() throws Exception {
+        final EngineEval e = new EngineEval(EngineTestUtil.HASH_TENSO, new HashSet<>());
+        e.createNowExclusive(EngineTestUtil.request(EngineTestUtil.initTable(), 0, true));
+        assertEquals(31, e.getNow().displayList().size());
+        final Table mated = EngineTestUtil.loadCsa("mate", "001詰み_歩ひも.csa");
+        e.createNowExclusive(EngineTestUtil.request(mated, 0, true));
+        assertTrue(e.getNow().displayList().isEmpty());
+        assertEquals(TableDefine.LOS, e.getNow().te());
+    }
+
     @Test
     public void evalGoteChoosesMinTest() {
         Table t = EngineTestUtil.play("+7776FU");
@@ -182,6 +194,17 @@ public class EngineSimpleTest {
 
     // ------------------------------------------------------------------ EngineRecordEval
 
+    /** 棋譜の評価の一覧に付く手数
+     * @param e エンジン
+     * @param turn 次に指す手が何手目か
+     * @param list 棋譜
+     * @return 手数
+     */
+    private static List<Long> recordLevels(EngineRecordEval e, int turn, List<AbstractTable> list) {
+        e.createNow(new EngineRequest(EngineTestUtil.NOP_LISTENER, turn, list, true, 0));
+        return e.getNow().displayList().stream().map(x -> ((MinMaxEvalTable) x).nowLevel()).toList();
+    }
+
     @Test
     public void recordEvalTest() {
         EngineRecordEval e = new EngineRecordEval(EngineTestUtil.HASH_TENSO);
@@ -204,6 +227,12 @@ public class EngineSimpleTest {
             assertEquals(EngineTestUtil.HASH_TENSO.runCompiledModel(m.table), m.eval, 0f);
         }
         assertSame(list.getLast().table, res.oldTable());
+        //
+        // 手数: 棋譜は、開始局面が 0、i 手目を指した後が i
+        assertEquals(List.of(0L, 1L, 2L), recordLevels(e, 3, list));
+        // 途中の 1 局面だけでも、その局面までの手数になる。分からないときは -1 のまま
+        assertEquals(List.of(30L), recordLevels(e, 31, list.subList(2, 3)));
+        assertEquals(List.of(-1L), recordLevels(e, -1, list.subList(2, 3)));
         //
         // 評価が null (初期化前) の局面は飛ばす
         e = new EngineRecordEval(table -> null);

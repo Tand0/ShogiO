@@ -14,6 +14,7 @@
 # 引数: db, limit, depth, son, factory, threads, model (A004DBSearch の説明を参照)
 # GPU: NVIDIA の GPU が使える場合は、GPU 版の TensorFlow で推論する (GPU=0 で CPU 版にする)。
 #      CUDA と cuDNN は .venv の nvidia パッケージ (pip の tensorflow[and-cuda]) のものを使う
+# 環境変数 SEARCH_CLASS: 動かすクラス (標準: A004DBSearch。A005DBOverlook が、自分を WSL で動かすときに使う)
 # 結果: 元の DB と同じフォルダの「元の名前_search.db」の searchtable
 #
 set -e
@@ -42,4 +43,4 @@ fi
 # --enable-native-access: TensorFlow (javacpp) がネイティブライブラリを読むときの警告を出さない
 # --sun-misc-unsafe-memory-access=allow: protobuf (TensorFlow の依存) が sun.misc.Unsafe を使うときの警告を出さない (JDK 23 以降のオプション)
 exec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow ${JAVA_OPTS} -cp "tool/build/libs/tool.jar:tool/build/libs/lib/*" \
-    com.github.tand0.shogio.tool.A004DBSearch "$@"
+    "${SEARCH_CLASS:-com.github.tand0.shogio.tool.A004DBSearch}" "$@"

@@ -3,8 +3,6 @@ package com.github.tand0.shogio;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.net.Uri;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.widget.Toast;
 
@@ -14,6 +12,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.github.tand0.shogio.engin.HandServer;
+import com.github.tand0.shogio.engin.MessageFileRequest;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -21,7 +20,9 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** 自動で保存した棋譜を選んで、ほかのフォルダにコピーする。または全部消す。
  * 棋譜は Android/data の中にあり、端末のファイル管理アプリからは開けないので、アプリの中で行う */
@@ -35,6 +36,9 @@ public final class KifuExporter {
 
     /** コピー先のフォルダを選ぶ画面のランチャー */
     private final ActivityResultLauncher<Uri> treeLauncher;
+
+    /** 一覧を読んでいる途中なら true (UI スレッドだけで使う) */
+    private boolean listing;
 
     /** コンストラクタ (アクティビティの onCreate() で作ること)
      * @param activity 画面
@@ -70,12 +74,39 @@ public final class KifuExporter {
 
     /** 残っている棋譜を並べ、選んだものをコピーする */
     void showSave() {
-        final List<File> files = KifuFolder.list(folder());
-        if (files.isEmpty()) {
+        if (listing) {
+            return;  // 続けて押されても、一覧を 2 つ出さない
+        }
+        listing = true;
+        final File dir = folder();
+        viewModel.requestFile(new MessageFileRequest<>(false, () -> {
+            final Map<File, KifuFolder.Summary> kifu = new LinkedHashMap<>();
+            for (File file : KifuFolder.list(dir)) {
+                kifu.put(file, KifuFolder.summary(file));
+            }
+            return kifu;
+        }, kifu -> {
+            listing = false;
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;  // 読んでいる間に画面が閉じられた、または作り直された
+            }
+            showSave(kifu);
+        }, e -> {
+            listing = false;
+            viewModel.appendLog("Load NG e=" + e.getMessage());
+        }));
+    }
+
+    /** 棋譜を並べ、選んだものをコピーする
+     * @param kifu 棋譜と、一覧に出す内容 (新しい順)
+     */
+    private void showSave(Map<File, KifuFolder.Summary> kifu) {
+        if (kifu.isEmpty()) {
             showNone();
             return;
         }
-        final CharSequence[] items = files.stream().map(this::label).toArray(CharSequence[]::new);
+        final List<File> files = List.copyOf(kifu.keySet());
+        final CharSequence[] items = kifu.values().stream().map(this::label).toArray(CharSequence[]::new);
         final boolean[] checked = new boolean[items.length];
         final AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(activity.getString(R.string.kifu_select, items.length))
@@ -114,11 +145,10 @@ public final class KifuExporter {
     }
 
     /** 一覧に出す文字
-     * @param file 棋譜
+     * @param s 棋譜の内容
      * @return 日時、対局者名、手数、結果
      */
-    private String label(File file) {
-        final KifuFolder.Summary s = KifuFolder.summary(file);
+    private String label(KifuFolder.Summary s) {
         final String[] keys = activity.getResources().getStringArray(R.array.kifu_end_keys);
         final String[] names = activity.getResources().getStringArray(R.array.kifu_end_names);
         String end = s.end();
@@ -142,7 +172,7 @@ public final class KifuExporter {
         final ContentResolver resolver = activity.getContentResolver();
         final Context context = activity.getApplicationContext();
         final MainViewModel model = viewModel;
-        new Thread(() -> {
+        model.requestFile(new MessageFileRequest<>(true, () -> {
             final Uri parent = DocumentsContract.buildDocumentUriUsingTree(
                     tree, DocumentsContract.getTreeDocumentId(tree));
             int count = 0;
@@ -155,10 +185,9 @@ public final class KifuExporter {
                 }
             }
             model.appendLog("Save OK count=" + count + "/" + files.size() + " uri=" + tree);
-            final String message = context.getString(R.string.kifu_saved, count, files.size());
-            new Handler(Looper.getMainLooper()).post(
-                    () -> Toast.makeText(context, message, Toast.LENGTH_LONG).show());
-        }, "kifu_export").start();
+            return count;
+        }, count -> Toast.makeText(context, context.getString(R.string.kifu_saved, count, files.size()),
+                Toast.LENGTH_LONG).show(), e -> model.appendLog("Save NG e=" + e.getMessage())));
     }
 
     /** 棋譜を 1 つコピーする。同じ名前のファイルがあれば、別の名前になる (上書きしない)
@@ -193,15 +222,19 @@ public final class KifuExporter {
                 .setTitle(R.string.kifu_delete_all)
                 .setMessage(activity.getString(R.string.kifu_confirm_delete, size))
                 .setPositiveButton(R.string.kifu_delete, (d, w) -> {
-                    final int count;
-                    synchronized (MainActivity.class) {  // 棋譜を書いている途中には消さない
-                        final HandServer hand = viewModel.getHandServer();
+                    final File dir = folder();
+                    final HandServer hand = viewModel.getHandServer();
+                    final Context context = activity.getApplicationContext();
+                    // 棋譜を書くのと同じスレッドで消すので、書いている途中には消さない
+                    viewModel.requestFile(new MessageFileRequest<>(false, () -> {
                         final String playing = ((hand != null) && !hand.game().isFinished())
                                 ? hand.game().fileName() : null;
-                        count = KifuFolder.deleteAll(folder(), playing);
-                    }
-                    viewModel.appendLog("Delete kifu count=" + count);
-                    toast(activity.getString(R.string.kifu_deleted, count));
+                        return KifuFolder.deleteAll(dir, playing);
+                    }, count -> {
+                        viewModel.appendLog("Delete kifu count=" + count);
+                        Toast.makeText(context, context.getString(R.string.kifu_deleted, count),
+                                Toast.LENGTH_LONG).show();
+                    }, e -> viewModel.appendLog("Delete NG e=" + e.getMessage())));
                 })
                 .setNegativeButton(R.string.hand_cancel, null)
                 .show();

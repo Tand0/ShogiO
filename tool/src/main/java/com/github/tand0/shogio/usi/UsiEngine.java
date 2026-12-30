@@ -1,5 +1,7 @@
 package com.github.tand0.shogio.usi;
 
+import com.github.tand0.shogio.engin.EngineClock;
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -103,9 +105,9 @@ public final class UsiEngine implements AutoCloseable {
      */
     public static void waitFor(BlockingQueue<String> queue, String expected, long timeoutMs)
             throws IOException, InterruptedException {
-        final long end = System.currentTimeMillis() + timeoutMs;
+        final long end = EngineClock.now() + timeoutMs;
         while (true) {
-            final long rest = end - System.currentTimeMillis();
+            final long rest = end - EngineClock.now();
             final String line = (rest <= 0) ? null : queue.poll(rest, TimeUnit.MILLISECONDS);
             if (line == null) {
                 throw new IOException("USI エンジンから " + expected + " が来ません");

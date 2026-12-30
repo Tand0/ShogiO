@@ -236,6 +236,95 @@ public class A001DBCreateTest {
         Assert.assertEquals(TableDefine.ONE_LOS, first.los);
     }
 
+    /** 対戦者の印は、棋譜の名前の先手と後手で決まる。名前の形が違う棋譜は、1 局ずつ別にする */
+    @Test
+    public void pairOfTest() {
+        final long ab = A001DBCreate.pairOf("2025/wdoor+floodgate-300-10F+a+b+20250101000000.csa");
+        Assert.assertEquals(ab, A001DBCreate.pairOf("2024/wdoor+floodgatea-900-5F+a+b+20240202000000.csa"));
+        Assert.assertNotEquals(ab, A001DBCreate.pairOf("2025/wdoor+floodgate-300-10F+b+a+20250101000000.csa"));
+        Assert.assertNotEquals(A001DBCreate.pairOf("self_1_g1_0.csa"), A001DBCreate.pairOf("self_1_g2_0.csa"));
+    }
+
+    /** 対戦者付きの作業用の表を通して、棋譜を書き込む (A001DBCreate.run() と同じ手順)
+     * @param games 棋譜の名前と中身を交互に並べたもの
+     * @return 行のリスト
+     */
+    private List<Row> writePairs(String... games) throws Exception {
+        final File file = tmp.newFile();
+        final A001DBCreate db = new A001DBCreate();
+        db.printTimer(1, null, null, null, "test");
+        try (Connection conn = open(file)) {
+            try (Statement st = conn.createStatement()) {
+                DBBase.createStageTables(st);
+                st.execute(A001DBCreate.CREATE_PAIR_STAGE_SQL);
+            }
+            try (PreparedStatement ps1 = conn.prepareStatement(A001DBCreate.PAIR_STAGE_INSERT_SQL);
+                 PreparedStatement ps2 = conn.prepareStatement(DBBase.STAGE_TURN_INSERT_SQL)) {
+                for (int i = 0; i < games.length; i += 2) {
+                    db.runFile(games[i], new ByteArrayInputStream(games[i + 1].getBytes(StandardCharsets.UTF_8)),
+                            true, conn, ps1, ps2, 0);
+                }
+                db.commit(conn, ps1, ps2);
+            }
+            db.mergePairs(conn);
+            DBBase.writeSorted(conn, db);
+        }
+        return read(file);
+    }
+
+    /** 同じ対戦者の同じ棋譜は、何回あっても 1 局分になる。別の対戦者なら、これまで通り足す */
+    @Test
+    public void samePairTest() throws Exception {
+        final String win = csa("+5958OU", "%TORYO");
+        final String los = csa("+5958OU", "-5141OU", "%TORYO");
+        final String[] many = new String[200];
+        for (int i = 0; i < 100; i++) {
+            many[2 * i] = "2025/wdoor+x+a+b+" + i + ".csa";
+            many[2 * i + 1] = win;
+        }
+        Row first = writePairs(many).getFirst();
+        Assert.assertEquals(TableDefine.ONE_WIN, first.win);
+        Assert.assertEquals(TableDefine.ONE_LOS, first.los);
+        // 90 勝 10 敗は、勝率を保って 1 局分 (9.1 と 1.9 を丸めた値)
+        for (int i = 0; i < 10; i++) {
+            many[2 * i + 1] = los;
+        }
+        first = writePairs(many).getFirst();
+        Assert.assertEquals(9, first.win);
+        Assert.assertEquals(2, first.los);
+        // 別の対戦者は、別の証拠として足す
+        first = writePairs("y/wdoor+x+a+b+1.csa", win, "y/wdoor+x+a+c+2.csa", win, "g1.csa", win, "g2.csa", win).getFirst();
+        Assert.assertEquals(4 * TableDefine.ONE_WIN, first.win);
+        Assert.assertEquals(TableDefine.ONE_LOS, first.los);
+    }
+
+    /** 1 局ずつ別の対戦者なら、まとめても、直接足した値と同じになる (0 や 1 の印の扱いも同じ) */
+    @Test
+    public void mergePairMarksTest() throws Exception {
+        final long[][] marks = {{10, 1}, {1, 10}, {9, 1}, {1, 0}, {0, 1}, {1, 1}};
+        try (Connection conn = open(tmp.newFile()); Statement st = conn.createStatement()) {
+            DBBase.createStageTables(st);
+            st.execute(A001DBCreate.CREATE_PAIR_STAGE_SQL);
+            int key = 0;
+            for (long[] m : marks) {
+                st.execute("INSERT INTO pair_stage VALUES (" + key++ + ",0,0,0," + m[0] + "," + m[1] + ",5)");
+            }
+            // 同じ対戦者の、勝ちの局と、詰みで勝ちが確定した局: 勝ちが確定したまま
+            st.execute("INSERT INTO pair_stage VALUES (100,0,0,0,10,1,5), (100,0,0,0,1,0,5)");
+            // 勝ち、負け、引き分け: 引き分けは平均に入れない
+            st.execute("INSERT INTO pair_stage VALUES (101,0,0,0,10,1,5), (101,0,0,0,10,1,5), (101,0,0,0,1,1,5)");
+            new A001DBCreate().mergePairs(conn);
+            final List<String> rows = new ArrayList<>();
+            try (ResultSet rs = st.executeQuery("SELECT key1, win, los FROM mytable_stage ORDER BY key1")) {
+                while (rs.next()) {
+                    rows.add(rs.getLong(1) + ":" + rs.getLong(2) + "," + rs.getLong(3));
+                }
+            }
+            Assert.assertEquals(List.of("0:10,1", "1:1,10", "2:9,1", "3:1,0", "4:0,1", "5:1,1", "100:10,0", "101:10,1"),
+                    rows);
+        }
+    }
+
     /** 棋譜ごとの DB を attachDatabase で結合した値は、1 つの DB に全部入れた値と同じになる */
     @Test
     public void attachDatabaseTest() throws Exception {

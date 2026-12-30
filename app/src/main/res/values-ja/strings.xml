@@ -12,6 +12,7 @@
     <string name="setting_pass">パスワード（バックアップと端末間の転送には含めません）</string>
     <string name="setting_ip_hint">10.0.2.2</string>
     <string name="setting_port_hint">4081</string>
+    <string name="setting_port_error">Port番号は %1$d～%2$d で入力してください。</string>
     <string name="setting_user_hint">tand0.shogio</string>
     <string name="setting_pass_hint">tand0.shogio</string>
     <string name="setting_manual">手動モード</string>
@@ -44,6 +45,14 @@
     <string name="engine_explorer_puct">評価 (MCTS)</string>
     <string name="engine_mate">詰み</string>
     <string name="engine_top_of_bad">今後待ったする手</string>
+    <string name="engine_database_hint">今の局面から指せる手を、定跡データベースで調べます。\n・データベース：定跡にある手と、その成績\n・DBから評価：次の手ごとの、その先の定跡の成績（定跡にある手だけ）</string>
+    <string name="engine_eval_hint">今の局面を AI に聞きます。結果は「評価」タブと、盤の右のグラフに出ます。\n・One：次の手ごとの、モデルが見積もった勝率（先は読まない）\n・MinMax：αβ 法で先を読んで選んだ手と、その評価値\n・MCTS：モンテカルロ木探索（対局と同じ読み方）で選んだ手と、その評価値\n・現局面：今の局面の、モデルが見積もった勝率</string>
+    <string name="engine_mate_hint">今の局面に詰みがあるかを調べます。</string>
+    <string name="engine_random_hint">今の局面で指せる手を全部並べ、その中から 1 手をでたらめに選びます。</string>
+    <string name="engine_top_of_bad_hint">負けた対局から見つけた、負けの原因になった手の一覧です。AI は、次の対局からこの手を避けます（アプリを終了すると、一覧は消えます）。</string>
+    <string name="engine_clean_hint">盤を、対局を始めるときの局面に戻します。</string>
+    <string name="action_show_thread_hint">メモリの使用量と、動いているスレッドの一覧を「Log」タブに表示します（不具合を調べるため）。</string>
+    <string name="action_flipping_hint">今の局面を反転します。\n・上下反転：先手と後手を入れ替える（駒、持ち駒、手番）\n・左右反転：1 筋と 9 筋を入れ替える</string>
     <string name="engine_read_csa">CSAファイル読み込み</string>
     <string name="engine_read_csa_hint">外部ストレージからCSAファイルを読み込みます。</string>
     <string name="engine_save_csa">棋譜を保存</string>

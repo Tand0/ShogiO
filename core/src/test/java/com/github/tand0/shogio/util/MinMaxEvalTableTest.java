@@ -96,6 +96,15 @@ public class MinMaxEvalTableTest {
         Assert.assertEquals(GOLDEN_MINMAX, actual);
     }
 
+    /** 手数が分からないとき (負の値) は、手数を表示しない */
+    @Test
+    public void displayLevelTest() {
+        final String known = new MinMaxEvalTable(gote, 0.25f, 0).display(sente);
+        final String unknown = new MinMaxEvalTable(gote, 0.25f, -1).display(sente);
+        Assert.assertTrue(known, known.endsWith(" te:0"));
+        Assert.assertEquals(known.substring(0, known.length() - " te:0".length()), unknown);
+    }
+
     /** 置換表: 同じ深さで、窓に対して意味のある値だけ使える */
     @Test
     public void ttTest() {

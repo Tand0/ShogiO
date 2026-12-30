@@ -21,6 +21,11 @@ public class A000AllTest {
         Assert.assertEquals(2, A000All.startIndex(new String[]{"A003"}));
         Assert.assertEquals(2, A000All.startIndex(new String[]{"A003DBDivide"}));
         Assert.assertEquals(2, A000All.startIndex(new String[]{"a003"}));
+        Assert.assertEquals(6, A000All.startIndex(new String[]{"A007"}));
+        Assert.assertEquals(7, A000All.startIndex(new String[]{"A008"}));
+        Assert.assertEquals(8, A000All.startIndex(new String[]{"A009RunPolicy"}));
+        Assert.assertEquals(3, A000All.startIndex(new String[]{"A004"}));
+        Assert.assertEquals(4, A000All.startIndex(new String[]{"A005"}));
         Assert.assertEquals(5, A000All.startIndex(new String[]{"A006"}));
     }
 
@@ -37,6 +42,6 @@ public class A000AllTest {
     /** 無い名前はエラーにする (間違って最初からやり直さないため) */
     @Test(expected = IllegalArgumentException.class)
     public void unknownNameTest() {
-        A000All.startIndex(new String[]{"A009"});
+        A000All.startIndex(new String[]{"A010"});
     }
 }

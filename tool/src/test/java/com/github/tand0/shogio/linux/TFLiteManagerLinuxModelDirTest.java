@@ -118,6 +118,28 @@ public class TFLiteManagerLinuxModelDirTest {
         }
     }
 
+    /** 一時フォルダ */
+    @org.junit.Rule
+    public final org.junit.rules.TemporaryFolder folder = new org.junit.rules.TemporaryFolder();
+
+    /** 対局に使う model: 勝率の model より古い Policy は使わない
+     * @throws java.io.IOException ファイルを作れない場合 */
+    @Test
+    public void playModelDirTest() throws java.io.IOException {
+        final java.io.File root = folder.getRoot();
+        final java.io.File value = folder.newFolder(TFLiteManagerLinux.SAVED_MODEL_NAME);
+        final java.io.File valueFile = new java.io.File(value, "saved_model.pb");
+        org.junit.Assert.assertTrue(valueFile.createNewFile() && valueFile.setLastModified(2_000_000));
+        org.junit.Assert.assertEquals(value, TFLiteManagerLinux.playModelDirOf(root));
+        final java.io.File policy = folder.newFolder(TFLiteManagerLinux.POLICY_MODEL_NAME);
+        org.junit.Assert.assertEquals(value, TFLiteManagerLinux.playModelDirOf(root));  // 中身が無い
+        final java.io.File policyFile = new java.io.File(policy, "saved_model.pb");
+        org.junit.Assert.assertTrue(policyFile.createNewFile() && policyFile.setLastModified(3_000_000));
+        org.junit.Assert.assertEquals(policy, TFLiteManagerLinux.playModelDirOf(root));
+        org.junit.Assert.assertTrue(valueFile.setLastModified(4_000_000));  // 勝率の model を学習し直した
+        org.junit.Assert.assertEquals(value, TFLiteManagerLinux.playModelDirOf(root));
+    }
+
     /** 対局の前に準備する大きさ: 推論に渡すことがある局面数が全部入っている */
     @Test
     public void paddedSizesTest() {

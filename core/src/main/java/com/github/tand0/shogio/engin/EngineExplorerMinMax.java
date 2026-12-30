@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -30,7 +31,7 @@ public class EngineExplorerMinMax extends Engine {
     public static final float MIN_VALUE = -10.0f;
 
     /** 学習する最大局面数 */
-    private long maxTableFactory = 100000;
+    private volatile long maxTableFactory = 100000;
 
     /** TensorFlow のインタフェース */
     final TensoInterface tensoInterface;
@@ -62,7 +63,7 @@ public class EngineExplorerMinMax extends Engine {
      * @return 上限 (0 は残さない)
      */
     public int maxEvalCache() {
-        return this.maxEvalCache;
+        return (int) (this.maxEvalCache * this.memoryRate);
     }
 
     /** 先読みで、相手の応手ごとに自分の手番の探索をしておく手の数 */
@@ -85,18 +86,18 @@ public class EngineExplorerMinMax extends Engine {
     final LinkedHashMap<Table, Float> evalCache = new LinkedHashMap<>(1024, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Table, Float> eldest) {
-            return maxEvalCache < size();
+            return maxEvalCache() < size();
         }
     };
 
     /** 読みの深さ (時間制限がない場合に使う。時間制限がある場合は時間いっぱいまで深くする) */
-    private int maxLevel = 5;
+    private volatile int maxLevel = 5;
 
     /** 読みの最大幅 (1局面で調べる子局面の数。駒を取る手と王手は数えずに必ず読む) */
-    private int maxSon = 10;
+    private volatile int maxSon = 10;
 
     /** 反復深化で最善手が指定回数の深さ続けて変わらなければ終了 */
-    private int maxNoChange = 10;
+    private volatile int maxNoChange = 10;
 
     /** 学習する最大局面数 の設定
      * @param maxTableFactory 学習する最大局面数
@@ -108,7 +109,36 @@ public class EngineExplorerMinMax extends Engine {
      * @return 学習する最大局面数
      */
     public long maxTableFactory() {
-        return this.maxTableFactory;
+        return Math.max(1, (long) (this.maxTableFactory * this.memoryRate));
+    }
+
+    /** メモリが足りないと知らされるたびに、最大局面数に掛ける割合 (2 割減らす) */
+    static final double MEMORY_STEP = 0.8;
+
+    /** メモリが足りないときに、最大局面数を減らしてよい下限 (設定した値に対する割合) */
+    static final double MEMORY_MIN_RATE = 0.1;
+
+    /** メモリが足りないために減らしている割合 (1 なら減らしていない)。
+     * 設定した値とは別に持つので、次の対局で設定し直しても、減らしたままになる。ほかのスレッドが変える */
+    private volatile double memoryRate = 1;
+
+    /** メモリが足りないので、最大局面数と、残しておく推論の結果の数を減らす
+     * @return 減らしたら true (もう下限なら false)
+     */
+    boolean reduceMemory() {
+        final double next = Math.max(MEMORY_MIN_RATE, memoryRate * MEMORY_STEP);
+        final boolean changed = next < memoryRate;
+        memoryRate = next;
+        return changed;
+    }
+
+    /** 残してある推論の結果を、今の上限まで古い順に捨てる (エンジンのスレッドで呼ぶ) */
+    void trimEvalCache() {
+        final Iterator<Table> i = evalCache.keySet().iterator();
+        for (int over = evalCache.size() - maxEvalCache(); 0 < over; over--) {
+            i.next();
+            i.remove();
+        }
     }
 
     /** 最善手が変わらなかったら終了する回数 の設定
@@ -403,7 +433,7 @@ public class EngineExplorerMinMax extends Engine {
         //
         // 選んだ手を指すと相手に詰みがあるなら、詰まされない手に替える
         if (0 < realTarget) {
-            this.targetTime(mateCheckTarget(realTarget, r.extendedTargetTime(), System.currentTimeMillis()));
+            this.targetTime(mateCheckTarget(realTarget, r.extendedTargetTime(), EngineClock.now()));
             avoidMatedMove(root, r.turn(), table.table, displayList);
         }
         //
@@ -424,7 +454,7 @@ public class EngineExplorerMinMax extends Engine {
      * @return 読みを終える時刻
      */
     static long searchTarget(long realTarget) {
-        final long rest = realTarget - System.currentTimeMillis();
+        final long rest = realTarget - EngineClock.now();
         return realTarget - Math.clamp((long) (rest * MATE_CHECK_RATIO), 0, MATE_CHECK_MAX_MS);
     }
 
@@ -460,12 +490,12 @@ public class EngineExplorerMinMax extends Engine {
      * 相手の詰みの確認を終える時刻。
      * 読みを終えた時点で残りが MATE_CHECK_MIN_MS より短ければ、延長してよい時刻 (extendedTarget) までは延ばす
      * @param realTarget 思考を終える時刻
-     * @param extendedTarget 延長してよい時刻 (延長しない場合は realTarget と同じ)
+     * @param extendedTarget 延長してよい時刻 (延長しない場合は realTarget と同じ。realTarget より前にはできない)
      * @param nowMs 今の時刻 (ミリ秒)
      * @return 確認を終える時刻
      */
     static long mateCheckTarget(long realTarget, long extendedTarget, long nowMs) {
-        return Math.max(realTarget, Math.min(extendedTarget, nowMs + MATE_CHECK_MIN_MS));
+        return Math.clamp(nowMs + MATE_CHECK_MIN_MS, realTarget, extendedTarget);
     }
 
     /** 相手の詰みの確認に使う詰み探索 (時間切れや割り込みでやめる) */

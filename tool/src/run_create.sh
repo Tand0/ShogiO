@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # 学習 (A001_create.py。中で A002_create_resnet.py の main() を呼び、ResNet 10x64 を学習する) を WSL で動かす。
-# A006RunPython から tool/src をカレントにして呼ばれる。
+# A007RunPython から tool/src をカレントにして呼ばれる。
 # Python と依存パッケージはプロジェクトのルートの .venv に入っている。
 #
 set -e

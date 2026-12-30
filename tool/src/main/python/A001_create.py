@@ -2,7 +2,7 @@
 
 model の構造だけが違う A001_create_mobilenetv5.py (MobileNet 系) と A002_create_resnet.py (ResNet 系) から使う。
   - config.properties の読み込みと、パスの変換 (以前の prop.py)
-  - A005DBWrite が書いた固定長レコードの読み込み (tf.data)
+  - A006DBWrite が書いた固定長レコードの読み込み (tf.data)
   - value head (両方の model で同じ出力層)
   - 学習、保存、tflite への変換、動作確認 (main())
 
@@ -131,9 +131,9 @@ def to_base_pass(property_name):
     return f"{Path(to_wsl_path(property_name)).parent}"
 
 
-# ---------------------------------------------------------------- 学習データ (A005DBWrite の固定長レコード)
+# ---------------------------------------------------------------- 学習データ (A006DBWrite の固定長レコード)
 
-# A005DBWrite が出力するファイル (bin_元の名前 フォルダの中)
+# A006DBWrite が出力するファイル (bin_元の名前 フォルダの中)
 #   train_0000000.gz ... : 学習用の局面
 #   val_0000000.gz ...   : 推定用 (検証用) の局面 (Java 側で局面のキーのハッシュ値で約 5% を選んである)
 #   count.json           : レコードの大きさ、チャネル数、件数
@@ -144,7 +144,7 @@ SPLIT_VALIDATION = "val"  # 推定用 (検証用)
 SPLIT_ALL = "all"         # 両方
 COUNT_FILE = "count.json"
 
-# レコードの入力の型 (A005DBWrite.INPUT_DTYPE と同じ) と、1 つの値の大きさ (バイト)
+# レコードの入力の型 (A006DBWrite.INPUT_DTYPE と同じ) と、1 つの値の大きさ (バイト)
 INPUT_DTYPE = "float16"
 INPUT_VALUE_BYTES = 2
 
@@ -168,7 +168,7 @@ TRAIN_CHUNK = 1
 
 
 def load_count(app_name: str, channel_max: int) -> dict:
-    """A005DBWrite が書いた count.json を読み、レコードの大きさとチャネル数を確かめる。
+    """A006DBWrite が書いた count.json を読み、レコードの大きさとチャネル数を確かめる。
 
     Args:
         app_name: config.properties のプロパティ名 (例: "app.db.total")。
@@ -178,12 +178,12 @@ def load_count(app_name: str, channel_max: int) -> dict:
         count.json の中身 (record_bytes, channel_max, train, val)。
 
     Raises:
-        FileNotFoundError: count.json が無い場合 (A005DBWrite がまだ終わっていない)。
+        FileNotFoundError: count.json が無い場合 (A006DBWrite がまだ終わっていない)。
         ValueError: チャネル数かレコードの大きさが合わない場合。
     """
     count_name = f"{to_bin_pass(app_name)}/{COUNT_FILE}"
     if not pathlib.Path(count_name).exists():
-        raise FileNotFoundError(f"{count_name} not found. Run A005DBWrite to the end first")
+        raise FileNotFoundError(f"{count_name} not found. Run A006DBWrite to the end first")
     with open(count_name, "r", encoding="utf-8") as f:
         count = json.load(f)
     if count["channel_max"] != channel_max:
@@ -193,13 +193,13 @@ def load_count(app_name: str, channel_max: int) -> dict:
         raise ValueError(
             f"Record format mismatch: {count_name} has record_bytes={count['record_bytes']}, "
             f"input_dtype={count.get('input_dtype', 'float32')} (expected {expected}, {INPUT_DTYPE}). "
-            f"The file is in an old format. Run A005DBWrite to rebuild it")
+            f"The file is in an old format. Run A006DBWrite to rebuild it")
     return count
 
 
 def record_dataset(app_name: str, split: str, record_bytes: int, shuffle_files: bool = False,
                    chunk: int = 1) -> tf.data.Dataset:
-    """A005DBWrite が書いたファイルを、1 局面ずつのバイト列 (tf.string) の dataset にする。
+    """A006DBWrite が書いたファイルを、1 局面ずつのバイト列 (tf.string) の dataset にする。
 
     バイト列のまま shuffle や batch をしてから parse_batch() で数値にすると速い。
 
@@ -555,13 +555,18 @@ REMAIN_RATE = 0.2
 # 0 にすると混ぜない。学習データがまだ無い場合 (最初の学習の前) も混ぜない
 MIDDLE_RATE = 0.1
 
+# 見誤りやすい局面 (app.db.overlook。中盤の局面で、前の model が一番良いと見た手の後の局面。教師信号は読み直した値だけ)
+# を混ぜる割合。0 にすると混ぜない。学習データがまだ無い場合も混ぜない
+OVERLOOK_RATE = 0.1
+
 
 def training_mix(train_total: int, train_remain: int, train_middle: int,
-                 remain_rate: float = REMAIN_RATE, middle_rate: float = MIDDLE_RATE) -> tuple[list[float], int]:
-    """total、remain、中盤の局面を混ぜる割合と、1 epoch の局面数を決める。
+                 remain_rate: float = REMAIN_RATE, middle_rate: float = MIDDLE_RATE,
+                 train_overlook: int = 0, overlook_rate: float = OVERLOOK_RATE) -> tuple[list[float], int]:
+    """total、remain、中盤の局面、見誤りやすい局面を混ぜる割合と、1 epoch の局面数を決める。
 
-    中盤の局面は、total と remain の数を減らさずに足す
-    (1 epoch で total を 1 回ずつ使うことは変わらず、epoch が 1 / (1 - middle_rate) 倍に長くなる)。
+    中盤の局面と見誤りやすい局面は、total と remain の数を減らさずに足す
+    (1 epoch で total を 1 回ずつ使うことは変わらず、epoch が 1 / (1 - middle_rate - overlook_rate) 倍に長くなる)。
 
     Args:
         train_total: total の学習用の件数。
@@ -569,19 +574,26 @@ def training_mix(train_total: int, train_remain: int, train_middle: int,
         train_middle: 中盤の局面の学習用の件数 (0 なら混ぜない)。
         remain_rate: remain のうち、1 epoch で使う割合。
         middle_rate: 中盤の局面の割合。
+        train_overlook: 見誤りやすい局面の学習用の件数 (0 なら混ぜない)。
+        overlook_rate: 見誤りやすい局面の割合。
 
     Returns:
-        ([total の割合, remain の割合, 中盤の局面の割合], 1 epoch の局面数)。割合の合計は 1。
+        ([total の割合, remain の割合, 中盤の局面の割合, 見誤りやすい局面の割合], 1 epoch の局面数)。割合の合計は 1。
 
     Raises:
-        ValueError: middle_rate が 0 以上 1 未満でない場合。
+        ValueError: middle_rate か overlook_rate か、その合計が 0 以上 1 未満でない場合。
     """
     if not (0 <= middle_rate < 1):
         raise ValueError(f"middle_rate ({middle_rate}) must be at least 0 and less than 1")
+    if not (0 <= overlook_rate and middle_rate + overlook_rate < 1):
+        raise ValueError(f"overlook_rate ({overlook_rate}) must be at least 0, and "
+                         f"middle_rate + overlook_rate must be less than 1")
     base = train_total + train_remain * remain_rate
     middle = middle_rate if 0 < train_middle else 0.0
-    weights = [train_total / base * (1 - middle), train_remain * remain_rate / base * (1 - middle), middle]
-    return weights, int(base / (1 - middle))
+    overlook = overlook_rate if 0 < train_overlook else 0.0
+    rest = 1 - middle - overlook
+    weights = [train_total / base * rest, train_remain * remain_rate / base * rest, middle, overlook]
+    return weights, int(base / rest)
 
 
 def load_count_optional(app_name: str, channel_max: int) -> dict:
@@ -621,7 +633,7 @@ def get_compute_policy(model: models.Model) -> str:
 
 
 LEARNING_RATE_ENV = "SHOGIO_LEARNING_RATE"
-"""学習率を渡す環境変数の名前 (A006RunPython が入れる)。"""
+"""学習率を渡す環境変数の名前 (A007RunPython が入れる)。"""
 
 
 def get_learning_rate(default: float, minimum: float) -> float:
@@ -648,9 +660,9 @@ def get_learning_rate(default: float, minimum: float) -> float:
 
 
 def is_dataset_newer(app_name: str, path: str) -> bool:
-    """学習データ (A005DBWrite が作る bin_ フォルダ) が、指定したファイルより新しいか。
+    """学習データ (A006DBWrite が作る bin_ フォルダ) が、指定したファイルより新しいか。
 
-    フォルダの更新時刻と、A005DBWrite が最後に書く件数のファイル (count.json) の更新時刻の、
+    フォルダの更新時刻と、A006DBWrite が最後に書く件数のファイル (count.json) の更新時刻の、
     新しい方を学習データの時刻とする
     (フォルダの時刻は、中のファイルを上書きしただけでは変わらないため)。
 
@@ -868,10 +880,10 @@ def main(build_fn, result_dir=None, copy_assets=True):
         copy_assets: True の場合は、最後に model.tflite と model_batch.tflite を app の assets にコピーする。
             試しの model (A003_create_resnet_se_attn.py など) では False にして、アプリの model を上書きしない。
 
-    1. A005DBWrite が書いた bin フォルダの固定長レコード (estimate, total, remain, middle) を
+    1. A006DBWrite が書いた bin フォルダの固定長レコード (estimate, total, remain, middle, overlook) を
        tf.data.FixedLengthRecordDataset で直接読む。
        学習用と推定用 (検証用) は Java 側で局面のキーのハッシュ値で分けてある (推定用は約 5%)。
-    2. 学習用の total と remain と、読み直した中盤の局面 (middle) を混ぜた dataset で学習し、
+    2. 学習用の total と remain と、読み直した中盤の局面 (middle) と見誤りやすい局面 (overlook) を混ぜた dataset で学習し、
        推定用の dataset で毎 epoch の val_loss を出す。
        早期終了と学習率の調整は val_loss で判断する
        (model.keras と model.tflite の両方がある場合は学習しない)。
@@ -886,6 +898,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     dataset_app_name = "app.db.total"
     dataset_remain_name = "app.db.remain"
     dataset_middle_name = "app.db.middle"
+    dataset_overlook_name = "app.db.overlook"
     #
     channel_max = int(get_prop("app.channel.max"))
     base_dir = to_base_pass("app.db.eval") if result_dir is None else result_dir
@@ -905,17 +918,18 @@ def main(build_fn, result_dir=None, copy_assets=True):
     #
     # buffer_size は batch_size より大きくする必要がある
     # (バイト列のまま shuffle するので、1 局面 約 7KB (入力は float16) x この値 のメモリを
-    #  total、remain、middle の 3 つ分使う。10000 なら合計約 210MB)
+    #  total、remain、middle、overlook の 4 つ分使う。10000 なら合計約 280MB)
     # 読み込みの速さは 3000～30000 で変わらないので、混ざり具合を良くするためにバッチの約 10 倍にする
     buffer_size = 10000
     #
     # 残す側のレートをどの程度取るか？
     remain_rate = REMAIN_RATE
     #
-    # 件数とレコードの大きさ (A005DBWrite の count.json)
+    # 件数とレコードの大きさ (A006DBWrite の count.json)
     count_total = load_count(dataset_app_name, channel_max)
     count_remain = load_count(dataset_remain_name, channel_max)
     count_middle = load_count_optional(dataset_middle_name, channel_max)
+    count_overlook = load_count_optional(dataset_overlook_name, channel_max)
     count_estimate = load_count(dataset_estimate_app_name, channel_max)
     record_bytes = count_total["record_bytes"]
     parse_batch = make_parse_batch(channel_max)
@@ -928,14 +942,17 @@ def main(build_fn, result_dir=None, copy_assets=True):
     if (val_dataset_size <= 0) or (train_dataset_size <= 0):
         raise ValueError(f"Not enough data: train={train_dataset_size}, val={val_dataset_size}")
     train_middle_size = count_middle["train"]
-    mix_weights, epoch_size = training_mix(train_dataset_size, train_remains_size, train_middle_size, remain_rate)
+    train_overlook_size = count_overlook["train"]
+    mix_weights, epoch_size = training_mix(train_dataset_size, train_remains_size, train_middle_size, remain_rate,
+                                           train_overlook=train_overlook_size)
     steps_per_epoch = int(epoch_size / batch_size)
     print(f"Training records: total={train_dataset_size:,}, remain={train_remains_size:,}, middle={train_middle_size:,}, "
-          f"step_per_epoch={steps_per_epoch:,}, mix weights (total, remain, middle)={mix_weights}")
+          f"overlook={train_overlook_size:,}, "
+          f"step_per_epoch={steps_per_epoch:,}, mix weights (total, remain, middle, overlook)={mix_weights}")
     #
     # 推定用は、学習用と同じ割合 (remain は remain_rate だけ) になるように混ぜる。
     # 毎 epoch 同じ局面で評価するので、シャッフルしない。
-    # 中盤の局面 (middle) は入れない (混ぜる前の学習と val_loss を比べられるようにする)
+    # 中盤の局面 (middle) と見誤りやすい局面 (overlook) は入れない (混ぜる前の学習と val_loss を比べられるようにする)
     val_remains_used = int(val_remains_size * remain_rate)
     val_dataset = record_dataset(dataset_app_name, SPLIT_VALIDATION, record_bytes)
     val_remains = record_dataset(dataset_remain_name, SPLIT_VALIDATION, record_bytes)
@@ -944,11 +961,11 @@ def main(build_fn, result_dir=None, copy_assets=True):
     print(f"Validation records: total={val_dataset_size:,}, remain={val_remains_used:,} (out of {val_remains_size:,})")
     #
     # 無限リピート＆バッファシャッフル状態にする (推定用の局面は別のファイルなので入らない)
-    # ファイルの中は A005DBWrite が ORDER BY RANDOM() で書いたのでばらばらの順になっている。
+    # ファイルの中は A006DBWrite が ORDER BY RANDOM() で書いたのでばらばらの順になっている。
     # さらにファイルの順番のシャッフルと、複数ファイルからの同時読み込みと、
-    # TRAIN_CHUNK 局面のかたまりでの shuffle で混ぜ、total と remain と middle を mix_weights の割合で混ぜる
+    # TRAIN_CHUNK 局面のかたまりでの shuffle で混ぜ、total と remain と middle と overlook を mix_weights の割合で混ぜる
     mix = [(name, weight) for name, weight in
-           zip([dataset_app_name, dataset_remain_name, dataset_middle_name], mix_weights) if 0 < weight]
+           zip([dataset_app_name, dataset_remain_name, dataset_middle_name, dataset_overlook_name], mix_weights) if 0 < weight]
     loaded_dataset = training_dataset(
         [name for name, _ in mix], [weight for _, weight in mix],
         record_bytes, batch_size, buffer_size, parse_batch)
@@ -1067,7 +1084,7 @@ def main(build_fn, result_dir=None, copy_assets=True):
     finish_time_cb = FinishTimeCallback(early_stopping)
     #
     # モデルが存在 する 場合でかつandroid用のmodelが存在 する 場合 ⇒ 学習しない
-    #   (ただし、学習データ (bin_mytable_total、_remain、_middle、_estimate のどれか) が
+    #   (ただし、学習データ (bin_mytable_total、_remain、_middle、_overlook、_estimate のどれか) が
     #    android用のmodel より新しい場合は、model.keras の続きから学習する)
     # モデルが存在しない場合でかつandroid用のmodelが存在 する 場合 ⇒ 学習
     # モデルが存在 する 場合でかつandroid用のmodelが存在しない場合 ⇒ 学習
@@ -1075,7 +1092,8 @@ def main(build_fn, result_dir=None, copy_assets=True):
     if (not pathlib.Path(model_name).exists() or not pathlib.Path(android_model_name).exists()
             or is_any_dataset_newer(
                 [dataset_app_name, dataset_remain_name, dataset_estimate_app_name]
-                + ([dataset_middle_name] if 0 < train_middle_size else []), android_model_name)):
+                + ([dataset_middle_name] if 0 < train_middle_size else [])
+                + ([dataset_overlook_name] if 0 < train_overlook_size else []), android_model_name)):
         print("Training started")
         #
         # 最適化アルゴリズムの指定
@@ -1248,7 +1266,7 @@ def print_batch_data(channel_max, data_inp):
 
 
 if __name__ == "__main__":
-    # 実行されたら、config.properties の app.model.kind で選んだ model を学習する (A006RunPython から呼ばれる)
+    # 実行されたら、config.properties の app.model.kind で選んだ model を学習する (A007RunPython から呼ばれる)
     if model_kind() == MODEL_KIND_RESNET:
         import A002_create_resnet
         A002_create_resnet.main()

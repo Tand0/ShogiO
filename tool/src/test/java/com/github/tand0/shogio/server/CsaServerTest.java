@@ -46,7 +46,7 @@ public class CsaServerTest {
         try (ServerSocket s = new ServerSocket(0)) {
             port = s.getLocalPort();
         }
-        server = new CsaServer(port, folder.getRoot().toPath(), "test");
+        server = new CsaServer(port, folder.getRoot().toPath(), "test", 256);
         server.start();
     }
 

@@ -16,6 +16,8 @@ public record EngineKifuResponse(List<? extends AbstractTable> displayList) {
      *                    non-null: GUIからの指示で要求された場合
      */
     public EngineKifuResponse {
+        // 別のスレッドが読んでいる間に、対局が進んで元のリストが変わっても困らないように、写しを取る
+        displayList = (displayList == null) ? null : List.copyOf(displayList);
     }
 
     /**

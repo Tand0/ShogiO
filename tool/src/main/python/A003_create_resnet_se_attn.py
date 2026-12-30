@@ -1,11 +1,11 @@
 """ResNet に SE (Channel-Attention) と Transformer (Self-Attention) を足した model で勝率を学習する (試し)。
 
-A002_create_resnet.py と同じデータ (A005DBWrite の bin フォルダ) を使い、
+A002_create_resnet.py と同じデータ (A006DBWrite の bin フォルダ) を使い、
 学習、保存、tflite への変換、動作確認の流れも A001_create.py の main() をそのまま使う。
 結果のフォルダは、app.model.dir の横の「app.model.dir の名前 + _se」または「+ _se_attn」
 (例: E:/assets/result/resnet_se_attn) にして、今の ResNet の model.keras は上書きしない。
 
-config.properties の app.model.kind に se か se_attn を書くと、A000All / B000All (A006RunPython) がこの model を学習し、
+config.properties の app.model.kind に se か se_attn を書くと、A000All / B000All (A007RunPython) がこの model を学習し、
 A004DBSearch、YaneMatch、C000All の ShogiO もこの model を使う。app の assets にもコピーする。
 app.model.kind で選んでいない種類をこのファイルで直接学習した場合は、assets にはコピーしない (アプリの model は変わらない)。
 

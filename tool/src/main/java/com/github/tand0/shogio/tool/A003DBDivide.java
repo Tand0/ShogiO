@@ -69,7 +69,7 @@ public class A003DBDivide extends DBBase {
      */
     static boolean isPicked(long[] key, int divide) {
         // 推定用を決める isValidation() と同じハッシュ値なので、上位のビットを使って、推定用の割合が偏らないようにする
-        return (divide <= 1) || (Long.remainderUnsigned(A005DBWrite.hash(key) >>> 32, divide) == 0);
+        return (divide <= 1) || (Long.remainderUnsigned(A006DBWrite.hash(key) >>> 32, divide) == 0);
     }
 
     /** 中盤の局面を間引く割合の分母 (0 は、中盤の局面を選ぶ処理ではない) */

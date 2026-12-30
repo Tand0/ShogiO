@@ -5,16 +5,17 @@ import com.github.tand0.shogio.util.AbstractTable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 /** 将棋ソフトの思考エンジン。
  * 受信側は SendListener 側で行う。
  */
 public abstract class Engine implements Runnable, SendListener {
-    /** 待ちキュー */
-    private final BlockingQueue<Object> queue = new ArrayBlockingQueue<>(100);
+    /** 待ちキュー (一杯になると、送る側の通信のスレッドが止まるので、上限を付けない) */
+    private final BlockingQueue<Object> queue = new LinkedBlockingQueue<>();
 
     /** 最善手情報 */
     private volatile EngineResponse now;
@@ -43,17 +44,20 @@ public abstract class Engine implements Runnable, SendListener {
 
     /** スレッドの実装部
      * キューから要求を取り出して処理し、結果を要求元に打ち返す。
-     * 割り込まれたら終了する。
+     * EngineQuit を受け取るか、割り込まれたら終了する。
      */
     @Override
     public final void run() {
         while (true) {
+            int taken = 0;  // キューから取り出した数
             try {
                 // キューが空ならデータが入るまで待機する
                 Object data = this.queue.take();
+                taken++;
                 if (! this.queueIsEmpty()) {
                     // キューが isEmpty になるまで読む
                     data = this.queue.take();
+                    taken++;
                 }
                 switch (data) {
                     case EngineRequest r -> {
@@ -62,7 +66,14 @@ public abstract class Engine implements Runnable, SendListener {
                         fail(r); // あらかじめ失敗を入れておく
 
                         //
-                        createNow(r); // 合法手から１手指させる
+                        try {
+                            createNow(r); // 合法手から１手指させる
+                        } catch (RuntimeException | OutOfMemoryError e) {
+                            onFailure(e);
+                            // このスレッドが止まると、以後ずっと応答が無くなり、毎回時間切れまで待つことになる。
+                            // 知らせて、そこまでに見つけた手 (無ければ「手なし」) を打ち返す
+                            r.forResult().send(new GUIMessage("engine error: " + getEngineId() + " e=" + e));
+                        }
 
                         //
                         if (this.queueIsEmpty()) {
@@ -72,7 +83,19 @@ public abstract class Engine implements Runnable, SendListener {
                         }
                         //
                     }
-                    case EnginePonder p -> runPonder(p);
+                    case EnginePonder p -> {
+                        try {
+                            runPonder(p);
+                        } catch (RuntimeException | OutOfMemoryError e) {
+                            onFailure(e);
+                            // 先読みは無くても対局できるので、やめるだけ (同じ失敗は、自分の手番で考えるときに知らせる)
+                            this.setNow(null);
+                        }
+                    }
+                    case EngineQuit ignored -> {
+                        onQuit();
+                        return;  // スレッドを終わらせる
+                    }
                     case EngineStop ignored ->
                         // 思考停止信号
                             this.setNow(null);
@@ -81,8 +104,32 @@ public abstract class Engine implements Runnable, SendListener {
                 }
             } catch (InterruptedException e) {
                 break;
+            } finally {
+                if ((0 < taken) && (pending.addAndGet(-taken) == 0)) {
+                    onIdle.run();
+                }
             }
         }
+    }
+
+    /** 頼まれて、まだ処理し終わっていないものの数 (キューの中と、処理中のもの) */
+    private final AtomicInteger pending = new AtomicInteger();
+
+    /** 頼まれたものを全部処理し終わったときに呼ぶもの */
+    private volatile Runnable onIdle = () -> { };
+
+    /** 頼まれたものを全部処理し終わったときに呼ぶものの設定
+     * @param onIdle 呼ぶもの (エンジンのスレッドで呼ばれる)
+     */
+    final void onIdle(Runnable onIdle) {
+        this.onIdle = onIdle;
+    }
+
+    /** 止まっているか
+     * @return true: 頼まれたものを全部処理し終わった、false: 考えている途中、またはキューに残っている
+     */
+    final boolean isIdle() {
+        return pending.get() == 0;
     }
 
     /** 手の情報を設定する(即値)
@@ -106,7 +153,33 @@ public abstract class Engine implements Runnable, SendListener {
      */
     @Override
     public final void send(Object x) throws InterruptedException {
+        pending.incrementAndGet();  // 積む前に数える (先に処理されて 0 より小さくならないように)
         queue.put(x);
+    }
+
+    /** 考えるのをやめさせる (割り込まれているスレッドから呼んでも、必ず届く) */
+    final void stopThinking() {
+        pending.incrementAndGet();
+        queue.add(new EngineStop());
+    }
+
+    /** エンジンのスレッドを終わらせる。考えている途中なら、すぐにやめてから終わる。
+     * 割り込みを使うと推論の途中で失敗することがあるので、キューで知らせる */
+    final void quit() {
+        pending.incrementAndGet();
+        queue.add(new EngineQuit());
+    }
+
+    /** 考えている途中で失敗したときの処理 (書きかけのものを捨てるエンジンは、ここで捨てる)
+     * @param e 原因
+     */
+    protected void onFailure(Throwable e) {
+        // 何もしない
+    }
+
+    /** エンジンのスレッドが終わるときの処理 (ほかのスレッドを使うエンジンは、ここで止める) */
+    protected void onQuit() {
+        // 何もしない
     }
 
     /** キューが空かチェックする
@@ -117,14 +190,14 @@ public abstract class Engine implements Runnable, SendListener {
     }
 
     /** 思考を終える時刻の取得
-     * @return 思考を終える時刻 (System.currentTimeMillis() の値。0 の場合は時間制限なし)
+     * @return 思考を終える時刻 (EngineClock.now() の値。0 の場合は時間制限なし)
      */
     protected final long targetTime() {
         return this.targetTime;
     }
 
     /** 思考を終える時刻の設定
-     * @param targetTime 思考を終える時刻 (System.currentTimeMillis() の値。0 の場合は時間制限なし)
+     * @param targetTime 思考を終える時刻 (EngineClock.now() の値。0 の場合は時間制限なし)
      */
     protected final void targetTime(long targetTime) {
         this.targetTime = targetTime;
@@ -137,7 +210,7 @@ public abstract class Engine implements Runnable, SendListener {
     public final boolean isInterruptOrTimeout() {
         return (! queueIsEmpty())
             || (pondering && ponderCancel)  // 先読み中に、ほかのスレッドから止められた
-            || ((0 < targetTime) && (targetTime <= System.currentTimeMillis())); // 時間を過ぎた
+            || ((0 < targetTime) && (targetTime <= EngineClock.now())); // 時間を過ぎた
     }
 
     /**
@@ -198,8 +271,8 @@ public abstract class Engine implements Runnable, SendListener {
                     setNow(saved);
                 }
             }
-            ponderCancel = false;
         } finally {
+            ponderCancel = false;
             ponderLock.unlock();
         }
     }
@@ -214,13 +287,16 @@ public abstract class Engine implements Runnable, SendListener {
 
     /**
      * ほかのスレッドから createNow() を呼ぶ。
-     * 先読み中ならやめさせ、やめ終わるのを待ってから呼ぶ (同じエンジンを 2 つのスレッドで同時に動かさない)
+     * 先読み中ならやめさせ、やめ終わるのを待ってから呼ぶ (同じエンジンを 2 つのスレッドで同時に動かさない)。
+     * 前の結果は先に消す (結果を出さない局面で、前に調べた局面の結果が残らないように)
      * @param r 要求
      */
     public final void createNowExclusive(EngineRequest r) {
         cancelPonder();
         ponderLock.lock();
         try {
+            ponderCancel = false;  // やめ終わった。残しておくと、次の先読みが 1 回飛ばされる
+            fail(r);
             createNow(r);
         } finally {
             ponderLock.unlock();

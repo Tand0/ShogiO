@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -24,6 +25,40 @@ final class KifuFolder {
 
     /** インスタンスは作らない */
     private KifuFolder() {
+    }
+
+    /** 棋譜を保存する。新しい棋譜を作ったときは、古いものを整理する。
+     * 書いている途中で止まっても前の棋譜が残るように、別の名前で書いてから置き換える
+     * @param dir 棋譜のフォルダ
+     * @param fileName ファイル名
+     * @param csa CSA 形式の棋譜
+     * @return 保存したファイル
+     * @throws IOException 書けなかった場合
+     */
+    static File save(File dir, String fileName, String csa) throws IOException {
+        final File file = new File(dir, fileName);
+        final File temp = new File(dir, fileName + ".tmp");
+        synchronized (KifuFolder.class) {
+            final boolean first = !file.exists();
+            // Files.writeString() は API 36.1 からなので、minSdk の 35 (Android 15) で落ちる。置き換えないこと
+            //noinspection ReadWriteStringCanBeUsed
+            Files.write(temp.toPath(), csa.getBytes(StandardCharsets.UTF_8));
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (first) {
+                trim(dir, file);  // 1 手ごとではなく、対局の始めにだけ整理する
+            }
+        }
+        return file;
+    }
+
+    /** 最後に保存した棋譜
+     * @param dir 棋譜のフォルダ (無ければ null)
+     * @return 棋譜 (無ければ null)
+     */
+    static File last(File dir) {
+        final File[] files = (dir == null) ? null : dir.listFiles((d, name) -> name.endsWith(".csa"));
+        return (files == null) ? null
+                : Arrays.stream(files).max(Comparator.comparingLong(File::lastModified)).orElse(null);
     }
 
     /** 新しい棋譜を MAX_FILES 局だけ残して、古いものを消す。

@@ -9,7 +9,9 @@ import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 
+import com.github.tand0.shogio.engin.EngineRequest;
 import com.github.tand0.shogio.engin.HandServer;
+import com.github.tand0.shogio.engin.MessageFileRequest;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
@@ -33,8 +35,83 @@ public class MainViewModel extends ViewModel {
      */
     private final MutableLiveData<String> log = new MutableLiveData<>();
 
-    /** 状態管理 (StatusManager) への要求先 */
-    private SendListener status;
+    /** 通信と AI (画面が作られるまでは null)。画面が作り直されても対局を続けられるように、ここに置く */
+    private EngineHost engineHost;
+
+    /** 通信と AI の設定
+     * @param engineHost 通信と AI
+     */
+    public void setEngineHost(EngineHost engineHost) {
+        this.engineHost = engineHost;
+    }
+
+    /** 通信と AI の取得
+     * @return 通信と AI (画面が作られるまでは null)
+     */
+    public EngineHost getEngineHost() {
+        return this.engineHost;
+    }
+
+    /** モデルを読み込み終わって、接続やエンジンを使えるなら true */
+    private final MutableLiveData<Boolean> ready = new MutableLiveData<>(false);
+
+    /** 接続やエンジンを使えるようにする */
+    public void setReady() {
+        setOrPostValue(this.ready, true);
+    }
+
+    /** 接続やエンジンを使えるかの取得
+     * @return モデルを読み込み終わっていれば true
+     */
+    public LiveData<Boolean> getReady() {
+        return this.ready;
+    }
+
+    /** ファイルの読み書きを、状態管理のスレッドに頼む。終わるのは待たない
+     * @param request 読み書きの要求
+     */
+    public void requestFile(MessageFileRequest<?> request) {
+        try {
+            getStatus().send(request);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            appendLog(e.getMessage());
+        }
+    }
+
+    /** 対局中なら true */
+    private final MutableLiveData<Boolean> playing = new MutableLiveData<>(false);
+
+    /** 対局中かの設定
+     * @param playing 対局中なら true
+     */
+    public void setPlaying(boolean playing) {
+        setOrPostValue(this.playing, playing);
+    }
+
+    /** 対局中かの取得
+     * @return 対局中なら true
+     */
+    public LiveData<Boolean> getPlaying() {
+        return this.playing;
+    }
+
+    /** 人が指すのを待っている要求 (無ければ null)。画面が作り直されても指せるように、ここに置く */
+    private EngineRequest engineRequest;
+
+    /** 人が指すのを待っている要求の設定
+     * @param engineRequest 将棋エンジンへの要求 (指し終わった、または待つのをやめた場合は null)
+     */
+    public void setEngineRequest(EngineRequest engineRequest) {
+        this.engineRequest = engineRequest;
+    }
+
+    /** 人が指すのを待っている要求の取得
+     * @return 将棋エンジンへの要求 (無ければ null)
+     */
+    public EngineRequest getEngineRequest() {
+        return this.engineRequest;
+    }
 
     /** 保存先を選んでもらっている間の棋譜 (無ければ null)。画面が作り直されても残すため、ここに置く */
     private String pendingCsa;
@@ -139,11 +216,14 @@ public class MainViewModel extends ViewModel {
         return this.explorerSetting;
     }
 
-    /** アプリの画面が終わったら、相手の手を入力する対局も閉じる */
+    /** アプリの画面が終わったら、相手の手を入力する対局と、通信と AI も閉じる */
     @Override
     protected void onCleared() {
         if (handServer != null) {
             handServer.close();
+        }
+        if (engineHost != null) {
+            engineHost.close();
         }
     }
 
@@ -294,6 +374,27 @@ public class MainViewModel extends ViewModel {
     }
 
     /**
+     * 盤に表示している局面から指す手が、棋譜の何手目になるかを求める
+     * @param kifu 棋譜の手テーブルのリスト (null でもよい)
+     * @param shown 盤に表示している局面 (null でもよい)
+     * @return 何手目か (1～)。棋譜に無い局面なら -1
+     */
+    static int findTurn(List<? extends AbstractTable> kifu, OldNewTable shown) {
+        if ((kifu == null) || (shown == null)) {
+            return -1;
+        }
+        // 同じ局面が何度も出るときは、1 つ前の局面も同じ所を優先する
+        for (int i = 1; i < kifu.size(); i++) {
+            if (kifu.get(i).table.equals(shown.newTable())
+                    && kifu.get(i - 1).table.equals(shown.oldTable())) {
+                return i + 1;
+            }
+        }
+        final int index = findTable(kifu, shown.newTable(), -1);
+        return (index < 0) ? -1 : (index + 1);
+    }
+
+    /**
      * リストの最後の局面を盤に表示する (最後の 1 手の移動元と移動先に印が付く)。リストが空なら何もしない
      * @param list 指した順の手テーブルのリスト
      */
@@ -374,17 +475,10 @@ public class MainViewModel extends ViewModel {
         return this.oldNewTable;
     }
 
-    /** ステータスの設定
-     * @param status 状態管理 (StatusManager) への要求先
-     */
-    public void setStatus(SendListener status) {
-        this.status = status;
-    }
-
     /** ステータスの取得
      * @return 状態管理 (StatusManager) への要求先
      */
     public SendListener getStatus() {
-        return this.status;
+        return this.engineHost.statusManager();
     }
 }

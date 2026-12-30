@@ -1,8 +1,11 @@
 package com.github.tand0.shogio.yane;
 
+import com.github.tand0.shogio.server.CsaServer;
 import com.github.tand0.shogio.usi.CsaBoard;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.util.HashSet;
 import java.util.List;
@@ -13,6 +16,10 @@ import static org.junit.Assert.*;
 
 /** {@link YaneMatch} と {@link YaneAnalyzer} のうち、エンジンを動かさない部分のテスト */
 public class YaneMatchTest {
+    /** サーバの記録を置くフォルダ */
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
     /** 詰み確認係を止めるシステムプロパティの名前が、core と合っている */
     @Test
     public void noProverPropertyTest() {
@@ -20,14 +27,16 @@ public class YaneMatchTest {
                 YaneMatch.NO_PROVER_PROPERTY);
     }
 
-    /** 10 局で、5 つの開始局面を先手と後手で 1 回ずつ指す */
+    /** 40 局で、20 の開始局面を先手と後手で 1 回ずつ指す。先手の数は 20 局ずつ同じ */
     @Test
     public void scheduleTest() {
         final Set<String> all = new HashSet<>();
-        for (int game = 1; game <= 10; game++) {
+        for (int game = 1; game <= 40; game++) {
             all.add(YaneMatch.opening(game) + ":" + YaneMatch.isShogiOSente(game));
         }
-        assertEquals(10, all.size());
+        assertEquals(20, new HashSet<>(YaneMatch.OPENINGS).size());
+        assertEquals(40, all.size());
+        assertEquals(10, java.util.stream.IntStream.rangeClosed(1, 20).filter(YaneMatch::isShogiOSente).count());
         assertTrue(YaneMatch.isShogiOSente(1));
         assertEquals("buoy_yane2-600-0-W,x", YaneMatch.password(YaneMatch.gameName(1, 600), false));
     }
@@ -41,6 +50,16 @@ public class YaneMatchTest {
                 final String move = opening.substring(i, i + 7);
                 assertEquals(move, board.toCsaMove(board.toUsiMove(move)));
                 board.apply(move);
+            }
+        }
+    }
+
+    /** 開始局面を、将棋サーバが反則と言わずに受け付ける (このアプリは、飛・角・歩の不成を合法手に入れない) */
+    @Test
+    public void openingsServerTest() throws Exception {
+        try (CsaServer server = new CsaServer(0, tmp.getRoot().toPath(), "test", 320)) {
+            for (String opening : YaneMatch.OPENINGS) {
+                server.setOpening("game", opening);
             }
         }
     }
@@ -86,6 +105,32 @@ public class YaneMatchTest {
         assertTrue(line, line.contains("0 ->   -600 損 +0.231 ShogiO 300 時間 7秒"));
         assertTrue(YaneAnalyzer.line(2, m, new YaneAnalyzer.Result(null, "resign"),
                 new YaneAnalyzer.Result(0, "+2726FU"), false).contains("点数が分かりません"));
+    }
+
+    /** 相手の USI エンジンごとに、実行ファイルと、弱くするオプションを渡す */
+    @Test
+    public void usiCommandTest() {
+        final List<String> yane = new YaneMatch(new String[] {"nodes=1000"}).usiCommand(UsiRival.YANE, "g", true);
+        assertTrue(yane.containsAll(List.of("user=yane", "pass=g-B,x", "option.Threads=4", "option.USI_Hash=256",
+                "option.FV_SCALE=20", "option.BookFile=no_book", "option.NodesLimit=1000")));
+        assertTrue(yane.toString(), yane.stream().anyMatch(s -> s.startsWith("engine=") && s.contains("YaneuraOu")));
+        assertFalse(yane.toString().contains("DepthLimit"));
+        //
+        final YaneMatch m = new YaneMatch(new String[] {"opponent=gikou", "level=3", "threads=1"});
+        final List<String> gikou = m.usiCommand(UsiRival.of("gikou"), "g", false);
+        assertTrue(gikou.containsAll(List.of("user=gikou", "pass=g-W,x", "option.Threads=1",
+                "option.OwnBook=false", "option.DepthLimit=3")));
+        assertFalse(gikou.toString().contains("FV_SCALE"));
+        assertTrue(m.usiCommand(UsiRival.of("sunfish"), "g", false).contains("option.MaxDepth=3"));
+        //
+        assertTrue(m.usiCommand(UsiRival.YANE, "g", true).contains("option.DepthLimit=3"));
+        assertThrows(IllegalArgumentException.class, () -> m.usiCommand(UsiRival.of("lesserkai"), "g", true));
+        assertTrue(new YaneMatch(new String[0]).usiCommand(UsiRival.of("lesserkai"), "g", true)
+                .contains("user=lesserkai"));
+        assertNull(UsiRival.of("model:resnet"));
+        assertNull(m.badMoveFile("gikou"));
+        assertThrows(IllegalArgumentException.class, () -> UsiRival.GIKOU.options(1, 16, 0, 100));
+        assertThrows(IllegalArgumentException.class, () -> UsiRival.YANE.options(1, 16, -1, 0));
     }
 
     /** bad= を渡したときだけ、今の版の ShogiO に悪手のファイルを渡す (前の版とやねうら王には渡さない) */

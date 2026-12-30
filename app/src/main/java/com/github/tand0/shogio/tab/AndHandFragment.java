@@ -1,5 +1,6 @@
 package com.github.tand0.shogio.tab;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Resources;
@@ -29,12 +30,14 @@ import com.github.tand0.shogio.R;
 import com.github.tand0.shogio.engin.HandGame;
 import com.github.tand0.shogio.engin.HandServer;
 import com.github.tand0.shogio.engin.HandStart;
+import com.github.tand0.shogio.engin.MessageFileRequest;
 import com.github.tand0.shogio.util.OldNewTable;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 相手の指し手を人が入力する対局のタブ (対戦サーバが使えないとき用)。
@@ -128,6 +131,11 @@ public class AndHandFragment extends Fragment {
         reconnectButton.setOnClickListener(v -> activity().connectHand());
         view.findViewById(R.id.hand_file).setOnClickListener(v -> fileLauncher.launch(MainActivity.csaMimeTypes()));
         view.findViewById(R.id.hand_start).setOnClickListener(v -> confirmStart(view));
+        // モデルを読み込み終わるまでは、対局を始められないようにする
+        viewModel.getReady().observe(getViewLifecycleOwner(), ready -> {
+            view.findViewById(R.id.hand_start).setEnabled(ready);
+            reconnectButton.setEnabled(ready);
+        });
     }
 
     /** 表示されたら、画面の更新を始める */
@@ -175,17 +183,16 @@ public class AndHandFragment extends Fragment {
 
     /** 選ばれている開始局面を作る
      * @param view このタブの View
+     * @param csa 続きから始める棋譜 (棋譜から始めない場合や、棋譜が無い場合は null)
      * @return 開始局面
-     * @throws IOException 棋譜のファイルが読めない場合
      */
-    private HandStart readStart(View view) throws IOException {
+    private HandStart readStart(View view, String csa) {
         final int kind = ((Spinner) view.findViewById(R.id.hand_from)).getSelectedItemPosition();
         final long ply = number(view, R.id.hand_ply, -1);
         final HandStart start;
         if (kind == START_HIRATE) {
             start = HandStart.hirate();
         } else if ((kind == START_LAST) || (kind == START_FILE)) {
-            final String csa = (kind == START_LAST) ? activity().readLastCsa() : viewModel.getHandCsa();
             if (csa == null) {
                 throw new IllegalArgumentException(getString(R.string.hand_no_record));
             }
@@ -202,13 +209,38 @@ public class AndHandFragment extends Fragment {
                 number(view, R.id.hand_used_black, -1), number(view, R.id.hand_used_white, -1)});
     }
 
-    /** 対局の条件を確かめてもらってから始める
+    /** 続きから始める棋譜を用意してから、対局の条件を確かめてもらう
      * @param view このタブの View
      */
     private void confirmStart(View view) {
+        final int kind = ((Spinner) view.findViewById(R.id.hand_from)).getSelectedItemPosition();
+        if (kind != START_LAST) {
+            confirmStart(view, viewModel.getHandCsa());
+            return;
+        }
+        final View start = view.findViewById(R.id.hand_start);
+        start.setEnabled(false);  // 読んでいる間に、もう一度押されないようにする
+        activity().readLastCsa(csa -> {
+            start.setEnabled(true);
+            if (getView() == view) {  // 読んでいる間に画面が作り直されていたら、何もしない
+                confirmStart(view, csa);
+            }
+        }, e -> {
+            start.setEnabled(true);
+            if (getView() == view) {
+                message(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    /** 対局の条件を確かめてもらってから始める
+     * @param view このタブの View
+     * @param csa 続きから始める棋譜 (無ければ null)
+     */
+    private void confirmStart(View view, String csa) {
         final HandGame.Config config;
         try {
-            final HandStart start = readStart(view);
+            final HandStart start = readStart(view, csa);
             final int ai = ((Spinner) view.findViewById(R.id.hand_side)).getSelectedItemPosition();
             final String[] names = start.names().clone();
             final String aiName = getString(R.string.app_name);
@@ -218,7 +250,7 @@ public class AndHandFragment extends Fragment {
                     names[1 - ai].isEmpty() ? opponent : names[1 - ai]);
             config = new HandGame.Config(ai, names,
                     number(view, R.id.hand_total, 600), number(view, R.id.hand_increment, 5), start);
-        } catch (IllegalArgumentException | IOException e) {
+        } catch (IllegalArgumentException e) {
             // 数字が大きすぎる場合 (NumberFormatException) もここに来る
             message(String.valueOf(e.getMessage()));
             return;
@@ -298,18 +330,30 @@ public class AndHandFragment extends Fragment {
         if (uri == null) {
             return;
         }
-        try (InputStream in = requireContext().getContentResolver().openInputStream(uri)) {
-            if (in == null) {
-                throw new IOException("cannot open");
+        final ContentResolver resolver = requireContext().getApplicationContext().getContentResolver();
+        final MainViewModel model = viewModel;
+        model.requestFile(new MessageFileRequest<>(true, () -> {
+            try (InputStream in = resolver.openInputStream(uri)) {
+                if (in == null) {
+                    throw new IOException("cannot open");
+                }
+                final String csa = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                return Map.entry(csa, HandStart.parse(csa));
             }
-            final String csa = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            final HandStart start = HandStart.parse(csa);
-            viewModel.setHandCsa(csa);
-            ((Spinner) requireView().findViewById(R.id.hand_from)).setSelection(START_FILE);
-            message(getString(R.string.hand_file_ok, start.ply()));
-        } catch (IOException | IllegalArgumentException e) {
-            message(String.valueOf(e.getMessage()));
-        }
+        }, kifu -> {
+            model.setHandCsa(kifu.getKey());
+            final View view = getView();
+            if (view != null) {  // 読んでいる間に画面が作り直されていたら、棋譜だけを覚えておく
+                ((Spinner) view.findViewById(R.id.hand_from)).setSelection(START_FILE);
+                message(getString(R.string.hand_file_ok, kifu.getValue().ply()));
+            }
+        }, e -> {
+            if (getView() != null) {
+                message(String.valueOf(e.getMessage()));
+            } else {
+                model.appendLog(e.getMessage());
+            }
+        }));
     }
 
     /** お知らせを出す

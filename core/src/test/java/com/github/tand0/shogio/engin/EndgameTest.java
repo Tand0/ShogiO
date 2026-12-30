@@ -27,6 +27,17 @@ import java.util.List;
  */
 public class EndgameTest {
 
+    /** しきい値の判断を、利きのあるマスの数 (0 ～ 8) と持ち駒の数の全部の組で確かめる */
+    @Test
+    public void isDangerousAllTest() {
+        for (int danger = 0; danger <= 8; danger++) {
+            for (int hand = 0; hand <= 20; hand++) {
+                final boolean expected = (3 <= danger) || (3 <= hand) || ((1 <= danger) && (2 <= hand));
+                assertEquals("danger=" + danger + " hand=" + hand, expected, Endgame.isDangerous(danger, hand));
+            }
+        }
+    }
+
     /**
      * CSA の盤面から局面を作る (sfen と違い、盤に無い駒は誰の持ち駒にもならない)
      * @param rows 1 段目から 9 段目

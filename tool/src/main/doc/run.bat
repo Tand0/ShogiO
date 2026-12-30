@@ -1,4 +1,4 @@
-set JAVA_HOME=D:\gitwork\Ari-Shogi-Server\jdk-25
+set JAVA_HOME=D:\gitwork\shogi-etc\jdk-25
 
 
 code .

@@ -5,8 +5,9 @@ import android.util.Log;
 
 import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.InputGen;
+import com.github.tand0.shogio.util.MoveLabel;
+import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.Table;
-import com.github.tand0.shogio.util.TensoInterface;
 
 import com.google.ai.edge.litert.Accelerator;
 import com.google.ai.edge.litert.CompiledModel;
@@ -16,6 +17,7 @@ import com.google.ai.edge.litert.TensorBuffer;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +33,8 @@ import java.util.concurrent.RejectedExecutionException;
  * 1 局面ずつ推論するモデル (model.tflite) と、まとめて推論するモデル (model_batch.tflite) を持つ。
  * まとめて推論するモデルは空いた枠も計算するので、推論する局面が少ないときは 1 局面ずつのモデルを使う。
  * model_batch.tflite が無い場合や、2 つのモデルの結果が合わない場合は 1 局面ずつのモデルだけを使う。
+ * 指し手の確率分布 (Policy) だけを出力するモデル (model_policy.tflite) もあれば使う。
+ * 無い場合や使えない場合は hasPolicy() が false になり、探索は勝率だけで手を選ぶ。
  * </p>
  * <p>
  * モデルを作る・推論する・解放するのは、すべて専用のスレッド (tflite) で行う。
@@ -41,7 +45,7 @@ import java.util.concurrent.RejectedExecutionException;
  * キャッシュなどの中身は専用のスレッドだけが触る (synchronized は要らない)。
  * </p>
  */
-public class TFLiteManager implements AutoCloseable, TensoInterface {
+public class TFLiteManager implements AutoCloseable, PolicyTenso {
     /** ログのタグ */
     private static final String TAG = "TFLiteManager";
 
@@ -62,6 +66,9 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
     /** まとめて推論するモデルのパス (無くても良い) */
     public static final String BATCH_MODEL_PATH = "model_batch.tflite";
 
+    /** Policy (指し手の確率分布) だけを出力するモデルのパス (無くても良い) */
+    public static final String POLICY_MODEL_PATH = "model_policy.tflite";
+
     /** GPU で計算する精度の標準値。FP16 は FP32 より速く、評価値の差は小さい */
     public static final CompiledModel.GpuOptions.Precision DEFAULT_GPU_PRECISION =
             CompiledModel.GpuOptions.Precision.FP16;
@@ -81,11 +88,26 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
     /** まとめて推論するモデル (無い場合や使えない場合は null) */
     private Runner batch = null;
 
+    /** まとめて推論するモデルが失敗したときに、1 局面ずつのモデルで計算し直すもの */
+    private final BatchFallback fallback = new BatchFallback();
+
+    /** Policy を出力するモデル (無い場合や使えない場合は null) */
+    private Runner policy = null;
+
+    /** Policy のモデルの出力を局面ごとに分けるもの */
+    private final PolicyRows policyRows = new PolicyRows();
+
+    /** モデルを作り直すときに使う Asset Manager */
+    private AssetManager assetManager = null;
+
     /** 1 局面ずつのモデルで実際に使っているアクセラレータ。モデルが作れなかった場合は NONE */
     private volatile Accelerator accelerator = Accelerator.NONE;
 
     /** まとめて推論するモデルで実際に使っているアクセラレータ。使わない場合は NONE */
     private volatile Accelerator batchAccelerator = Accelerator.NONE;
+
+    /** Policy のモデルで実際に使っているアクセラレータ。使わない場合は NONE */
+    private volatile Accelerator policyAccelerator = Accelerator.NONE;
 
     /** GPU で計算する精度 (CPU では使わない) */
     private CompiledModel.GpuOptions.Precision gpuPrecision = DEFAULT_GPU_PRECISION;
@@ -164,6 +186,7 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      */
     private void createOnWorker(AssetManager am, Accelerator preferred, Accelerator batchPreferred) {
         closeOnWorker();
+        this.assetManager = am;
         if ((preferred != Accelerator.CPU) && tryCreate(am, preferred, batchPreferred)) {
             return;
         }
@@ -198,7 +221,42 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
         if ((batchTarget == Accelerator.CPU) || !tryCreateBatch(am, batchTarget)) {
             tryCreateBatch(am, Accelerator.CPU);
         }
+        if ((batchTarget == Accelerator.CPU) || !tryCreatePolicy(am, batchTarget)) {
+            tryCreatePolicy(am, Accelerator.CPU);
+        }
         return true;
+    }
+
+    /** Policy のモデルを作り、1 回推論して動くか確かめる (無い場合や使えない場合は作らない)
+     * @param am Asset Manager
+     * @param target アクセラレータ
+     * @return 作れた場合は true
+     */
+    private boolean tryCreatePolicy(AssetManager am, Accelerator target) {
+        if (!hasModel(am, POLICY_MODEL_PATH)) {
+            return false;
+        }
+        Runner runner = null;
+        try {
+            runner = new Runner(am, POLICY_MODEL_PATH, target, gpuPrecision);
+            final float[] output = runner.run(inputGen, List.of(new Table(null, 0)), List.of(0), 0, 1);
+            if ((output == null) || (output.length != runner.batchSize * MoveLabel.SIZE)
+                    || (policyRows.split(output, 1)[0] == null)) {
+                throw new IllegalStateException("出力が Policy の形ではありません");
+            }
+            this.policy = runner;
+            this.policyAccelerator = target;
+            Log.i(TAG, "Policy のモデル: アクセラレータ: " + target + " バッチ: " + runner.batchSize);
+            return true;
+        } catch (LiteRtException | RuntimeException e) {
+            Log.w(TAG, POLICY_MODEL_PATH + " は " + target + " で使えません: " + e.getMessage());
+            if (runner != null) {
+                runner.close();
+            }
+            return false;
+        } finally {
+            policyRows.reset();
+        }
     }
 
     /** まとめて推論するモデルを作る (無い場合や使えない場合は作らない)
@@ -208,7 +266,7 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      * @return 作れた場合は true
      */
     private boolean tryCreateBatch(AssetManager am, Accelerator target) {
-        if (!hasBatchModel(am)) {
+        if (!hasModel(am, BATCH_MODEL_PATH)) {
             return false;  // まとめて推論するモデルは無くても良い
         }
         try {
@@ -253,14 +311,15 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
         }
     }
 
-    /** assets にまとめて推論するモデル (BATCH_MODEL_PATH) があるか
+    /** assets にモデルがあるか
      * @param am Asset Manager
+     * @param path モデルのパス
      * @return あれば true
      */
-    private static boolean hasBatchModel(AssetManager am) {
+    private static boolean hasModel(AssetManager am, String path) {
         try {
             final String[] list = am.list("");
-            return (list != null) && Arrays.asList(list).contains(BATCH_MODEL_PATH);
+            return (list != null) && Arrays.asList(list).contains(path);
         } catch (IOException e) {
             return false;
         }
@@ -278,6 +337,13 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
      */
     public Accelerator getBatchAccelerator() {
         return batchAccelerator;
+    }
+
+    /** Policy のモデルで実際に使っているアクセラレータを取得する
+     * @return GPU, CPU のどちらか。Policy を使わない場合は NONE
+     */
+    public Accelerator getPolicyAccelerator() {
+        return policyAccelerator;
     }
 
     /** まとめて推論するモデルのバッチの大きさを取得する
@@ -349,13 +415,141 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
             final int remain = missList.size() - start;
             final Runner runner = selectRunner(remain);
             final int count = Math.min(runner.batchSize, remain);
-            final float[] output = runner.run(inputGen, tables, missList, start, count);
+            final float[] output;
+            if (runner == this.batch) {
+                output = runBatchWithFallback(tables, missList, start, count);
+            } else {
+                output = runner.run(inputGen, tables, missList, start, count);
+            }
             if (output != null) {
                 setResults(tables, missList, start, count, output, results);
             }
             start += count;  // 推論に失敗した局面は null のまま
         }
         return results;
+    }
+
+    /** Policy を求められるか
+     * @return true: 求められる
+     */
+    @Override
+    public boolean hasPolicy() {
+        return policyAccelerator != Accelerator.NONE;
+    }
+
+    /** 端末は 1 局面ごとの推論が遅いので、Policy を先に求めて、勝率を推論する手を減らす */
+    @Override
+    public boolean isPolicyFirst() {
+        return true;
+    }
+
+    /** Policy と勝率をまとめて推論する。Policy を求める局面の勝率は求めない (null にする)
+     * @param policyTables Policy を求める局面
+     * @param tables 勝率を求める局面
+     * @return policyTables、tables の順に並べた結果 (推論に失敗した局面は、どちらも null)
+     */
+    @Override
+    public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
+        return onWorker(() -> {
+            final List<Out> outs = new ArrayList<>(policyTables.size() + tables.size());
+            for (float[] row : runPolicyOnWorker(policyTables)) {
+                outs.add(new Out(null, row));
+            }
+            for (Float value : runBatchOnWorker(tables)) {
+                outs.add(new Out(value, null));
+            }
+            return outs;
+        }, Collections.nCopies(policyTables.size() + tables.size(), new Out(null, null)));
+    }
+
+    /** Policy を求める (専用のスレッドで呼ぶ)。失敗が続いたら CPU に切り替え、CPU でも続いたら使うのをやめる
+     * @param tables 局面テーブルのリスト
+     * @return Policy (tables と同じ順番。失敗した局面は null)
+     */
+    private List<float[]> runPolicyOnWorker(List<Table> tables) {
+        final List<Integer> indexList = new ArrayList<>(tables.size());
+        for (int i = 0; i < tables.size(); i++) {
+            indexList.add(i);
+        }
+        final List<float[]> results = new ArrayList<>(tables.size());
+        while (results.size() < tables.size()) {
+            final Runner runner = this.policy;
+            if (runner == null) {
+                results.add(null);
+                continue;
+            }
+            final int count = Math.min(runner.batchSize, tables.size() - results.size());
+            float[] output = null;
+            try {
+                output = runner.run(inputGen, tables, indexList, results.size(), count);
+            } catch (RuntimeException e) {
+                Log.w(TAG, POLICY_MODEL_PATH + " の推論に失敗しました: " + e.getMessage());
+            }
+            results.addAll(Arrays.asList(policyRows.split(output, count)));
+            if (policyRows.isBroken()) {
+                replacePolicy();
+            }
+        }
+        return results;
+    }
+
+    /** 失敗が続いた Policy のモデルを捨てる。CPU 以外だった場合は、CPU で作り直す */
+    private void replacePolicy() {
+        final Accelerator old = this.policyAccelerator;
+        final Runner broken = this.policy;
+        this.policy = null;
+        this.policyAccelerator = Accelerator.NONE;
+        policyRows.reset();
+        try {
+            broken.close();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "壊れたモデルを解放できませんでした: " + e.getMessage());
+        }
+        if (old != Accelerator.CPU) {
+            tryCreatePolicy(assetManager, Accelerator.CPU);
+        }
+        Log.w(TAG, "Policy のモデルを切り替えました: " + old + " → " + policyAccelerator);
+    }
+
+    /** まとめて推論する。失敗した局面は 1 局面ずつのモデルで計算し直し、失敗が続いたら CPU に切り替える
+     * (GPU が対局中に使えなくなると、どの局面も 0.5 (互角) として読んでしまい、気づかないまま弱くなるため)
+     * @param tables 局面テーブルのリスト
+     * @param missList 推論する局面の tables の添字のリスト
+     * @param start missList の中で推論を始める位置
+     * @param count 推論する局面の数
+     * @return モデルの出力 (両方で失敗した局面は NaN)
+     */
+    private float[] runBatchWithFallback(List<Table> tables, List<Integer> missList, int start, int count) {
+        final Runner batchRunner = this.batch;
+        final Runner singleRunner = this.single;
+        final float[] output = fallback.run(
+                (s, c) -> batchRunner.run(inputGen, tables, missList, s, c),
+                (s, c) -> singleRunner.run(inputGen, tables, missList, s, c), start, count);
+        if (fallback.failed()) {
+            Log.w(TAG, BATCH_MODEL_PATH + " の推論に失敗したので、" + MODEL_PATH + " で計算し直しました: " + batchAccelerator);
+        }
+        if (fallback.isBroken()) {
+            replaceBatch();
+        }
+        return output;
+    }
+
+    /** 失敗が続いた、まとめて推論するモデルを捨てる。CPU 以外だった場合は、CPU で作り直す */
+    private void replaceBatch() {
+        final Accelerator old = this.batchAccelerator;
+        final Runner broken = this.batch;
+        this.batch = null;
+        this.batchAccelerator = Accelerator.NONE;
+        fallback.reset();
+        try {
+            broken.close();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "壊れたモデルを解放できませんでした: " + e.getMessage());
+        }
+        if (old != Accelerator.CPU) {
+            tryCreateBatch(assetManager, Accelerator.CPU);
+        }
+        Log.w(TAG, "まとめて推論するモデルを切り替えました: " + old + " → " + batchAccelerator);
     }
 
     /** 残りの局面数から、使うモデルを選ぶ
@@ -510,8 +704,15 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
             batch.close();
             batch = null;
         }
+        if (policy != null) {
+            policy.close();
+            policy = null;
+        }
         accelerator = Accelerator.NONE;
         batchAccelerator = Accelerator.NONE;
+        policyAccelerator = Accelerator.NONE;
+        fallback.reset();
+        policyRows.reset();
         cache.clear();
     }
 
@@ -577,7 +778,8 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
          * @param indexList 推論する局面の tables の添字のリスト
          * @param start indexList の中で推論を始める位置
          * @param count 推論する局面の数 (batchSize 以下)
-         * @return モデルの出力 (先頭から count 個が各局面の手番側から見た勝率)。失敗した場合は null
+         * @return モデルの出力 (勝率のモデルは、先頭から count 個が各局面の手番側から見た勝率。
+         *         Policy のモデルは、局面ごとに MoveLabel.SIZE 個ずつ)。失敗した場合は null
          */
         float[] run(InputGen inputGen, List<Table> tables, List<Integer> indexList, int start, int count) {
             try {
@@ -603,6 +805,7 @@ public class TFLiteManager implements AutoCloseable, TensoInterface {
                 final float[] output = outputTensors.getFirst().readFloat();
                 return (count <= output.length) ? output : null;
             } catch (LiteRtException e) {
+                Log.w(TAG, "推論に失敗しました: " + e.getMessage());
                 return null;
             }
         }

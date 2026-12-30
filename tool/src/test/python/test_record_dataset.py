@@ -1,4 +1,4 @@
-"""A001_create.py の、A005DBWrite の固定長レコードを読む部分のテスト。
+"""A001_create.py の、A006DBWrite の固定長レコードを読む部分のテスト。
 
 実行: wsl -e .venv/bin/pytest tool/src/test/python/test_record_dataset.py
 """
@@ -54,7 +54,7 @@ def test_load_count_old_format(bin_dir):
     """入力が float32 の古い形式は、作り直すように例外にする。"""
     (bin_dir / "count.json").write_text(json.dumps(
         {"record_bytes": 9 * 9 * CHANNEL * 4 + 8, "channel_max": CHANNEL, "train": 5, "val": 2}))
-    with pytest.raises(ValueError, match="A005DBWrite"):
+    with pytest.raises(ValueError, match="A006DBWrite"):
         A001_create.load_count("app.db.test", CHANNEL)
 
 
@@ -145,8 +145,8 @@ def test_load_count_dtype(bin_dir):
 
 
 def test_load_count_missing_message(bin_dir):
-    """count.json が無いときは、A005DBWrite を実行するように伝える。"""
-    with pytest.raises(FileNotFoundError, match="A005DBWrite"):
+    """count.json が無いときは、A006DBWrite を実行するように伝える。"""
+    with pytest.raises(FileNotFoundError, match="A006DBWrite"):
         A001_create.load_count("app.db.test", CHANNEL)
 
 
@@ -263,16 +263,27 @@ def test_training_dataset_bad_batch(bin_dir):
 def test_training_mix_without_middle():
     """中盤の局面が無ければ、これまでと同じ割合と局面数になる。"""
     weights, size = A001_create.training_mix(300, 1000, 0, remain_rate=0.2, middle_rate=0.1)
-    np.testing.assert_allclose(weights, [0.6, 0.4, 0.0])
+    np.testing.assert_allclose(weights, [0.6, 0.4, 0.0, 0.0])
     assert size == 500
 
 
 def test_training_mix_with_middle():
     """中盤の局面は全体の middle_rate になり、total と remain の割合の比と、使う数は変わらない。"""
     weights, size = A001_create.training_mix(300, 1000, 50, remain_rate=0.2, middle_rate=0.1)
-    np.testing.assert_allclose(weights, [0.54, 0.36, 0.1])
+    np.testing.assert_allclose(weights, [0.54, 0.36, 0.1, 0.0])
     assert size == 555  # total 300 + remain 200 + 中盤 55
     np.testing.assert_allclose(size * weights[0], 300, atol=1)
+
+
+def test_training_mix_with_overlook():
+    """見誤りやすい局面を足しても、total と remain を使う数は変わらない。"""
+    weights, size = A001_create.training_mix(300, 1000, 50, remain_rate=0.2, middle_rate=0.1,
+                                             train_overlook=70, overlook_rate=0.1)
+    np.testing.assert_allclose(weights, [0.48, 0.32, 0.1, 0.1])
+    assert size == 625
+    np.testing.assert_allclose(size * weights[0], 300, atol=1)
+    with pytest.raises(ValueError, match="overlook_rate"):
+        A001_create.training_mix(300, 1000, 50, middle_rate=0.5, train_overlook=70, overlook_rate=0.5)
 
 
 def test_training_mix_bad_rate():

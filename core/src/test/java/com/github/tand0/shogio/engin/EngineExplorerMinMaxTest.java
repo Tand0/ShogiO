@@ -262,6 +262,9 @@ public class EngineExplorerMinMaxTest {
     /** 読みの時間が短いときは、延長してよい時刻まで、相手の詰みの確認を延ばす */
     @Test
     public void mateCheckTargetTest() {
+        // 延長してよい時刻は、ターゲット時間より前にならない
+        assertEquals(900, new EngineRequest(null, 1, null, false, 900, 100).extendedTargetTime());
+        assertEquals(950, new EngineRequest(null, 1, null, false, 900, 950).extendedTargetTime());
         final long now = 1_000_000L;
         // 残りが十分ある: そのまま
         assertEquals(now + 5000, EngineExplorerMinMax.mateCheckTarget(now + 5000, now + 9000, now));

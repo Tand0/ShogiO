@@ -14,9 +14,6 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -49,11 +46,7 @@ public class OssLicenseActivity extends AppCompatActivity {
             actionBar.setDisplayHomeAsUpEnabled(true);  // 戻るボタン
         }
         final View root = findViewById(R.id.oss_root);
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
-            final Insets systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
-            return windowInsets;
-        });
+        ScreenInsets.apply(root);
         //
         try {
             licenses = OssLicense.parse(readAsset(OssLicense.LIST));

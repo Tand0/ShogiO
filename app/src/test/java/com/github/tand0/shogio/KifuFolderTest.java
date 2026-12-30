@@ -110,4 +110,30 @@ public class KifuFolderTest {
         final File empty = kifu(2);
         assertEquals(new KifuFolder.Summary("2027/05/03 00:00", "", "", 0, ""), KifuFolder.summary(empty));
     }
+
+    /** 1 手ごとに上書きで保存でき、書きかけのファイルが残らないこと。始めの保存のときだけ、古い棋譜を整理すること */
+    @Test
+    public void saveTest() throws IOException {
+        for (int i = 0; i < KifuFolder.MAX_FILES; i++) {
+            kifu(i);
+        }
+        final String name = "20270503_100000_hand.csa";
+        final File saved = KifuFolder.save(folder.getRoot(), name, "V2.2\n+7776FU\n");
+        assertEquals(KifuFolder.MAX_FILES, KifuFolder.list(folder.getRoot()).size());
+        KifuFolder.save(folder.getRoot(), name, "V2.2\n+7776FU\n-3334FU\n");
+        assertEquals(2, KifuFolder.summary(saved).moves());
+        assertEquals(KifuFolder.MAX_FILES, folder.getRoot().list().length);
+    }
+
+    /** 最後に書いた棋譜を選ぶこと */
+    @Test
+    public void lastTest() throws IOException {
+        assertEquals(null, KifuFolder.last(null));
+        assertEquals(null, KifuFolder.last(folder.getRoot()));
+        final File a = kifu(0);
+        final File b = kifu(1);
+        assertTrue(a.setLastModified(2_000_000));
+        assertTrue(b.setLastModified(1_000_000));
+        assertEquals(a, KifuFolder.last(folder.getRoot()));
+    }
 }

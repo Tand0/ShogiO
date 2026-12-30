@@ -1,0 +1,181 @@
+package com.github.tand0.shogio.engin;
+
+import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.MoveLabel;
+import com.github.tand0.shogio.util.PolicyTenso;
+import com.github.tand0.shogio.util.Table;
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Policy を探索の有望さに混ぜる処理のテスト */
+public class PolicySearchTest {
+
+    /** 合法手だけの確率に直し、選ばれた手の足し分が一番大きくなる */
+    @Test
+    public void setPolicyTest() {
+        final Table table = new Table(null, 0);
+        final EngineExplorerPuct.Node x = new EngineExplorerPuct.Node(table, 0.5f);
+        final List<EngineExplorerPuct.Node> list = new ArrayList<>();
+        final MoveLabel label = new MoveLabel(table);
+        final float[] policy = new float[81 * 27];
+        int best = -1;
+        for (AbstractTable c : table.createChild()) {
+            if (table.getNewTe(c.table) == Table.changeTeStringToInt("+2726FU")) {
+                best = list.size();
+            }
+            list.add(new EngineExplorerPuct.Node(c.table, 0.5f));
+        }
+        Assert.assertTrue(0 <= best);
+        java.util.Arrays.fill(policy, 100f);  // 合法手でない手の値は、大きくても無視する
+        for (EngineExplorerPuct.Node y : list) {
+            policy[label.toIndex(table.getNewTe(y.table))] = 0f;
+        }
+        policy[label.toIndex(table.getNewTe(list.get(best).table))] = 3f;
+        EngineExplorerPuct.setPolicy(x, list, policy);
+        double sum = 0;
+        for (int i = 0; i < list.size(); i++) {
+            Assert.assertTrue((i == best) || (list.get(i).policyBias < list.get(best).policyBias));
+            sum += Math.exp(list.get(i).policyBias / EngineExplorerPuct.POLICY_RATE);
+        }
+        Assert.assertEquals(1.0, sum, 1e-6);
+        Assert.assertEquals(EngineExplorerPuct.POLICY_TEMPERATURE, x.temperature, 0.0);
+    }
+
+    /** 決まった Policy を返す推論。勝率を頼まれた局面を覚える */
+    private static final class FakeTenso implements PolicyTenso {
+        /** true: Policy を先に求める */
+        private final boolean first;
+        /** 勝率を頼まれた局面の数 */
+        private int values = 0;
+
+        /** コンストラクタ
+         * @param first true: Policy を先に求める */
+        FakeTenso(boolean first) {
+            this.first = first;
+        }
+
+        @Override
+        public boolean hasPolicy() {
+            return true;
+        }
+
+        @Override
+        public boolean isPolicyFirst() {
+            return first;
+        }
+
+        @Override
+        public Float runCompiledModel(Table table) {
+            values++;
+            return EngineTestUtil.MATERIAL_TENSO.runCompiledModel(table);
+        }
+
+        @Override
+        public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
+            final List<Out> outs = new ArrayList<>();
+            for (Table t : policyTables) {
+                final float[] policy = new float[MoveLabel.SIZE];
+                for (int i = 0; i < policy.length; i++) {
+                    policy[i] = ((i * 31 + t.hashCode()) & 0xFF) / 64f;
+                }
+                outs.add(new Out(null, policy));
+            }
+            for (Table t : tables) {
+                outs.add(new Out(runCompiledModel(t), null));
+            }
+            return outs;
+        }
+    }
+
+    /** 上位の手と、駒を取る手、王手、勝ち負けが決まった手は残る。王手されている局面では絞らない */
+    @Test
+    public void dropByPolicyTest() {
+        // 角道が開いていて、▲２二角成と▲３三角成 (駒を取る手) がある局面
+        final Table table = EngineTestUtil.play("+7776FU", "-3334FU");
+        final EngineExplorerPuct.Node x = new EngineExplorerPuct.Node(table, 0.5f);
+        final List<EngineExplorerPuct.Node> list = new ArrayList<>();
+        int captures = 0;
+        for (AbstractTable c : table.createChild()) {
+            final EngineExplorerPuct.Node y = new EngineExplorerPuct.Node(c.table, 0.5f);
+            y.policyBias = -list.size();
+            if (EngineExplorerMinMax.isTactical(table, c.table)) {
+                y.policyBias = -1000;  // Policy では一番下
+                captures++;
+            }
+            list.add(y);
+        }
+        Assert.assertTrue(0 < captures);
+        final int size = list.size();
+        Assert.assertTrue("Policy を付けていない節では絞らない", EngineExplorerPuct.dropByPolicy(x, list).isEmpty());
+        final EngineExplorerPuct.Node lost = list.stream().filter(y -> -1000 < y.policyBias).toList().getLast();
+        lost.proof = -1;
+        x.temperature = EngineExplorerPuct.POLICY_TEMPERATURE;
+        final List<EngineExplorerPuct.Node> dropped = EngineExplorerPuct.dropByPolicy(x, list);
+        Assert.assertEquals(EngineExplorerPuct.POLICY_MOVES + captures + 1, list.size());
+        Assert.assertEquals(size, list.size() + dropped.size());
+        Assert.assertTrue(list.contains(lost));
+        for (EngineExplorerPuct.Node y : dropped) {
+            Assert.assertFalse(EngineExplorerMinMax.isTactical(table, y.table));
+            Assert.assertTrue(y.policyBias < list.get(EngineExplorerPuct.POLICY_MOVES - 1).policyBias);
+        }
+    }
+
+    /** 王手されている局面では、受けの手を絞らない */
+    @Test
+    public void dropByPolicyInCheckTest() throws java.io.IOException {
+        // 5 筋の飛車の王手。持ち駒が多く、合駒の手がたくさんある
+        final String csa = String.join("\n", "V2.2",
+                "P1-OU *  *  * -HI *  *  *  * ", "P2 *  *  *  *  *  *  *  *  * ", "P3 *  *  *  *  *  *  *  *  * ",
+                "P4 *  *  *  *  *  *  *  *  * ", "P5 *  *  *  *  *  *  *  *  * ", "P6 *  *  *  *  *  *  *  *  * ",
+                "P7 *  *  *  *  *  *  *  *  * ", "P8 *  *  *  *  *  *  *  *  * ", "P9 *  *  *  * +OU *  *  *  * ",
+                "P+00FU00KY00KE00GI00KI00KA", "P-", "+", "");
+        final List<com.github.tand0.shogio.util.DatabaseTable> read = new ArrayList<>();
+        com.github.tand0.shogio.util.TableDefine.runFile("check.csa", new java.io.ByteArrayInputStream(
+                csa.getBytes(java.nio.charset.StandardCharsets.UTF_8)), read, false, 0);
+        final Table check = read.getLast().table;
+        Assert.assertTrue(EngineExplorerPuct.isInCheck(check));
+        Assert.assertTrue(EngineExplorerPuct.POLICY_MOVES < check.createChild().size());
+        final EngineExplorerPuct.Node x = new EngineExplorerPuct.Node(check, 0.5f);
+        x.temperature = EngineExplorerPuct.POLICY_TEMPERATURE;
+        final List<EngineExplorerPuct.Node> list = new ArrayList<>();
+        for (AbstractTable c : check.createChild()) {
+            list.add(new EngineExplorerPuct.Node(c.table, 0.5f));
+        }
+        final int size = list.size();
+        Assert.assertTrue(EngineExplorerPuct.dropByPolicy(x, list).isEmpty());
+        Assert.assertEquals(size, list.size());
+    }
+
+    /** Policy を先に求めても、一緒に求めても、同じ木になる。先に求めると、勝率の推論が減る */
+    @Test
+    public void policyFirstTest() {
+        final Table table = EngineTestUtil.randomPosition(5, 40);
+        final int[] values = new int[2];
+        final int[] sizes = new int[2];
+        final String[] moves = new String[2];
+        for (int i = 0; i < 2; i++) {
+            final FakeTenso tenso = new FakeTenso(i == 0);
+            final EngineExplorerPuct engine = new EngineExplorerPuct(tenso, new java.util.HashSet<>());
+            engine.useMateProver(false);
+            engine.maxTableFactory(3000);  // 時間ではなく、局面数で終わらせる
+            moves[i] = EngineTestUtil.teString(EngineTestUtil.think(engine, EngineTestUtil.request(table, 40, true)));
+            values[i] = tenso.values;
+            sizes[i] = engine.getFactorySize();
+        }
+        Assert.assertEquals(sizes[1], sizes[0]);
+        Assert.assertEquals(moves[1], moves[0]);
+        Assert.assertTrue(values[0] + " < " + values[1], values[0] < values[1] * 0.8);
+    }
+
+    /** Policy の無い推論では、足し分は 0 で、温度は今までと同じ */
+    @Test
+    public void noPolicyTest() {
+        final EngineExplorerPuct.Node x = new EngineExplorerPuct.Node(new Table(null, 0), 0.5f);
+        Assert.assertEquals(0.0, x.policyBias, 0.0);
+        Assert.assertEquals(EngineExplorerPuct.PRIOR_TEMPERATURE, x.temperature, 0.0);
+        Assert.assertNull(new PolicyTenso.Out(0.5f, null).policy());
+    }
+}

@@ -9,7 +9,7 @@ import static org.junit.Assert.*;
 /** SearchBias の JUnit4 テスト */
 public class SearchBiasTest {
     /** 進行度の総手数 */
-    private static final long MAX = A005DBWrite.PROGRESS_FULL_TURN;
+    private static final long MAX = A006DBWrite.PROGRESS_FULL_TURN;
 
     /** 補正した探索値の重み付き平均が、勝敗から作った勝率の平均と同じになる */
     @Test
@@ -88,6 +88,6 @@ public class SearchBiasTest {
     public void binTest() {
         assertEquals(0, SearchBias.bin(0, MAX));
         assertEquals(SearchBias.BINS - 1, SearchBias.bin(MAX * 2, MAX));
-        assertEquals(SearchBias.BINS - 1, SearchBias.bin(0, A005DBWrite.toProgressMax(1)));  // 手数が分からない局面
+        assertEquals(SearchBias.BINS - 1, SearchBias.bin(0, A006DBWrite.toProgressMax(1)));  // 手数が分からない局面
     }
 }

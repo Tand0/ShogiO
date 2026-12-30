@@ -2,11 +2,11 @@ package com.github.tand0.shogio;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -27,9 +27,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.viewpager2.widget.ViewPager2;
@@ -38,17 +35,18 @@ import com.github.tand0.shogio.engin.EngineKifuResponse;
 import com.github.tand0.shogio.engin.EngineRequest;
 import com.github.tand0.shogio.engin.EngineStop;
 import com.github.tand0.shogio.engin.GameRecordResponse;
+import com.github.tand0.shogio.engin.GameStateResponse;
+import com.github.tand0.shogio.engin.GuiTask;
 import com.github.tand0.shogio.engin.HandGame;
 import com.github.tand0.shogio.engin.HandServer;
 import com.github.tand0.shogio.engin.ConnectionResponse;
 import com.github.tand0.shogio.engin.MessageConnectRequest;
+import com.github.tand0.shogio.engin.MessageFileRequest;
 import com.github.tand0.shogio.engin.MessageManualRequest;
 import com.github.tand0.shogio.engin.MessageDisplayResponse;
 import com.github.tand0.shogio.engin.MessageRequest;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.engin.StatusManager;
-import com.github.tand0.shogio.litert.TFLiteManager;
-import com.github.tand0.shogio.tab.AndCanvasView;
 import com.github.tand0.shogio.tab.AndFragmentAdapter;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.PropertyDefine;
@@ -63,13 +61,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
-import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 
@@ -80,26 +75,11 @@ public class MainActivity extends AppCompatActivity {
     /** ランタイム情報 */
     private final Runtime runtime = Runtime.getRuntime();
 
-    /** 状態管理 (StatusManager) を動かすスレッド */
-    private Thread t1;
-
     /** ビューモデル */
     private MainViewModel viewModel;
 
     /** ページャ */
     private ViewPager2 viewPager;
-
-    /** キャンパスビュー */
-    private AndCanvasView canvasView;
-
-    /** SQL に接続する用 */
-    private MainDatabaseHelper helper;
-
-    /** 評価値用 (TensorFlow のインタフェース) */
-    private TFLiteManager tFLiteManager = null;
-
-    /** ステータスマネージャ */
-    private final StatusManager statusManager = new StatusManager();
 
     /** タブレイアウト用のメディエーター */
     private TabLayoutMediator mediator = null;
@@ -132,13 +112,9 @@ public class MainActivity extends AppCompatActivity {
         if (actionBar != null) {
             actionBar.setDisplayHomeAsUpEnabled(true);
         }
-        // システムUIの高さ分だけ、Viewに余白を設定する
+        // システムUI、切り欠き、キーボードの分だけ、Viewに余白を設定する
         View mainView = findViewById(R.id.main);
-        ViewCompat.setOnApplyWindowInsetsListener(mainView, (v, windowInsets) -> {
-            Insets systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
-            return windowInsets;
-        });
+        ScreenInsets.apply(mainView);
         //
         //
         final FragmentManager fragmentManager = getSupportFragmentManager();
@@ -161,32 +137,10 @@ public class MainActivity extends AppCompatActivity {
         }
         keepScreenOn(viewModel.isKeepScreenOn());  // 対局中に画面が作り直されたとき用
         //
-        if (tFLiteManager == null) {
-            // 推論エンジンをロードする
-            // 画面を回転指せリセットすると２回呼ばれるので２回目はパス
-            AssetManager am = this.getApplicationContext().getAssets();
-            tFLiteManager = new TFLiteManager(am);
+        // 通信と AI は、画面が作り直されても (回転、画面分割など) 続けるため、ビューモデルに置く
+        if (viewModel.getEngineHost() == null) {
+            viewModel.setEngineHost(new EngineHost(this));
         }
-        //
-        if (helper == null) {
-            // データベースを作成する
-            // 画面を回転指せリセットすると２回呼ばれるので２回目はパス
-            helper = new MainDatabaseHelper(this, getForGui());
-        }
-        //
-        if (t1 == null) {
-            // 状態管理を上げる
-            t1 = new Thread(statusManager, "engine_StatusManager");
-            t1.start();
-        }
-        // 再設定
-        statusManager.forGUI(getForGui());
-        statusManager.setDatabase(helper);
-        statusManager.setTFLiteManager(tFLiteManager);
-        viewModel.setStatus(statusManager);
-        //
-        // 局面の更新があったときの処理
-        canvasView = mainView.findViewById(R.id.topView);
         //
         try {
             // 起動バージョンを表示する
@@ -215,12 +169,6 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
         );
-        //
-        // 画面が作り直されたとき (回転など) は状態管理も新しくなるので、相手の手を入力する対局につなぎ直す
-        final HandServer hand = viewModel.getHandServer();
-        if ((hand != null) && !hand.game().isFinished()) {
-            connectHand();
-        }
         //
         // 棋譜の共有で起動された場合 (画面の作り直しのときは、もう読んでいる)
         if (savedInstanceState == null) {
@@ -267,13 +215,32 @@ public class MainActivity extends AppCompatActivity {
         final File dir = getExternalFilesDir("kifu");
         final MainViewModel model = viewModel;
         final HandServer server = new HandServer(
-                new HandGame(config, SystemClock::elapsedRealtime), game -> writeHand(dir, game, model));
+                new HandGame(config, SystemClock::elapsedRealtime),
+                game -> requestKifu(model, () -> writeHand(dir, game, model)));
         viewModel.setHandServer(server);
         final Handler handler = new Handler(Looper.getMainLooper());
         server.start(port -> handler.post(this::connectHand), viewModel::appendLog);
     }
 
-    /** 相手の手を入力する対局の棋譜を保存する
+    /** 棋譜の保存などを、状態管理のスレッドに頼む (結果は処理の中でログに出す)
+     * @param model ビューモデル
+     * @param task 処理
+     */
+    private static void requestKifu(MainViewModel model, Runnable task) {
+        model.requestFile(new MessageFileRequest<>(false, Executors.callable(task),
+                ignored -> { }, e -> model.appendLog("Save NG e=" + e.getMessage())));
+    }
+
+    /** 利用者が選んだファイルの読み書きを、状態管理のスレッドに頼む (結果は処理の中でログに出す)
+     * @param model ビューモデル
+     * @param task 処理
+     */
+    private static void requestDocument(MainViewModel model, Runnable task) {
+        model.requestFile(new MessageFileRequest<>(true, Executors.callable(task),
+                ignored -> { }, e -> model.appendLog("File NG e=" + e.getMessage())));
+    }
+
+    /** 相手の手を入力する対局の棋譜を保存する (棋譜のスレッドで呼ぶ)
      * @param dir 保存先のフォルダ (無ければ null)
      * @param game 対局
      * @param model ログの出力先
@@ -283,35 +250,14 @@ public class MainActivity extends AppCompatActivity {
             model.appendLog("Save NG e=no external storage");
             return;
         }
-        final File file = new File(dir, game.fileName());
-        // 書いている途中で止まっても前の棋譜が残るように、別の名前で書いてから置き換える
-        final File temp = new File(dir, game.fileName() + ".tmp");
         try {
-            synchronized (MainActivity.class) {
-                final boolean first = !file.exists();
-                writeText(temp, game.toCsa());
-                Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                if (first) {
-                    KifuFolder.trim(dir, file);  // 1 手ごとではなく、対局の始めにだけ整理する
-                }
-            }
+            final File file = KifuFolder.save(dir, game.fileName(), game.toCsa());
             if (game.isFinished()) {
                 model.appendLog("Save OK file=" + file);
             }
         } catch (IOException e) {
             model.appendLog("Save NG e=" + e.getMessage());
         }
-    }
-
-    /** 文字列をファイルに書く (UTF-8)
-     * @param file ファイル
-     * @param text 書く文字列
-     * @throws IOException 書けなかった場合
-     */
-    private static void writeText(File file, String text) throws IOException {
-        // Files.writeString() は API 36.1 からなので、minSdk の 35 (Android 15) で落ちる。置き換えないこと
-        //noinspection ReadWriteStringCanBeUsed
-        Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
     }
 
     /** 状態管理 (AI) を、相手の手を入力する対局につなぐ */
@@ -331,20 +277,22 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 自動で保存した棋譜のうち、最後のものを読む
-     * @return CSA 形式の棋譜 (無ければ null)
-     * @throws IOException 読めない場合
+    /** 自動で保存した棋譜のうち、最後のものを読む。終わるのは待たない
+     * @param done CSA 形式の棋譜を受け取る処理 (棋譜が無ければ null を渡す。UI スレッドで呼ぶ)
+     * @param failed 読めなかったときに、例外を受け取る処理 (UI スレッドで呼ぶ)
      */
-    public String readLastCsa() throws IOException {
+    public void readLastCsa(Consumer<String> done, Consumer<Exception> failed) {
         final File dir = getExternalFilesDir("kifu");
-        final File[] files = (dir == null) ? null : dir.listFiles((d, name) -> name.endsWith(".csa"));
-        if ((files == null) || (files.length == 0)) {
-            return null;
-        }
-        final File last = Arrays.stream(files).max(Comparator.comparingLong(File::lastModified)).get();
-        viewModel.appendLog("Load file=" + last);
-        //noinspection ReadWriteStringCanBeUsed (Files.readString() は API 36.1 から。writeText() と同じ)
-        return new String(Files.readAllBytes(last.toPath()), StandardCharsets.UTF_8);
+        final MainViewModel model = viewModel;
+        model.requestFile(new MessageFileRequest<>(false, () -> {
+            final File last = KifuFolder.last(dir);
+            if (last == null) {
+                return null;
+            }
+            model.appendLog("Load file=" + last);
+            //noinspection ReadWriteStringCanBeUsed (Files.readString() は API 36.1 から。KifuFolder.save() と同じ)
+            return new String(Files.readAllBytes(last.toPath()), StandardCharsets.UTF_8);
+        }, done, failed));
     }
 
     /** 棋譜の保存先を選ぶ画面。いつも KifuExporter.startFolder() から始める */
@@ -384,31 +332,24 @@ public class MainActivity extends AppCompatActivity {
         super.onPause();
     }
 
+    /** 画面が見えるようになったら、状態管理やエンジンからの通知を受け取る */
+    @Override
+    protected void onStart() {
+        super.onStart();
+        viewModel.getEngineHost().gui().attach(guiTarget);
+    }
+
     /** 終了処理
-     * タブのメディエーター、状態管理のスレッド、データベース、推論エンジンを解放する
+     * 通知を受け取るのをやめて、タブのメディエーターを解放する。
+     * 通信と AI は、画面を作り直すだけのときは止めない (画面を閉じたときに MainViewModel が止める)
      */
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        viewModel.getEngineHost().gui().detach(guiTarget);
         if (mediator != null) {
             mediator.detach();
             mediator = null;
-        }
-        if (t1 != null) {
-            t1.interrupt(); // キューを終わらせる
-            t1 = null; // スレッド情報を消す
-        }
-        if (helper != null) {
-            try {
-                helper.close();
-            } catch (Exception e) {
-                // EMPTY
-            }
-            helper = null; // ヘルパーを消す
-        }
-        if (tFLiteManager != null) {
-            tFLiteManager.close();
-            tFLiteManager = null;
         }
     }
 
@@ -417,72 +358,70 @@ public class MainActivity extends AppCompatActivity {
      * @return GUI への通知先
      */
     public SendListener getForGui() {
-        return this.forGUI;
+        return viewModel.getEngineHost().gui();
     }
 
-    /** 外部から処理を要求されたとき用 */
-    private final SendListener forGUI = new SendListener() {
-        /** GUIスレッドに処理を渡す
-         * 要求の型に合わせて、ログ、キャンバス、ビューモデルなどを更新する
-         * @param x 要求された処理内容
-         */
-        @Override
-        public void send(Object x) {
-            Handler handler = new Handler(Looper.getMainLooper());
-            handler.post(() -> {
-                // ここからGUIスレッドに入る
-                switch (x) {
-                    case String s -> {
-                        viewModel.appendLog(s);
-                        if (s.equals(StatusManager.NO_GAME_RECORD)) {
-                            kifuExporter.showNone();
-                        }
-                    }
-                    case Exception exception -> viewModel.appendLog(exception.getMessage());
-                    case EngineRequest engineRequest ->
-                            canvasView.updateEngineRequest(engineRequest);
-                    case EngineStop ignored -> canvasView.updateEngineRequest(null); // 削除
-                    case OldNewTable table -> viewModel.setOldNewTable(table);
-                    case Table ignore -> viewModel.appendLog("Got a Table!");
-                    case AbstractTable ignore -> viewModel.appendLog("Got a AbstractTable!");
-                    case List<?> e -> viewModel.appendLog("Got a " + e.getClass().getName());
-                    case EngineKifuResponse res -> {
-                        //
-                        // 移し替える
-                        List<AbstractTable> addTableList =
-                                res.displayList().stream().map(y->(AbstractTable)y).toList();
-                        //
-                        // 対局の始め (1 局面だけ) も、前の対局の最後の局面が残らないように、開始局面を表示する
-                        viewModel.showLastTable(addTableList);
-                        //
-                        viewModel.updateKifuList(addTableList);
-                        //
-                    }
-                    case MessageRequest messageRequest -> {
-                        try {
-                            viewModel.getStatus().send(messageRequest);
-                        } catch (InterruptedException e) {
-                            viewModel.appendLog(
-                                    "(MessageRequest) Got a " + e.getClass().getName());
-                        }
-                    }
-                    case GameRecordResponse res -> {
-                        if (res.auto()) {
-                            autoSaveCsa(res);
-                        } else {
-                            saveCsaAs(res.fileName(), res.csa());
-                        }
-                    }
-                    case ConnectionResponse res -> keepScreenOn(res.connected());
-                    case MessageDisplayResponse res -> {
-                        viewModel.updateDisplayMessage(res.teTableList());
-                        viewPager.setCurrentItem(4);
-                    }
-                    default -> viewModel.appendLog("Got a " + x.getClass().getName());
+    /** 状態管理やエンジンからの通知の受け取り口 */
+    private final Consumer<Object> guiTarget = this::onGuiMessage;
+
+    /** 状態管理やエンジンからの通知を処理する (UI スレッドで呼ばれる)
+     * 要求の型に合わせて、ログ、盤、ビューモデルなどを更新する
+     * @param x 要求された処理内容
+     */
+    private void onGuiMessage(Object x) {
+        switch (x) {
+            case String s -> {
+                viewModel.appendLog(s);
+                if (s.equals(StatusManager.NO_GAME_RECORD)) {
+                    kifuExporter.showNone();
                 }
-            });
+            }
+            case Exception exception -> viewModel.appendLog(exception.getMessage());
+            case EngineRequest engineRequest ->
+                    viewModel.setEngineRequest(engineRequest);
+            case EngineStop ignored -> viewModel.setEngineRequest(null); // 削除
+            case OldNewTable table -> viewModel.setOldNewTable(table);
+            case Table ignore -> viewModel.appendLog("Got a Table!");
+            case AbstractTable ignore -> viewModel.appendLog("Got a AbstractTable!");
+            case List<?> e -> viewModel.appendLog("Got a " + e.getClass().getName());
+            case EngineKifuResponse res -> {
+                //
+                // 移し替える
+                List<AbstractTable> addTableList =
+                        res.displayList().stream().map(y->(AbstractTable)y).toList();
+                //
+                // 対局の始め (1 局面だけ) も、前の対局の最後の局面が残らないように、開始局面を表示する
+                viewModel.showLastTable(addTableList);
+                //
+                viewModel.updateKifuList(addTableList);
+                //
+            }
+            case MessageRequest messageRequest -> {
+                try {
+                    viewModel.getStatus().send(messageRequest);
+                } catch (InterruptedException e) {
+                    viewModel.appendLog(
+                            "(MessageRequest) Got a " + e.getClass().getName());
+                }
+            }
+            case GameRecordResponse res -> {
+                if (res.auto()) {
+                    autoSaveCsa(res);
+                } else {
+                    saveCsaAs(res.fileName(), res.csa());
+                }
+            }
+            case ConnectionResponse res -> keepScreenOn(res.connected());
+            case GuiTask res -> res.task().run();
+            case EngineHost.Ready ignored -> viewModel.setReady();
+            case GameStateResponse res -> viewModel.setPlaying(res.playing());
+            case MessageDisplayResponse res -> {
+                viewModel.updateDisplayMessage(res.teTableList());
+                viewPager.setCurrentItem(4);
+            }
+            default -> viewModel.appendLog("Got a " + x.getClass().getName());
         }
-    };
+    }
 
     /** 画面を消さないようにする。
      * 画面が消えると、通信や思考が止まって対局に負けることがあるので、将棋サーバ
@@ -631,7 +570,8 @@ public class MainActivity extends AppCompatActivity {
         //
         SendListener status = viewModel.getStatus();
         OldNewTable oldNewTableTable = viewModel.getOldNewTable().getValue();
-        MessageManualRequest req = new MessageManualRequest(oldNewTableTable, idString);
+        MessageManualRequest req = new MessageManualRequest(oldNewTableTable, idString,
+                MainViewModel.findTurn(viewModel.getKifuList().getValue(), oldNewTableTable));
         try {
             status.send(req);
         } catch (InterruptedException e) {
@@ -712,16 +652,21 @@ public class MainActivity extends AppCompatActivity {
         if ((uri == null) || (csa == null)) {
             return;
         }
-        try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-            if (out == null) {
-                viewModel.appendLog("Save NG e=cannot open uri=" + uri);
+        final ContentResolver resolver = getApplicationContext().getContentResolver();
+        final MainViewModel model = viewModel;
+        requestDocument(model, () -> {
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                if (out == null) {
+                    model.appendLog("Save NG e=cannot open uri=" + uri);
+                    return;
+                }
+                out.write(csa.getBytes(StandardCharsets.UTF_8));
+            } catch (IOException | RuntimeException e) {  // 提供側のアプリの都合で RuntimeException にもなる
+                model.appendLog("Save NG e=" + e.getMessage());
                 return;
             }
-            out.write(csa.getBytes(StandardCharsets.UTF_8));
-            viewModel.appendLog("Save OK uri=" + uri);
-        } catch (IOException e) {
-            viewModel.appendLog("Save NG e=" + e.getMessage());
-        }
+            model.appendLog("Save OK uri=" + uri);  // 閉じるときに失敗することもあるので、閉じてから知らせる
+        });
     }
 
     /** 終わった (中断した) 対局の棋譜を、アプリ用のフォルダ (Android/data/.../files/kifu) に残す。
@@ -738,16 +683,14 @@ public class MainActivity extends AppCompatActivity {
             viewModel.appendLog("Save NG e=no external storage");
             return;
         }
-        final File file = new File(dir, res.fileName());
-        try {
-            synchronized (MainActivity.class) {
-                writeText(file, res.csa());
-                KifuFolder.trim(dir, file);
+        final MainViewModel model = viewModel;
+        requestKifu(model, () -> {
+            try {
+                model.appendLog("Save OK file=" + KifuFolder.save(dir, res.fileName(), res.csa()));
+            } catch (IOException e) {
+                model.appendLog("Save NG e=" + e.getMessage());
             }
-            viewModel.appendLog("Save OK file=" + file);
-        } catch (IOException e) {
-            viewModel.appendLog("Save NG e=" + e.getMessage());
-        }
+        });
     }
 
     /** 棋譜のファイルを選ぶときに見せるファイルの種類 (AndroidManifest.xml の共有の受け付けと合わせること)。
@@ -775,39 +718,42 @@ public class MainActivity extends AppCompatActivity {
         filePickerLauncher.launch(intent);
         return true;
     }
-    /**
-     * 別スレッドでUriからデータを読み込む
+    /** 棋譜を別スレッドで読み込む。終わるのは待たない。
      * 読み込んだ棋譜は指し手の一覧に表示し、盤は最後の局面にする
-     * @param fileName ファイル名 (拡張子で csa か db かを判断する)
-     * @param uri 対象のファイルURI (content://...)
+     * @param uri 棋譜のファイル (content://...)
      */
-    protected void readFromUriAsync(String fileName, Uri uri) {
-        try (ExecutorService es = Executors.newSingleThreadExecutor()) {
-            es.execute(() -> {
-                // 読み込みは core の TableDefine.loadKifu() で行う (UnitTest できるように)。
-                // ここでは ContentResolver 経由で InputStream を開く関数 (SAF の必須手順) を渡すだけ
-                final TableDefine.KifuLoadResult result = TableDefine.loadKifu(
-                        fileName, String.valueOf(uri),
-                        () -> MainActivity.this.getContentResolver().openInputStream(uri));
-                if (result.isOk()) {
-                    viewModel.updateKifuList(result.tables()); // 指し手側に出す
-                    if (TableDefine.EXTENSION_CSA.equals(TableDefine.getExtension(fileName))) {
-                        // 定跡 (db) は対局の順に並んでいないので、棋譜のときだけ盤を最後の局面にする
-                        viewModel.showLastTable(result.tables());
-                    }
+    private void loadCsa(Uri uri) {
+        final Context context = getApplicationContext();
+        final MainViewModel model = viewModel;
+        model.appendLog("Loading file now ...");
+        requestDocument(model, () -> {
+            // ファイル名 (拡張子で csa か db かを判断する) も、提供側のアプリに問い合わせるので、ここで調べる
+            final String fileName = getFileNameFromUri(context, uri, model);
+            // 読み込みは core の TableDefine.loadKifu() で行う (UnitTest できるように)。
+            // ここでは ContentResolver 経由で InputStream を開く関数 (SAF の必須手順) を渡すだけ
+            final TableDefine.KifuLoadResult result = TableDefine.loadKifu(
+                    fileName, String.valueOf(uri),
+                    () -> context.getContentResolver().openInputStream(uri));
+            if (result.isOk()) {
+                model.updateKifuList(result.tables()); // 指し手側に出す
+                if (TableDefine.EXTENSION_CSA.equals(TableDefine.getExtension(fileName))) {
+                    // 定跡 (db) は対局の順に並んでいないので、棋譜のときだけ盤を最後の局面にする
+                    model.showLastTable(result.tables());
                 }
-                viewModel.appendLog(result.message());
-            });
-        }
+            }
+            model.appendLog(result.message());
+        });
     }
+
     /**
      * URIからファイル名（拡張子含む）を取得するメソッド
      *
      * @param context コンテキスト（ActivityやFragmentなど）
      * @param uri 対象のファイルURI (content://...)
+     * @param model ログの出力先
      * @return ファイル名（取得失敗時はnull）
      */
-    protected String getFileNameFromUri(Context context, Uri uri) {
+    private static String getFileNameFromUri(Context context, Uri uri, MainViewModel model) {
         String fileName = null;
 
         // URIのスキームが content の場合のみ処理を行う
@@ -828,7 +774,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
             } catch (Exception e) {
-                viewModel.appendLog("getFileNameFromUri error=" + e.getMessage());
+                model.appendLog("getFileNameFromUri error=" + e.getMessage());
             }
         }
         // スキームが file:// の場合のフォールバック（念のため）
@@ -851,15 +797,6 @@ public class MainActivity extends AppCompatActivity {
         loadCsa(uri);
     }
 
-    /** 棋譜を読み込む
-     * @param uri 棋譜のファイル
-     */
-    private void loadCsa(Uri uri) {
-        String fileName = getFileNameFromUri(this, uri);
-        // バックグラウンドで非同期読み込みを実行
-        readFromUriAsync(fileName, uri);
-    }
-
     /** メモリやスレッドの状態をログに表示する */
     protected void showThreadStatus() {
         try {
@@ -875,7 +812,7 @@ public class MainActivity extends AppCompatActivity {
             String x = "usedMemory=" + usedMemoryMb + "M\n"
                     + "maxMemory=" + maxMemory + "M\n"
                     + "totalMemory=" + totalMemory + "M";
-            forGUI.send(x);
+            getForGui().send(x);
             //
             String string = Thread.getAllStackTraces()
                     .keySet()
@@ -887,7 +824,7 @@ public class MainActivity extends AppCompatActivity {
                                     t.getName()))
                     .sorted() // ソート
                     .collect(Collectors.joining());
-            forGUI.send(string);
+            getForGui().send(string);
         } catch (InterruptedException e) {
             // TMPTY
         }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- テーマ付きアイコン (Android 13 以降) 用の単色の絵。色は端末が付ける。将棋の駒に「王」を抜いた形 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M54,24 L70,33 L75,78 L33,78 L38,33 Z M43,42 H65 V46 H56 V54 H63 V58 H56 V67 H67 V71 H41 V67 H52 V58 H45 V54 H52 V46 H43 Z" />
+</vector>

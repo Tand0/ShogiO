@@ -114,6 +114,9 @@ public class EnginePnDn extends Engine {
      * @param mate 詰ませる手 (指した後の局面の PnDn テーブル)
      */
     private void setMate(EngineRequest r, Table root, PnDnTable mate) {
+        if (Repetition.judge(r.addTableList(), mate.table) != Repetition.Result.NONE) {
+            return;  // 詰みの筋でも、この王手で同じ局面が 4 回目になると、連続王手の千日手で負ける。探索に任せる
+        }
         // displayするか否か設定する
         List<AbstractTable> displayList = null;
         if (r.display()) { // 詰み筋を表示ルーチン側に渡す

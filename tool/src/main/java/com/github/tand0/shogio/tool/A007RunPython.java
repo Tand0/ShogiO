@@ -11,7 +11,7 @@ import java.util.Map;
  * 学習率を指定すると、環境変数 {@value #LEARNING_RATE_ENV} で Python に渡す
  * (Windows の環境変数は、WSLENV に名前を書いたものだけが WSL に渡る)。
  */
-public class A006RunPython {
+public class A007RunPython {
     /** 学習率を Python に渡す環境変数の名前 (A001_create.py が読む) */
     public static final String LEARNING_RATE_ENV = "SHOGIO_LEARNING_RATE";
 
@@ -30,14 +30,24 @@ public class A006RunPython {
      * @throws IOException IO Exception
      */
     public static void run(String learningRate) throws IOException {
+        runScript("./run_create.sh", learningRate);
+    }
+
+    /**
+     * WSL でシェルスクリプトを動かす
+     * @param script スクリプト (tool/src から見た名前)
+     * @param learningRate 学習率 (null の場合は渡さない)
+     * @throws IOException IO Exception
+     */
+    static void runScript(String script, String learningRate) throws IOException {
         File file = new File(".").getAbsoluteFile();
         file = new File(file, "tool/src");
         System.out.println(file);
         // インスタンス化
         ProcessBuilder pb = new ProcessBuilder(
                 //"cmd.exe", "/c", "start",
-                // A006RunPython.class.getName(),  // window title
-                "wsl.exe", "-e", "bash", "./run_create.sh");
+                // A007RunPython.class.getName(),  // window title
+                "wsl.exe", "-e", "bash", script);
         if (learningRate != null) {
             setLearningRate(pb.environment(), learningRate);
             System.out.println("learning rate=" + learningRate);

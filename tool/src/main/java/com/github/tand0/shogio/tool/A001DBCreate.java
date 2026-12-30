@@ -97,13 +97,15 @@ public class A001DBCreate extends MyTimer {
                     // [高速化] 棋譜を読む間は索引の無い作業用の表に追記だけをして、最後に主キーの順に並べて書き込む。
                     // ばらばらの順のキーで主キーの B-tree に書き込むと、commit がとても遅い (時間の 8 割以上)
                     DBBase.createStageTables(stmt);
+                    stmt.execute(CREATE_PAIR_STAGE_SQL);
                 }
-                try (PreparedStatement ps1 = conn.prepareStatement(DBBase.STAGE_INSERT_SQL);
+                try (PreparedStatement ps1 = conn.prepareStatement(PAIR_STAGE_INSERT_SQL);
                      PreparedStatement ps2 = conn.prepareStatement(DBBase.STAGE_TURN_INSERT_SQL)) {
                     runTarget(targetZip, conn, ps1, ps2, rate);
                     // 最後に溜まっている分も書き込む (executeBatch しないで閉じると捨てられる)
                     commit(conn, ps1, ps2);
                 }
+                mergePairs(conn);
                 DBBase.writeSorted(conn, this);
             }
             commitTempDb(tempDb, new File(targetZipDB));
@@ -284,6 +286,71 @@ public class A001DBCreate extends MyTimer {
     /** add batch のカウンター */
     private int addBatchCounter = 0;
 
+    /** 作業用の表 (PAIR_STAGE_INSERT_SQL) の、対戦者の列の番号 (1 から) */
+    static final int PAIR_COLUMN = 7;
+
+    /** 対戦者付きの作業用の表を作る SQL (mytable の列の後ろに、対戦者の印を付ける) */
+    static final String CREATE_PAIR_STAGE_SQL = "CREATE TEMP TABLE pair_stage (key1 INTEGER, key2 INTEGER,"
+            + " key3 INTEGER, key4 INTEGER, win INTEGER, los INTEGER, pair INTEGER);";
+
+    /** 対戦者付きの作業用の表に追記する SQL */
+    static final String PAIR_STAGE_INSERT_SQL = "INSERT INTO temp.pair_stage VALUES (?, ?, ?, ?, ?, ?, ?);";
+
+    /** 同じ対戦者の同じ局面を、勝率を保ったまま 1 局分にまとめて、mytable の作業用の表に入れる SQL。
+     * 同じ 2 つのソフトが同じ将棋を何百回も指した棋譜があり、そのまま足すと、1 局の結果を何百局分の証拠として数えてしまう。
+     * <ul>
+     * <li>値は、勝敗が付いた局 (win か los が 1 より大きい行) の平均にする (90 勝 10 敗なら 9 と 2)。小さくても 1 にする</li>
+     * <li>勝敗が付いた局が無ければ、小さい方 (0 があれば 0) を残す</li>
+     * <li>平均が 1 で、0 の行 (詰みで勝敗が確定) があれば 0 にする (INSERT_SQL で足した場合と同じ扱い)</li>
+     * </ul>
+     */
+    static final String MERGE_PAIR_SQL = "INSERT INTO temp.mytable_stage SELECT key1, key2, key3, key4, "
+            + mergeColumn("win") + ", " + mergeColumn("los")
+            + " FROM temp.pair_stage GROUP BY key1, key2, key3, key4, pair;";
+
+    /** 同じ対戦者の値を 1 局分にまとめる式を作る
+     * @param name 列の名前 (win か los)
+     * @return SQL の式
+     */
+    private static String mergeColumn(String name) {
+        final String average = "ROUND(AVG(CASE WHEN 1 < MAX(win, los) THEN " + name + " END))";
+        return "CAST(CASE WHEN COALESCE(" + average + ", 1) <= 1 THEN MIN(MIN(" + name + "), 1) ELSE " + average
+                + " END AS INTEGER)";
+    }
+
+    /** 対戦者の印。棋譜の名前 (wdoor+floodgate-300-10F+先手+後手+日時.csa) の、先手と後手の名前から決める。
+     * 先後が逆の対局は、別の対戦者として扱う。名前の形が違う棋譜 (自己対局など) は、1 局ずつ別の対戦者にして、まとめない
+     * @param fileName 棋譜の名前
+     * @return 印
+     */
+    static long pairOf(String fileName) {
+        final String[] names = fileName.substring(fileName.lastIndexOf('/') + 1).split("\\+");
+        final String text = (names.length == 5) ? names[2] + "+" + names[3] : fileName;
+        long h = 0xcbf29ce484222325L;  // FNV-1a (String.hashCode() は 32 ビットなので、別の対戦者が重なりやすい)
+        for (int i = 0; i < text.length(); i++) {
+            h = (h ^ text.charAt(i)) * 0x100000001b3L;
+        }
+        return h;
+    }
+
+    /** 棋譜ではない定跡の、行ごとの印 */
+    private long bookRow = 0;
+
+    /**
+     * 対戦者付きの作業用の表を、同じ対戦者の同じ局面を 1 局分にまとめて、mytable の作業用の表に移す
+     * @param conn 保存先のコネクション
+     * @throws SQLException SQL Exception
+     */
+    void mergePairs(Connection conn) throws SQLException {
+        try (Statement stmt = conn.createStatement()) {
+            System.out.println(getTime(System.currentTimeMillis()) + "同じ対戦者の同じ局面をまとめる");
+            final int rows = stmt.executeUpdate(MERGE_PAIR_SQL);
+            stmt.execute("DROP TABLE temp.pair_stage;");
+            conn.commit();
+            System.out.println(getTime(System.currentTimeMillis()) + "まとめ終了 " + rows + " 行");
+        }
+    }
+
     /** 指定されたデータの出力
      *
      * @param fileName フォルダ
@@ -315,6 +382,9 @@ public class A001DBCreate extends MyTimer {
         // 学習する
         final long max = isCsa ? evalList.size() : 1;
         long turn = -1;
+        final boolean usePair = ps1.getParameterMetaData().getParameterCount() == PAIR_COLUMN;
+        // 棋譜ではない定跡は、1 行ずつ別の対戦者として扱い、まとめない
+        final long pair = isCsa ? pairOf(fileName) : 0;
         for (DatabaseTable eval : evalList) {
             turn = isCsa ? turn + 1: 0;
             //
@@ -326,6 +396,9 @@ public class A001DBCreate extends MyTimer {
             ps1.setLong(4, key[3]);
             ps1.setLong(5, eval.win);
             ps1.setLong(6, eval.los);
+            if (usePair) {
+                ps1.setLong(PAIR_COLUMN, isCsa ? pair : bookRow++);
+            }
             ps1.addBatch();
             //
             ps2.setLong(1, key[0]);

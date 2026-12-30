@@ -115,6 +115,15 @@ public class StatusManagerProtocolTest {
         assertEquals(5, allTableList().size());
     }
 
+    /** Max_Moves を受け取る。届かない対局では、前の対局の値を残さず 320 手とみなす */
+    @Test
+    public void maxMovesTest() throws Exception {
+        receive("BEGIN Game_Summary", "Max_Moves:256");
+        assertEquals(256, (int) field("maxMoves"));
+        summary("+", "1sec");
+        assertEquals(320, (int) field("maxMoves"));
+    }
+
     /** 後手でも同じ */
     @Test
     public void usedTimeGoteTest() throws Exception {

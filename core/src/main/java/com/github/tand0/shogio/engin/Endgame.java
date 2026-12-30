@@ -46,8 +46,8 @@ public final class Endgame {
      * @return 危なければ true
      */
     static boolean isDangerous(int danger, int enemyHand) {
-        return (DANGER_SQUARES <= danger) || (ENEMY_HAND <= enemyHand)
-                || ((0 < danger) && (ENEMY_HAND_WITH_DANGER <= enemyHand));
+        final int handLimit = (0 < danger) ? ENEMY_HAND_WITH_DANGER : ENEMY_HAND;
+        return (DANGER_SQUARES <= danger) || (handLimit <= enemyHand);
     }
 
     /**

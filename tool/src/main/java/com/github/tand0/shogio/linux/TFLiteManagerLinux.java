@@ -2,10 +2,10 @@ package com.github.tand0.shogio.linux;
 
 import com.github.tand0.shogio.tool.MyPropertiesAccess;
 import com.github.tand0.shogio.util.InputGen;
+import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.PropertyDefine;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
-import com.github.tand0.shogio.util.TensoInterface;
 
 import org.tensorflow.Result;
 import org.tensorflow.SavedModelBundle;
@@ -19,6 +19,7 @@ import org.tensorflow.types.TFloat32;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -43,7 +44,30 @@ import java.util.stream.IntStream;
  * <li>GPU 版の TensorFlow (run_search.sh が GPU を見つけた場合) では、複数のスレッドの推論を BatchMerger で 1 回にまとめる</li>
  * </ul>
  */
-public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
+public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
+
+    /** Policy を計算する局面の数 (モデルが、入力の先頭のこの数だけ計算する) */
+    static final int POLICY_ROWS = 16;
+
+    /** Policy 付きの SavedModel のフォルダ名 (A004_create_policy.py の保存先。勝率も出力する) */
+    public static final String POLICY_MODEL_NAME = "policy_saved_model";
+
+    /** Policy の出力の名前 (Policy の無いモデルなら null) */
+    private String policyName;
+
+    /** 推論を頼む 1 局面
+     * @param table 局面
+     * @param policy true: Policy も求める
+     */
+    private record Item(Table table, boolean policy) {
+    }
+
+    /** モデルの出力 (勝率は手番側)
+     * @param values 勝率
+     * @param policies Policy (先頭から、頼まれた数だけ)
+     */
+    private record Raw(float[] values, float[][] policies) {
+    }
 
     /** SavedModel のフォルダ名 (A001_create.py の model_name_saved_model) */
     public static final String SAVED_MODEL_NAME = "model_saved_model";
@@ -117,7 +141,7 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
     public static final String MERGE_PROPERTY = "shogio.tf.merge";
 
     /** 複数のスレッドの推論をまとめる仕組み (まとめない場合は null) */
-    private final BatchMerger<Table, Float> merger;
+    private final BatchMerger<Item, Out> merger;
 
     /** 1 回の推論でまとめる局面数の上限 */
     private final int maxBatch;
@@ -147,11 +171,11 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
     private final ThreadLocal<InputGen> inputGen = ThreadLocal.withInitial(InputGen::new);
 
     /** コンストラクタ。
-     * app.model.dir のフォルダ (A002_create_resnet.py の保存先) の model_saved_model を読み込む。
+     * 対局に使う model (playModelDir()) を読み込む。
      * 読み込めなかった場合は、推論結果が null になる
      */
     public TFLiteManagerLinux() {
-        this(defaultModelDir());
+        this(playModelDir());
     }
 
     /** コンストラクタ
@@ -179,6 +203,27 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
     public static String defaultModelDir() {
         final String root = modelRootDir();
         return (root == null) ? null : new File(root, SAVED_MODEL_NAME).toString();
+    }
+
+    /** 対局に使う SavedModel のフォルダを求める。Policy 付きの model があれば、そちらを使う。
+     * 学習データを作る探索 (A004DBSearch など) は、defaultModelDir() の model (Policy なし) を使う
+     * @return SavedModel のフォルダ (求められない場合は null)
+     */
+    public static String playModelDir() {
+        final String root = modelRootDir();
+        return (root == null) ? null : playModelDirOf(new File(root)).toString();
+    }
+
+    /** 置き場の中から、対局に使う SavedModel のフォルダを選ぶ
+     * @param root 学習した model の置き場
+     * @return Policy 付きの model。無い場合や、勝率の model より古い (学習し直した後に Policy を学習していない) 場合は、
+     *         勝率だけの model
+     */
+    static File playModelDirOf(File root) {
+        final File value = new File(root, SAVED_MODEL_NAME);
+        final File policy = new File(root, POLICY_MODEL_NAME);
+        final long policyTime = new File(policy, "saved_model.pb").lastModified();  // 無ければ 0
+        return ((0 < policyTime) && (new File(value, "saved_model.pb").lastModified() <= policyTime)) ? policy : value;
     }
 
     /** config.properties の app.model.kind の代わりに使う model の種類を渡す Java のシステムプロパティ
@@ -242,11 +287,13 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
                 .load();
         this.function = model.function(Signature.DEFAULT_KEY);
         final Signature signature = function.signature();
-        if ((signature.inputNames().size() != 1) || (signature.outputNames().size() != 1)) {
-            throw new IllegalStateException("入出力が 1 つではありません: " + signature);
+        if ((signature.inputNames().size() != 1) || (2 < signature.outputNames().size())) {
+            throw new IllegalStateException("入出力の数が合いません: " + signature);
         }
         this.inputName = signature.inputNames().iterator().next();
-        this.outputName = signature.outputNames().iterator().next();
+        final boolean two = signature.outputNames().size() == 2;
+        this.outputName = two ? "value" : signature.outputNames().iterator().next();
+        this.policyName = two ? "policy" : null;
         System.out.println("モデルを読み込みました: " + modelDir
                 + " input=" + inputName + " output=" + outputName
                 + ((merger != null) ? " (GPU 版: 複数のスレッドの推論を 1 回にまとめる)" : ""));
@@ -276,10 +323,29 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
      */
     @Override
     public Float[] runCompiledModelBatch(List<Table> tables) throws RuntimeException {
-        if ((merger == null) || (this.function == null)) {
-            return runDirect(tables);
+        final List<Out> outs = runPolicyBatch(List.of(), tables);
+        final Float[] results = new Float[outs.size()];
+        for (int i = 0; i < results.length; i++) {
+            results[i] = outs.get(i).value();
         }
-        return merger.run(tables).toArray(new Float[0]);
+        return results;
+    }
+
+    @Override
+    public boolean hasPolicy() {
+        return (this.function != null) && (this.policyName != null);
+    }
+
+    @Override
+    public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
+        final List<Item> items = new ArrayList<>(policyTables.size() + tables.size());
+        for (Table t : policyTables) {
+            items.add(new Item(t, true));
+        }
+        for (Table t : tables) {
+            items.add(new Item(t, false));
+        }
+        return ((merger == null) || (this.function == null)) ? Arrays.asList(runDirect(items)) : merger.run(items);
     }
 
     /** GPU 版の TensorFlow を使っているか
@@ -317,24 +383,37 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         }
     }
 
-    /** 複数の局面の先手勝率を、ほかのスレッドとまとめずに求める
-     * @param tables 局面テーブルのリスト
-     * @return 先手勝率の配列 (tables と同じ順番。モデルが無い場合や異常な出力の局面は null)
+    /** 複数の局面を、ほかのスレッドとまとめずに推論する。
+     * モデルは先頭の POLICY_ROWS 局面だけ Policy を計算するので、Policy を頼まれた局面を先頭に集める
+     * @param items 推論する局面
+     * @return 結果 (items と同じ順番。モデルが無い場合や異常な出力の局面は、勝率が null)
      * @throws RuntimeException 推論に失敗した場合
      */
-    private Float[] runDirect(List<Table> tables) throws RuntimeException {
-        final Float[] results = new Float[tables.size()];
+    private Out[] runDirect(List<Item> items) throws RuntimeException {
+        final Out[] results = new Out[items.size()];
+        Arrays.fill(results, new Out(null, null));
         final SessionFunction f = this.function;
         if (f == null) {
             return results;
         }
-        for (int start = 0; start < tables.size(); start += maxBatch) {
-            final int count = Math.min(maxBatch, tables.size() - start);
+        final int[] policyAt = IntStream.range(0, results.length).filter(i -> items.get(i).policy()).toArray();
+        final int[] valueAt = IntStream.range(0, results.length).filter(i -> !items.get(i).policy()).toArray();
+        int p = 0;
+        int v = 0;
+        while ((p < policyAt.length) || (v < valueAt.length)) {
+            final int policyCount = Math.min(POLICY_ROWS, policyAt.length - p);
+            final int count = policyCount + Math.min(maxBatch - policyCount, valueAt.length - v);
+            final int[] at = new int[count];
+            final List<Table> tables = new ArrayList<>(count);
+            for (int j = 0; j < count; j++) {
+                at[j] = (j < policyCount) ? policyAt[p++] : valueAt[v++];
+                tables.add(items.get(at[j]).table());
+            }
             final long t0 = System.nanoTime();
-            final float[] output;
+            final Raw output;
             exitLock.readLock().lock();
             try {
-                output = runModel(f, tables, start, count);
+                output = runModel(f, tables, 0, count, policyCount);
             } finally {
                 exitLock.readLock().unlock();
             }
@@ -342,13 +421,13 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
             evalCount.addAndGet(count);
             callCount.incrementAndGet();
             for (int j = 0; j < count; j++) {
-                float result = output[j];
+                final float result = output.values()[j];
                 if (Float.isNaN(result) || Float.isInfinite(result)) {
-                    continue;  // 異常な出力は推論失敗扱い (null のまま)
+                    continue;  // 異常な出力は推論失敗扱い
                 }
                 // モデルの出力は手番側の勝率なので、後手番は反転して先手勝率にする
-                final Table table = tables.get(start + j);
-                results[start + j] = (table.getSide() == 0) ? result : 1.0f - result;
+                results[at[j]] = new Out((tables.get(j).getSide() == 0) ? result : 1.0f - result,
+                        (j < output.policies().length) ? output.policies()[j] : null);
             }
         }
         return results;
@@ -370,16 +449,17 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
      * @param tables 局面テーブルのリスト
      * @param start 推論を始める位置
      * @param count 推論する局面の数
-     * @return モデルの出力 (手番側の勝率)
+     * @param policyCount Policy を取り出す局面の数 (先頭から)
+     * @return モデルの出力 (手番側の勝率と Policy)
      */
-    private float[] runModel(SessionFunction f, List<Table> tables, int start, int count) {
+    private Raw runModel(SessionFunction f, List<Table> tables, int start, int count, int policyCount) {
         // 局面数を決まった大きさに切り上げ、余りは 0 (空の入力) で埋める。余りの出力は使わない
         final int padded = paddedBatch(count);
         if (merger == null) {
             // CPU 版は複数のスレッドが同時に呼ぶので、入力の Tensor は毎回作る
             try (TFloat32 inputTensor = newInputTensor(padded)) {
                 fillInput(inputTensor, tables, start, count, 0, padded);
-                return callModel(f, inputTensor, count);
+                return callModel(f, inputTensor, count, policyCount);
             }
         }
         // GPU 版は BatchMerger が 1 度に 1 つしか呼ばないので、大きさごとの Tensor を使い回す
@@ -387,7 +467,7 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
         // 前回より局面が少ない場合は、前回の局面が残っている所だけを 0 に戻す
         fillInput(cached.tensor, tables, start, count, Math.min(cached.filled, padded), padded);
         cached.filled = count;
-        return callModel(f, cached.tensor, count);
+        return callModel(f, cached.tensor, count, policyCount);
     }
 
     /** 使い回す入力の Tensor (GPU 版。BatchMerger の計算する役だけが使う) */
@@ -452,9 +532,10 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
      * @param f 推論に使うシグネチャの関数
      * @param inputTensor 入力の Tensor (閉じない)
      * @param count 出力を取り出す局面の数
-     * @return モデルの出力 (手番側の勝率)
+     * @param policyCount Policy を取り出す局面の数 (先頭から)
+     * @return モデルの出力 (手番側の勝率と Policy)
      */
-    private float[] callModel(SessionFunction f, TFloat32 inputTensor, int count) {
+    private Raw callModel(SessionFunction f, TFloat32 inputTensor, int count, int policyCount) {
         try (Result result = f.call(Map.of(inputName, inputTensor))) {
             // 出力の Tensor は Result が持っていて、Result の close() で一緒に解放される。
             // ここで try-with-resources にすると二重に解放するので、閉じない
@@ -466,7 +547,18 @@ public class TFLiteManagerLinux implements AutoCloseable, TensoInterface {
             for (int j = 0; j < count; j++) {
                 output[j] = is2d ? out.getFloat(j, 0) : out.getFloat(j);
             }
-            return output;
+            final float[][] policies = new float[(policyName == null) ? 0 : policyCount][];
+            if (0 < policies.length) {
+                //noinspection resource
+                final TFloat32 policy = (TFloat32) result.get(policyName).orElseThrow();
+                final FloatDataBuffer data = policy.asRawTensor().data().asFloats();
+                final int size = (int) policy.shape().get(1);
+                for (int j = 0; j < policies.length; j++) {
+                    policies[j] = new float[size];
+                    data.offset((long) j * size).read(policies[j]);
+                }
+            }
+            return new Raw(output, policies);
         }
     }
 

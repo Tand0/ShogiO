@@ -10,7 +10,7 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
     /** 静的評価値 (先手勝率)。モデルの推論結果で、探索結果では上書きしない */
     public float staticEval;
 
-    /** 手数 */
+    /** 手数 (分からないときは負の値) */
     public final long nowLevel;
 
     /** 子局面のキャッシュ (探索エンジンの高速化用。生成順のまま保持する) */
@@ -102,16 +102,15 @@ public class MinMaxEvalTable extends AbstractTable implements Comparable<MinMaxE
     }
 
     /**
-     * テーブルの表示 (先手勝率と手数を付ける)
+     * テーブルの表示 (先手勝率と手数を付ける。手数が分からないときは、手数を付けない)
      * @param oldTable 移動前の局面テーブル
      * @return 表示用の手
      */
     @Override
     public String display(Table oldTable) {
         return super.display(oldTable) +
-                String.format(Locale.getDefault(),
-                        " %6.2f%% te:%,d",
-                        eval * 100, nowLevel());
+                String.format(Locale.getDefault(), " %6.2f%%", eval * 100) +
+                ((nowLevel() < 0) ? "" : String.format(Locale.getDefault(), " te:%,d", nowLevel()));
     }
 
     /** 同じか？

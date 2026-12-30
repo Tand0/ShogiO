@@ -1,5 +1,6 @@
 package com.github.tand0.shogio.engin;
 
+import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.Table;
 
 import java.util.ArrayList;
@@ -16,9 +17,6 @@ import java.util.function.LongSupplier;
  * </p>
  */
 public class HandGame {
-    /** 引き分けになる手数 (選手権ルール第27条第3項) */
-    static final int MAX_MOVES = 320;
-
     /** 終局の理由 */
     public enum End {
         /** 投了 */ RESIGN,
@@ -131,7 +129,7 @@ public class HandGame {
             setLast(tables.get(tables.size() - 2), start.moves().getLast());
         }
         checkRepetition();
-        for (String line : header(config.total())) {
+        for (String line : header(config.total(), start.maxMoves())) {
             record.summary(line);
         }
         start.position().forEach(record::position);
@@ -148,15 +146,16 @@ public class HandGame {
 
     /** Game_Summary のうち、局面より前の行
      * @param total 持ち時間 (秒)
+     * @param maxMoves 最大手数
      * @return 行
      */
-    private List<String> header(long total) {
+    private List<String> header(long total, int maxMoves) {
         return List.of(
                 "Game_ID:" + id,
                 "Name+:" + config.names()[0],
                 "Name-:" + config.names()[1],
                 "Your_Turn:" + ((config.aiSide() == 0) ? "+" : "-"),
-                "Max_Moves:" + MAX_MOVES,
+                MaxMoves.KEY + maxMoves,
                 "Time_Unit:1sec",
                 "Total_Time:" + total,
                 "Byoyomi:0",
@@ -174,7 +173,9 @@ public class HandGame {
         final long before = start.count(ai)
                 - start.moves().stream().filter(m -> m.startsWith((ai == 0) ? "+" : "-")).count();
         final List<String> lines = new ArrayList<>(List.of("BEGIN Game_Summary"));
-        lines.addAll(header(config.total() + (config.increment() * before) - start.adjust()[ai]));
+        // AI は、受け取った指し手だけを数える。開始局面の前に指されていた手の分は、最大手数から引いて渡す
+        lines.addAll(header(config.total() + (config.increment() * before) - start.adjust()[ai],
+                Math.max(1, start.maxMoves() - start.before())));
         lines.add("BEGIN Position");
         lines.addAll(start.position());
         lines.addAll(start.moves());
@@ -297,7 +298,7 @@ public class HandGame {
         setLast(old, line);
         checkRepetition();
         final List<String> out = new ArrayList<>(List.of(line));
-        if ((MAX_MOVES <= ply()) && !HandMoves.legal(table()).isEmpty()) {
+        if ((config.start().maxMoves() <= ply()) && !HandMoves.legal(table()).isEmpty()) {
             out.addAll(finish(End.MAX_MOVES, -1, null));
         }
         return out;

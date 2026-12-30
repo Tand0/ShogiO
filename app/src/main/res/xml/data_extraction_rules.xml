@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?><!--
    Android 12 (API 31) 以降のバックアップのルール。
    See https://developer.android.com/about/versions/12/backup-restore#xml-changes
+   定跡のデータベースは、アプリの中の zip から作り直せるので、どちらにも入れない
+   (約 27 MB あり、クラウドへのバックアップの上限 25 MB を超えて、棋譜や設定も保存されなくなるおそれがある)
 -->
 <data-extraction-rules>
     <!-- Google アカウントへのバックアップ: パスワード (AndSettingFragment.APP_SECRET) は入れない -->
     <cloud-backup>
         <exclude domain="sharedpref" path="app_secret.xml"/>
+        <exclude domain="database" path="."/>
     </cloud-backup>
     <!-- 機種変更のときの端末間の転送: パスワードは入れない -->
     <device-transfer>
         <exclude domain="sharedpref" path="app_secret.xml"/>
+        <exclude domain="database" path="."/>
     </device-transfer>
 </data-extraction-rules>

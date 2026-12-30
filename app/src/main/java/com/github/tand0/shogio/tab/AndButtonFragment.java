@@ -9,8 +9,11 @@ import android.widget.Button;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.Observer;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.github.tand0.shogio.MainActivity;
+import com.github.tand0.shogio.MainViewModel;
 import com.github.tand0.shogio.R;
 
 /** ボタン設定用フラグメント
@@ -54,6 +57,29 @@ public class AndButtonFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
         addButton(view);
         //
+        // モデルを読み込んでいる間と、対局中は押せないようにする
+        // (対局で使っているエンジンを、ボタンで同時に動かさないため)
+        final MainViewModel viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
+        final Observer<Boolean> observer = ignored -> enableButton(view,
+                Boolean.TRUE.equals(viewModel.getReady().getValue())
+                        && !Boolean.TRUE.equals(viewModel.getPlaying().getValue()));
+        viewModel.getReady().observe(getViewLifecycleOwner(), observer);
+        viewModel.getPlaying().observe(getViewLifecycleOwner(), observer);
+    }
+
+    /**
+     * View の中にある全てのボタンを、押せるようにするか、押せないようにする
+     * @param view 調べる View
+     * @param enabled 押せるようにするなら true
+     */
+    private static void enableButton(View view, boolean enabled) {
+        if (view instanceof Button) {
+            view.setEnabled(enabled);
+        } else if (view instanceof ViewGroup vg) {
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                enableButton(vg.getChildAt(i), enabled);
+            }
+        }
     }
 
     /**

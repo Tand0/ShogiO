@@ -46,7 +46,7 @@ public class AndSettingFragment extends Fragment {
 
     /**
      * パスワードなど、バックアップしない設定の保存先の名前 (context.getSharedPreferences() で使う)。
-     * res/xml/backup_rules.xml と data_extraction_rules.xml で、このファイル (app_secret.xml) をバックアップから外している
+     * res/xml/data_extraction_rules.xml で、このファイル (app_secret.xml) をバックアップから外している
      */
     public static final String APP_SECRET = "app_secret";
 
@@ -105,6 +105,15 @@ public class AndSettingFragment extends Fragment {
     /** 先後の view */
     private Spinner settingSpinner;
 
+    /** 将棋サーバの IP port の最小値 */
+    static final int PORT_MIN = 1;
+
+    /** 将棋サーバの IP port の最大値 */
+    static final int PORT_MAX = 65_534;
+
+    /** 将棋サーバの IP port のデフォルト */
+    static final int PORT_DEFAULT = 4081;
+
     /** LAN 内の機器と通信するための権限 (Android 17 = API 37 で追加された実行時の権限) */
     static final String PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
 
@@ -148,6 +157,9 @@ public class AndSettingFragment extends Fragment {
         viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
         //
         addButton(view);
+        // モデルを読み込み終わるまでは、接続できないようにする
+        viewModel.getReady().observe(getViewLifecycleOwner(),
+                ready -> view.findViewById(R.id.setting_connect).setEnabled(ready));
         settingIp = view.findViewById(R.id.setting_ip);
         settingPort = view.findViewById(R.id.setting_port);
         settingUser = view.findViewById(R.id.setting_user);
@@ -523,6 +535,23 @@ public class AndSettingFragment extends Fragment {
         connect();
     }
 
+    /** 入力された IP port を数にする
+     * @param text 入力された文字 (空なら PORT_DEFAULT)
+     * @return IP port (PORT_MIN ～ PORT_MAX でない場合や、数でない場合は -1)
+     */
+    static int parsePort(String text) {
+        final String value = text.trim();
+        if (value.isEmpty()) {
+            return PORT_DEFAULT;
+        }
+        try {
+            final int port = Integer.parseInt(value);
+            return ((PORT_MIN <= port) && (port <= PORT_MAX)) ? port : -1;
+        } catch (NumberFormatException e) {
+            return -1;  // int に入らない大きな数など
+        }
+    }
+
     /** 状態管理へ接続を要求する
      * 保存されている設定から接続用データを作って送る
      */
@@ -534,9 +563,16 @@ public class AndSettingFragment extends Fragment {
         final String defaultLogin = "tand0.shogio"; // ユーザー名とパスワードの既定値 (アプリ名)
         String ip = this.settingIp.getText().toString();
         ip = ip.isEmpty() ? IP_DEFAULT : ip;
-        String portString = this.settingPort.getText().toString();
-        portString = portString.isEmpty() ? "4081" : portString;
-        int port = Integer.parseInt(portString);
+        final int port = parsePort(this.settingPort.getText().toString());
+        if (port < 0) {
+            // 使えない番号のまま接続すると失敗するので、入力欄に知らせて接続しない
+            final String error = getString(R.string.setting_port_error, PORT_MIN, PORT_MAX);
+            this.settingPort.setError(error);
+            this.settingPort.requestFocus();
+            viewModel.appendLog(error);
+            return;
+        }
+        this.settingPort.setError(null);
         String user = this.settingUser.getText().toString();
         user = user.isEmpty() ? defaultLogin : user;
         String pass = this.settingPass.getText().toString();

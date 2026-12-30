@@ -374,7 +374,9 @@ public class EngineExplorerPuctTest {
             e.ponder(new EnginePonder(one(root), 2));
             // 対局でない要求は、上限を 1 にすると新しく展開しないので、残っているのは先読みした木だけ
             e.maxTableFactory(1);
-            EngineTestUtil.think(e, EngineTestUtil.request(reply.table, 3, false));
+            // 対局と同じように、先読みのときの局面の続きを渡す
+            EngineTestUtil.think(e, new EngineRequest(x -> { }, 3,
+                    List.of(new AbstractTable(root), reply), false, 0));
             max = Math.max(max, e.getFactorySize());
         }
         assertTrue("先読みした木が残っていない: " + max, 500 < max);

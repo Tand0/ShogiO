@@ -3,13 +3,20 @@ package com.github.tand0.shogio.engin;
 import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.AllBitboard;
 import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TensoInterface;
+import com.github.tand0.shogio.util.MoveLabel;
+import com.github.tand0.shogio.util.PolicyTenso;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -30,6 +37,20 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
 
     /** 事前確率の温度 (小さいほど、静的評価値の良い手に集中する) */
     static final double PRIOR_TEMPERATURE = 0.05;
+
+    /** Policy を有望さに混ぜる強さ (0 なら使わない) */
+    static final double POLICY_RATE = Double.parseDouble(System.getProperty("shogio.policy.rate", "0.75"));
+
+    /** Policy を混ぜるときの、事前確率の温度 */
+    static final double POLICY_TEMPERATURE =
+            Double.parseDouble(System.getProperty("shogio.policy.temperature", "0.15"));
+
+    /** Policy の値の下限 (対数)。Policy がほとんど 0 の手も、読んだ値が良ければ読めるようにする */
+    static final double POLICY_MIN_LOG = -8;
+
+    /** Policy の順で何番目までの手を読む候補にするか (駒を取る手と王手は、順番に関係なく残す)。
+     * floodgate の棋譜では、指された手の約 95% が 20 番目までに入る */
+    static final int POLICY_MOVES = Integer.getInteger("shogio.policy.moves", 20);
 
     /** 1 回にまとめて展開する局面の数 */
     static final int LEAVES = 8;
@@ -68,10 +89,14 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         float prior;
         /** 今の有望さ (読んだ値から作り直した事前確率。select() のたびに付け直す) */
         double weight;
+        /** Policy から求めた、有望さへの足し分 (対数。Policy が無ければ 0) */
+        double policyBias;
         /** 往復の罰点 (ルートの手だけ) */
         float penalty;
         /** 子の節 (まだ展開していなければ null) */
         Node[] children;
+        /** 子の有望さを付けるときの温度 (Policy を混ぜる節では変える) */
+        double temperature = PRIOR_TEMPERATURE;
         /** 合法手を全部 children に入れたなら true (幅で切り捨てた手が無い) */
         boolean full;
         /** 今のまとまりで展開を待っているなら true */
@@ -84,6 +109,8 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         double valueSum;
         /** 最善の応手の値を混ぜた値 (混ぜられる応手がまだ無ければ NaN) */
         float blended = Float.NaN;
+        /** 千日手で引き分けになる局面なら true (ここで終わるので、展開しない) */
+        boolean draw;
         /** 決まった勝ち負け (1: 先手の勝ち、-1: 後手の勝ち、0: 決まっていない) */
         int proof;
 
@@ -153,6 +180,18 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
 
     /** 探索木のルート (前の手番や先読みで読んだ分を使い回すために残す) */
     private Node tree = null;
+
+    /** 対局の始めから今までの局面 (千日手の判定に使う。最後が探索木のルート) */
+    private List<Table> history = List.of();
+
+    /** 引き分け (千日手と最大手数) の値 (先手の勝率)。大会では引き分けは 0.5 勝なので 0.5 */
+    static final float DRAW_RATE = 0.5f;
+
+    /** 最大手数。達したら引き分け (無ければ MaxMoves.NONE) */
+    private int maxMoves = MaxMoves.NONE;
+
+    /** history の中に、それぞれの局面が出てきた回数 */
+    private final Map<Table, Integer> historyCount = new HashMap<>();
 
     /** 探索木の節の数 (GUI への表示のため、ほかのスレッドからも読む) */
     private final AtomicInteger nodes = new AtomicInteger();
@@ -225,7 +264,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      */
     @Override
     public void createNow(EngineRequest r) {
-        search(r, (0 < r.targetTime()) ? r.targetTime() : (System.currentTimeMillis() + NO_LIMIT_MS));
+        search(r, (0 < r.targetTime()) ? r.targetTime() : (EngineClock.now() + NO_LIMIT_MS));
     }
 
     /**
@@ -238,7 +277,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         if (p.addTableList().isEmpty()) {
             return;  // 読む局面が無い
         }
-        search(new EngineRequest(NOP_LISTENER, p.turn(), p.addTableList(), false, 0), 0);
+        search(new EngineRequest(NOP_LISTENER, p.turn(), p.addTableList(), false, 0, 0, p.maxMoves()), 0);
     }
 
     /**
@@ -262,6 +301,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         this.targetTime((0 < limit) ? searchTarget(limit) : 0);
         bestMove = null;
         //
+        setHistory(Repetition.tables(r.addTableList()), r.maxMoves());
         final Node root = prepareRoot(now, pastMyTables(r.addTableList()));
         if (root.children.length == 0) {
             return;  // 指す手が無い (詰み)、または、もう勝っている
@@ -296,6 +336,24 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** 途中まで書き換えた探索木は使えないので、捨てる。メモリが足りなくなったなら、上限も減らす */
+    @Override
+    protected void onFailure(Throwable e) {
+        tree = null;
+        nodes.set(0);
+        if (e instanceof OutOfMemoryError) {
+            evalCache.clear();
+            mateProver.clear();
+            reduceMemory();
+        }
+    }
+
+    /** エンジンのスレッドが終わるときに、詰み確認係のスレッドも止める */
+    @Override
+    protected void onQuit() {
+        mateProver.stop();
     }
 
     /**
@@ -355,17 +413,17 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 this.targetTime(searchTarget(realTarget));
                 notifyExtend(r, lastEval);
             }
-            final long start = System.currentTimeMillis();
+            final long start = EngineClock.now();
             final int size = batchSize(this.targetTime() - start, cost);
             simulate(root, size);
-            cost = (System.currentTimeMillis() - start) * LEAVES / size;
+            cost = (EngineClock.now() - start) * LEAVES / size;
         }
         //
         // 選んだ手を指すと相手に詰みがあるなら、詰まされない手に替える
         if ((0 < realTarget) && this.queueIsEmpty() && (best.proof == 0)) {
             // 読みの時間が短くても、延長してよい時刻までなら MATE_CHECK_MIN_MS は確かめる
             this.targetTime(isMatch
-                    ? mateCheckTarget(realTarget, r.extendedTargetTime(), System.currentTimeMillis()) : realTarget);
+                    ? mateCheckTarget(realTarget, r.extendedTargetTime(), EngineClock.now()) : realTarget);
             avoidMated(r, root, displayList);
         }
         //
@@ -464,6 +522,57 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         EngineExplorerMinMax.changeDisplayList(displayList, target);
     }
 
+    /** 対局の始めから今までの局面を覚える。
+     * 前の対局の続きでなければ、千日手の回数や最大手数が変わるので、前の木は使わない
+     * @param next 対局の始めから今までの局面
+     * @param nextMaxMoves 最大手数
+     */
+    private void setHistory(List<Table> next, int nextMaxMoves) {
+        // もう最大手数を過ぎている対局は、最大手数が無いものとする (全部の手が引き分けに見えてしまうため)
+        final int newMaxMoves = (next.size() - 1 < nextMaxMoves) ? nextMaxMoves : MaxMoves.NONE;
+        if ((newMaxMoves != maxMoves) || (next.size() < history.size()) || !next.subList(0, history.size()).equals(history)) {
+            tree = null;
+        }
+        maxMoves = newMaxMoves;
+        history = next;
+        historyCount.clear();
+        for (Table table : next) {
+            historyCount.merge(table, 1, Integer::sum);
+        }
+    }
+
+    /** 次の手で最大手数に達するか
+     * @param path ルートから、指す前の節まで
+     * @return true: 達する
+     */
+    private boolean isLastMove(List<Node> path) {
+        // 指した後の手数 = 今の手数 (history.size() - 1) + ルートからの手数 (path.size())
+        return (maxMoves != MaxMoves.NONE) && (maxMoves <= history.size() - 1 + path.size());
+    }
+
+    /** 指した後の局面で千日手になるかを調べる
+     * @param path ルートから、指す前の節まで
+     * @param next 指した後の局面
+     * @return 判定の結果
+     */
+    private Repetition.Result repetition(List<Node> path, Table next) {
+        int count = 1 + historyCount.getOrDefault(next, 0);
+        for (int i = 1; i < path.size(); i++) {  // ルートは history に入っている
+            if (path.get(i).table.equals(next)) {
+                count++;
+            }
+        }
+        if (count < Repetition.LIMIT) {
+            return Repetition.Result.NONE;  // ほとんどの手はここで終わる
+        }
+        final List<Table> line = new ArrayList<>(history);
+        for (Node x : path.subList(1, path.size())) {
+            line.add(x.table);
+        }
+        line.add(next);
+        return Repetition.judge(line);
+    }
+
     /**
      * 今の局面をルートにする。前の木に今の局面があれば、そこから下を使い回す
      * @param now 今の局面
@@ -484,7 +593,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         tree = root;
         nodes.set(count(root));
         if (root.children == null) {
-            expand(List.of(root));
+            expand(List.of(List.of(root)));
         }
         for (Node x : root.children) {
             x.penalty = isReturnMove(now, x.table, past, now.getSide()) ? UNDO_PENALTY : 0f;
@@ -535,6 +644,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @return 読みを続けられるなら true (ルートの子だけで上限に達する場合などは false)
      */
     private boolean shrink(Node root) {
+        trimEvalCache();  // メモリが足りずに上限を減らしたときは、推論の結果も減らす
         for (int min = 2; (min <= root.visits) && (maxTableFactory() / 2 < nodes.get()); min *= 2) {
             trim(root, min);
             nodes.set(count(root));
@@ -564,7 +674,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param size 選ぶ数の上限
      */
     private void simulate(Node root, int size) {
-        final List<Node> leaves = new ArrayList<>(size);
+        final List<List<Node>> leaves = new ArrayList<>(size);  // 展開する末端までの節
         final List<List<Node>> paths = new ArrayList<>(size);
         for (int i = 0; i < size; i++) {
             final List<Node> path = new ArrayList<>();
@@ -587,9 +697,9 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 y.virtualLoss++;
             }
             paths.add(path);
-            if (x.proof == 0) {
+            if ((x.proof == 0) && !x.draw) {
                 x.pending = true;
-                leaves.add(x);
+                leaves.add(path);
             }
         }
         if (!leaves.isEmpty()) {
@@ -616,7 +726,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param x 節
      */
     private void applyMate(Node x) {
-        if ((x.proof == 0) && useMateProver && mateProver.isMate(x.table)) {
+        if ((x.proof == 0) && !x.draw && useMateProver && mateProver.isMate(x.table)) {
             x.proof = x.win();
         }
     }
@@ -665,23 +775,33 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      */
     private static void updateWeights(Node x) {
         final int win = x.win();
-        double top = 0;
+        double top = Double.NEGATIVE_INFINITY;
         for (Node y : x.children) {
             if (y.proof == 0) {
-                top = Math.max(top, (win == 1) ? y.mean() : (1 - y.mean()));
+                top = Math.max(top, score(y, y.mean(), win, x.temperature));
             }
         }
         double sum = 0;
         for (Node y : x.children) {
             if (y.proof == 0) {
-                final double mean = (win == 1) ? y.mean() : (1 - y.mean());
-                y.weight = Math.exp((mean - top) / PRIOR_TEMPERATURE);
+                y.weight = Math.exp(score(y, y.mean(), win, x.temperature) - top);
                 sum += y.weight;
             }
         }
         for (Node y : x.children) {
             y.weight = (y.proof == 0) ? (y.weight / sum) : 0;  // 勝ち負けの決まった手は、select() が有望さを使わない
         }
+    }
+
+    /** 手の有望さ (対数)。値の良さに、Policy の足し分を加える
+     * @param y 子の節
+     * @param value 子の値 (先手の勝率)
+     * @param win 親の手番側から見た勝ちの印
+     * @param temperature 温度
+     * @return 有望さ (対数)
+     */
+    private static double score(Node y, float value, int win, double temperature) {
+        return ((win == 1) ? value : (1 - value)) / temperature + y.policyBias;
     }
 
     /** 次に読む子を選ぶ (PUCT)
@@ -716,26 +836,32 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     }
 
     /** 末端をまとめて展開し、子の静的評価値をまとめて推論する
-     * @param leaves 展開する節
+     * @param leaves 展開する節 (それぞれ、ルートからその節まで)
      */
-    private void expand(List<Node> leaves) {
+    private void expand(List<List<Node>> leaves) {
         final List<List<Node>> all = new ArrayList<>(leaves.size());
         final List<Node> unknown = new ArrayList<>();
-        for (Node x : leaves) {
-            all.add(createChildren(x, unknown));
+        for (List<Node> path : leaves) {
+            all.add(createChildren(path, unknown));
         }
-        infer(unknown);
+        final int[] legal = all.stream().mapToInt(List::size).toArray();  // 絞る前の、合法手の数
+        if ((0 < POLICY_RATE) && (this.tensoInterface instanceof PolicyTenso p) && p.hasPolicy()) {
+            inferPolicy(p, leaves.stream().map(List::getLast).toList(), all, unknown);
+        } else {
+            infer(unknown);
+        }
         for (int i = 0; i < leaves.size(); i++) {
-            setChildren(leaves.get(i), all.get(i));
+            setChildren(leaves.get(i).getLast(), all.get(i), legal[i]);
         }
     }
 
     /** 子の節を作る。勝ち負けが決まっている節は、proof を決めて空のリストを返す
-     * @param x 展開する節
+     * @param path ルートから、展開する節まで
      * @param unknown まだ推論していない子の追加先
      * @return 子の節
      */
-    private List<Node> createChildren(Node x, List<Node> unknown) {
+    private List<Node> createChildren(List<Node> path, List<Node> unknown) {
+        final Node x = path.getLast();
         final List<AbstractTable> created = x.table.createChild();
         final List<Node> list = new ArrayList<>(created.size());
         if (created.isEmpty()) {
@@ -746,9 +872,25 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             x.proof = x.win();  // 相手玉を取れる、または入玉宣言で手番側の勝ち
             return list;
         }
+        final boolean lastMove = isLastMove(path);
         for (AbstractTable c : created) {
             final Node y = new Node(c.table, 0.5f);
-            if (isBadTable(c.table)) {
+            final Repetition.Result repetition = repetition(path, c.table);
+            if (repetition == Repetition.Result.DRAW) {
+                y.draw = true;
+                y.staticEval = DRAW_RATE;
+            } else if (repetition != Repetition.Result.NONE) {
+                y.proof = (repetition == Repetition.Result.SENTE_WIN) ? 1 : -1;  // 連続王手をした側の負け
+                y.staticEval = (y.proof == 1) ? 1f : 0f;
+            } else if (lastMove) {
+                if (c.table.createChild().isEmpty()) {
+                    y.proof = x.win();  // 最後の手で詰ませたら勝ち
+                    y.staticEval = (y.proof == 1) ? 1f : 0f;
+                } else {
+                    y.draw = true;  // 最大手数なので引き分け
+                    y.staticEval = DRAW_RATE;
+                }
+            } else if (isBadTable(c.table)) {
                 y.proof = -x.win();  // ダメな手は、指した側の負けとみなす
                 y.staticEval = (y.proof == 1) ? 1f : 0f;
             } else {
@@ -764,6 +906,102 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         return list;
     }
 
+    /** 展開する節の Policy と、子の静的評価値を推論し、子を Policy の上位の手に絞る。
+     * Policy を先に求める推論なら、絞った後の子だけの静的評価値を求める。どちらでも、残る子は同じ
+     * @param tenso Policy も求められる推論
+     * @param leaves 展開する節
+     * @param all 展開する節ごとの、子の節 (絞った手は取り除く)
+     * @param unknown まだ推論していない子
+     */
+    private void inferPolicy(PolicyTenso tenso, List<Node> leaves, List<List<Node>> all, List<Node> unknown) {
+        final List<Integer> index = new ArrayList<>(leaves.size());
+        final List<Table> parents = new ArrayList<>(leaves.size());
+        for (int i = 0; i < leaves.size(); i++) {
+            if (1 < all.get(i).size()) {  // 合法手が 1 つ以下なら、Policy は要らない
+                index.add(i);
+                parents.add(leaves.get(i).table);
+            }
+        }
+        if (parents.isEmpty() && unknown.isEmpty()) {
+            return;
+        }
+        final boolean first = tenso.isPolicyFirst() && !parents.isEmpty();
+        final List<Table> tables = new ArrayList<>(unknown.size());
+        if (!first) {
+            for (Node x : unknown) {
+                tables.add(x.table);
+            }
+        }
+        final List<PolicyTenso.Out> outs = tenso.runPolicyBatch(parents, tables);
+        final Set<Node> dropped = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int i = 0; i < parents.size(); i++) {
+            final float[] policy = outs.get(i).policy();
+            if (policy != null) {
+                setPolicy(leaves.get(index.get(i)), all.get(index.get(i)), policy);
+                dropped.addAll(dropByPolicy(leaves.get(index.get(i)), all.get(index.get(i))));
+            }
+        }
+        if (first) {
+            unknown.removeIf(dropped::contains);
+            infer(unknown);
+            return;
+        }
+        for (int i = 0; i < unknown.size(); i++) {
+            setStaticEval(unknown.get(i), outs.get(parents.size() + i).value());
+        }
+    }
+
+    /** 子を、Policy の順で POLICY_MOVES 番目までの手に絞る。
+     * 駒を取る手、王手、勝ち負けか引き分けが決まっている手は残す。王手されている局面と、Policy を付けられなかった節では絞らない
+     * @param x 展開する節 (setPolicy() を済ませたもの)
+     * @param list 子の節 (絞った手を取り除き、Policy の順に並べ替える)
+     * @return 取り除いた子
+     */
+    static List<Node> dropByPolicy(Node x, List<Node> list) {
+        if ((list.size() <= POLICY_MOVES) || (x.temperature != POLICY_TEMPERATURE) || isInCheck(x.table)) {
+            return List.of();
+        }
+        list.sort((a, b) -> Double.compare(b.policyBias, a.policyBias));
+        final List<Node> dropped = new ArrayList<>();
+        for (Node y : list.subList(POLICY_MOVES, list.size())) {
+            if ((y.proof == 0) && !y.draw && !isTactical(x.table, y.table)) {
+                dropped.add(y);
+            }
+        }
+        final Set<Node> set = Collections.newSetFromMap(new IdentityHashMap<>());
+        set.addAll(dropped);
+        list.removeIf(set::contains);
+        return dropped;
+    }
+
+    /** Policy を合法手だけの確率に直し、子の有望さの足し分にする
+     * @param x 展開する節
+     * @param list 子の節 (合法手の全部)
+     * @param policy MoveLabel の番号ごとの、確率にする前の値
+     */
+    static void setPolicy(Node x, List<Node> list, float[] policy) {
+        final MoveLabel label = new MoveLabel(x.table);
+        final double[] logit = new double[list.size()];
+        double max = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < logit.length; i++) {
+            final int at = label.toIndex(x.table.getNewTe(list.get(i).table));
+            logit[i] = (at < 0) ? Double.NEGATIVE_INFINITY : policy[at];
+            max = Math.max(max, logit[i]);
+        }
+        if (Double.isNaN(max) || Double.isInfinite(max)) {
+            return;  // 番号にできる手が無い、または異常な出力
+        }
+        double sum = 0;
+        for (double v : logit) {
+            sum += Math.exp(v - max);
+        }
+        final double base = max + Math.log(sum);
+        for (int i = 0; i < logit.length; i++) {
+            list.get(i).policyBias = POLICY_RATE * Math.max(POLICY_MIN_LOG, logit[i] - base);
+        }
+        x.temperature = POLICY_TEMPERATURE;
+    }
+
     /** 静的評価値をまとめて推論する。取れない (モデルが無い) 場合は 0.5 のままにする
      * @param list 推論する節
      */
@@ -777,15 +1015,21 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         }
         final Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
         for (int i = 0; i < results.length; i++) {
-            final Float result = results[i];
-            if ((result == null) || Float.isNaN(result)) {
-                continue;
-            }
-            final Node x = list.get(i);
-            x.staticEval = Math.clamp(result, 0f, 1f);
-            if (0 < maxEvalCache()) {
-                evalCache.put(x.table, x.staticEval);
-            }
+            setStaticEval(list.get(i), results[i]);
+        }
+    }
+
+    /** 推論した静的評価値を節に入れる (取れなかった場合は 0.5 のままにする)
+     * @param x 節
+     * @param result 先手勝率
+     */
+    private void setStaticEval(Node x, Float result) {
+        if ((result == null) || Float.isNaN(result)) {
+            return;
+        }
+        x.staticEval = Math.clamp(result, 0f, 1f);
+        if (0 < maxEvalCache()) {
+            evalCache.put(x.table, x.staticEval);
         }
     }
 
@@ -793,7 +1037,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param table 局面テーブル
      * @return true: 王手されている (玉が盤上に無い場合は false)
      */
-    private static boolean isInCheck(Table table) {
+    static boolean isInCheck(Table table) {
         final int side = table.getSide();
         final int ou = table.getMyOu(side);
         return (0 <= ou) && (ou < TableDefine.B_MAX * TableDefine.B_MAX)
@@ -804,10 +1048,13 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * 王手されている局面では、受けの手を全部残す (切り捨てると、全部の受けが負けでも詰みと言い切れない)
      * @param x 展開する節
      * @param list 子の節
+     * @param legal 合法手の数 (Policy で絞ったときは、list より多い)
      */
-    private void setChildren(Node x, List<Node> list) {
+    private void setChildren(Node x, List<Node> list, int legal) {
         final int win = x.win();
-        list.sort((a, b) -> win * Float.compare(b.staticEval, a.staticEval));  // 手番側に良い順
+        // 手番側に良い順 (Policy があれば、Policy も合わせた有望さの順)
+        list.sort((a, b) -> Double.compare(
+                score(b, b.staticEval, win, x.temperature), score(a, a.staticEval, win, x.temperature)));
         final List<Node> keep = new ArrayList<>(list.size());
         final boolean inCheck = isInCheck(x.table);
         int quiet = 0;
@@ -816,9 +1063,12 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 keep.add(y);
             }
         }
-        x.full = keep.size() == list.size();
+        x.full = keep.size() == legal;
         if (!keep.isEmpty()) {
-            final float top = keep.getFirst().staticEval;
+            float top = keep.getFirst().staticEval;
+            for (Node y : keep) {
+                top = (win == 1) ? Math.max(top, y.staticEval) : Math.min(top, y.staticEval);
+            }
             double sum = 0;
             for (Node y : keep) {
                 y.prior = (float) Math.exp(-Math.abs(top - y.staticEval) / PRIOR_TEMPERATURE);
@@ -839,6 +1089,9 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     private static double leafValue(Node x) {
         if (x.proof != 0) {
             return (x.proof == 1) ? 1 : 0;
+        }
+        if (x.draw) {
+            return DRAW_RATE;
         }
         double expected = 0;
         for (Node y : x.children) {

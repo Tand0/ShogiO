@@ -4,29 +4,30 @@ import com.github.tand0.shogio.util.MinMaxEvalTable;
 import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.TensoInterface;
 import com.github.tand0.shogio.util.MainDatabase;
+import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.EndTable;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
-import java.nio.channels.CancelledKeyException;
-import java.nio.channels.Pipe;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -44,11 +45,11 @@ public class StatusManager implements SendListener, Runnable {
     /** 時間制限が無い対局で 1 手に使う時間 (秒) */
     static final long SLEEP_NO_LIMIT_TIME = 10;
 
-    /** 1 局で自分が指す手の数の見込み。残りの持ち時間を (この数 - 指した手の数) 手で配分する */
-    static final long EXPECTED_MY_MOVES = 45;
-
     /** 配分する手数の下限。長い対局になっても、残りの持ち時間をこの手数より速くは使わない */
     static final long MIN_MOVES_LEFT = 15;
+
+    /** 最大手数が近いときの、配分する手数の下限。残りを一度に使い切らないようにする */
+    static final long LAST_MOVES_LEFT = 5;
 
     /** この手数 (自分の手の数) までは、持ち時間の配分を FOCUS_PERCENT に増やす。
      * 定跡の手には時間を使わないので、定跡を抜けた直後の、勝負が決まりやすい所で長く考える */
@@ -68,10 +69,6 @@ public class StatusManager implements SendListener, Runnable {
     /** 評価が大きく動いた手で、配分した持ち時間の何倍まで追加して考えてよいか */
     static final long EXTEND_RATE = 2;
 
-    /** 1 局で自分が指す手の数の上限 (将棋サーバの Max_Moves 256 手の半分)。
-     * 切れ負けの対局では、ここまで SLEEP_MIN_TIME 秒ずつ指せる時間を割ってまで延長しない */
-    static final long MAX_MY_MOVES = 128;
-
     /** データベース */
     private MainDatabase database;
 
@@ -83,6 +80,12 @@ public class StatusManager implements SendListener, Runnable {
      * 上限があると、1 回にたくさんの行を受信したときに積む側が待ち続けて止まるので、上限を付けない
      */
     private final BlockingQueue<Object> queue = new LinkedBlockingQueue<>();
+
+    /** 対局の棋譜 (アプリの中のフォルダ) を読み書きするスレッド */
+    private final FileWorker kifuWorker = new FileWorker("kifu_file");
+
+    /** 利用者が選んだファイルを読み書きするスレッド */
+    private final FileWorker documentWorker = new FileWorker("document_file");
 
     /** GUI への通知先 */
     private SendListener forGUI = null;
@@ -99,8 +102,15 @@ public class StatusManager implements SendListener, Runnable {
     /** true: 今の対局は投了 (#RESIGN) で終わった。投了した側が負け (createTopOpBad() で使う) */
     private boolean resigned;
 
-    /** 最高にダメな手のリスト */
-    private final Set<AbstractTable> topObBadAddTableSet = new HashSet<>();
+    /** 最高にダメな手のリスト (このスレッドが追加し、エンジンのスレッドが読むので、同時に使えるものにする) */
+    private final Set<AbstractTable> topObBadAddTableSet = ConcurrentHashMap.newKeySet();
+
+    /** true: 対局が終わり、エンジンが止まりきるのを待っている (エンジンのスレッドからも読む) */
+    private volatile boolean waitingIdle;
+
+    /** エンジンが止まったことを知らせる合図 */
+    private record EngineIdle() {
+    }
 
     /** エンジンの情報 (スレッドで動かして対局に使うエンジン) */
     private final List<EngineStatus> engineStatusList = new ArrayList<>();
@@ -117,7 +127,8 @@ public class StatusManager implements SendListener, Runnable {
     /** MinMax (αβ 法) の探索エンジン (対局では使わず、GUI からの表示要求だけに使う) */
     private EngineExplorerMinMax explorerMinMax;
 
-    /** エンジンのターン */
+    /** 手を考えさせている手番 (手数)。手を送った後や、考えさせていないときは -1。
+     * 同じ手番で 2 回送らないように、invokeEngine() で確かめる */
     private int engineTurn = -1;
 
     /** 自分のターン 先手:0 後手: 1 */
@@ -147,6 +158,9 @@ public class StatusManager implements SendListener, Runnable {
     /** 時間の単位 (ミリ秒)。Game_Summary の Time_Unit で決まる */
     private long timeUnitMs = 1000L;
 
+    /** 最大手数。Game_Summary の Max_Moves で決まる (届かなければ MaxMoves.DEFAULT) */
+    private int maxMoves = MaxMoves.DEFAULT;
+
     /** Game_Summary の BEGIN Position ～ END Position を読んでいる途中なら true */
     private boolean inPosition = false;
 
@@ -167,11 +181,31 @@ public class StatusManager implements SendListener, Runnable {
     /** 次に空の行を送る時刻 (ミリ秒)。0 なら送らない (対局を待っているときだけ 0 以外になる) */
     private long keepAliveTime;
 
+    /** 対局中に、GUI のボタンからエンジンを動かそうとしたときに GUI に送る文字列 */
+    public static final String MANUAL_ENGINE_NG = "manual engine is not available during the game";
+
     /** 棋譜の保存を頼まれたが、まだ対局していないときに GUI に送る文字列 */
     public static final String NO_GAME_RECORD = "no game record";
 
     /** 接続を閉じる前に、送り残したメッセージを送るのを待つ時間 (ミリ秒) */
     static final long FLUSH_TIMEOUT_MS = 1_000L;
+
+    /** 再接続を待つ時間 (ミリ秒)。1 回目はすぐに、断られるたびに次の値まで待つ (最後の値を繰り返す)。
+     * サーバが止まっている間に、何度もつなぎに行かないようにするため */
+    static final long[] RECONNECT_WAIT_MS = {0L, 5_000L, 10_000L, 20_000L};
+
+    /** 再接続を待つ時間 (ミリ秒)。テストでは短くする */
+    private long[] reconnectWaitMs = RECONNECT_WAIT_MS;
+
+    /** 次に再接続する時刻 (ミリ秒)。0 なら再接続しない */
+    private long reconnectTime;
+
+    /** 続けて再接続した回数 (対局が始まったら 0 に戻す) */
+    private int reconnectCount;
+
+    /** 今の接続の要求で、1 度でもログインできたか。
+     * 宛先の打ち間違いなどで、つながらない所へ何度もつなぎに行かないように、できたときだけ再接続する */
+    private boolean loggedIn;
 
     /** 接続用データ */
     private MessageConnectRequest connectData;
@@ -202,11 +236,8 @@ public class StatusManager implements SendListener, Runnable {
         return this.explorerMinMax;
     }
 
-    /** セレクターの作成 */
-    public final Selector selector;
-
-    /** パイプの作成 */
-    public final Pipe pipe;
+    /** 通信とキューを待つためのセレクター (作れなかった場合は null) */
+    final Selector selector;
 
     /** 1 手に使う時間 (秒) を決める
      * 残りの持ち時間を、この先に指す手の数の見込みで配分する (computeSleepTime() を参照)
@@ -216,7 +247,7 @@ public class StatusManager implements SendListener, Runnable {
      */
     public long getSleepTime() throws InterruptedException {
         final long time = computeSleepTime(totalTime, incrementTime, byoyomiTime, delayTime,
-                sumTime, myMoveCount, timeUnitMs);
+                sumTime, myMoveCount, timeUnitMs, maxMoves);
         forGUI.send("st=" + time + " s=" + this.sumTime
                 + " tt=" + totalTime + " it=" + incrementTime + " bt=" + byoyomiTime);
         return time;
@@ -225,11 +256,10 @@ public class StatusManager implements SendListener, Runnable {
     /** 1 手に使う時間 (秒) を、持ち時間から計算する
      * <ul>
      * <li>持ち時間・加算時間・秒読みが全部無い (時間制限が無い) 場合は SLEEP_NO_LIMIT_TIME 秒</li>
-     * <li>残りの持ち時間を、この先に指す手の数の見込み (EXPECTED_MY_MOVES - 指した手の数。
-     *     ただし MIN_MOVES_LEFT 以上) で割り、この手で使える加算時間と秒読みを足す。
+     * <li>残りの持ち時間を、この先に指す手の数の見込み (computeMovesLeft() を参照) で割り、この手で使える加算時間と秒読みを足す。
      *     切れ負け (加算時間も秒読みも無い) の場合は、SUDDEN_DEATH_RESERVE 秒を配分に使わずに残す</li>
      * <li>自分の FOCUS_MOVES 手目までは、持ち時間の配分を FOCUS_PERCENT % に増やす。
-     *     切れ負けでは、MAX_MY_MOVES 手まで SLEEP_MIN_TIME 秒ずつ指せる時間を残せる分まで</li>
+     *     切れ負けでは、最大手数まで SLEEP_MIN_TIME 秒ずつ指せる時間を残せる分まで</li>
      * <li>SLEEP_MIN_TIME 秒以上、SLEEP_MAX_TIME 秒以下にする</li>
      * <li>使える時間 (残りの持ち時間 + 秒読み + 遅延時間) から SLEEP_SAFETY_TIME 秒を残す
      *     (下限より優先する。ただし 1 秒より短くはしない)</li>
@@ -247,10 +277,11 @@ public class StatusManager implements SendListener, Runnable {
      * @param sumTime 自分が使った時間 (Time_Unit 単位)
      * @param myMoveCount 自分が指した手の数
      * @param timeUnitMs Time_Unit (ミリ秒)
+     * @param maxMoves 最大手数
      * @return 1 手に使う時間 (秒)
      */
     static long computeSleepTime(long totalTime, long incrementTime, long byoyomiTime, long delayTime,
-                                 long sumTime, int myMoveCount, long timeUnitMs) {
+                                 long sumTime, int myMoveCount, long timeUnitMs, int maxMoves) {
         if ((totalTime == 0) && (incrementTime == 0) && (byoyomiTime == 0)) {
             return SLEEP_NO_LIMIT_TIME;
         }
@@ -265,7 +296,7 @@ public class StatusManager implements SendListener, Runnable {
         // (加算時間は指した後に足されるので、この手でも同じだけ使って良い)
         // 切れ負けの対局では、SUDDEN_DEATH_RESERVE 秒を配分に使わずに残しておく
         final long reserve = ((increment == 0) && (byoyomi == 0)) ? SUDDEN_DEATH_RESERVE : 0;
-        final long share = computeShare(mainRemain, reserve, myMoveCount);
+        final long share = computeShare(mainRemain, reserve, myMoveCount, maxMoves);
         long time = share + Math.min(increment, mainRemain) + byoyomi;
         time = Math.clamp(time, SLEEP_MIN_TIME, SLEEP_MAX_TIME);
         //
@@ -306,33 +337,50 @@ public class StatusManager implements SendListener, Runnable {
      * 加算時間と秒読みは含めない。
      * <p>
      * 自分の FOCUS_MOVES 手目までは FOCUS_PERCENT % に増やす。ただし切れ負けで増やすのは、
-     * MAX_MY_MOVES 手まで SLEEP_MIN_TIME 秒ずつ指せる時間を残せる分まで。
+     * 最大手数まで SLEEP_MIN_TIME 秒ずつ指せる時間を残せる分まで。
      * 増やした結果がふつうの配分より短くなる場合は、ふつうの配分を使う
      * (Math.clamp() にすると、下限が上限を超えたときに例外になるので使わない)
      *
      * @param mainRemain 残りの持ち時間 (秒)
      * @param reserve 配分に使わずに残す時間 (秒。切れ負けでなければ 0)
      * @param myMoveCount 自分が指した手の数
+     * @param maxMoves 最大手数
      * @return この手に配分する時間 (秒)
      */
-    static long computeShare(long mainRemain, long reserve, int myMoveCount) {
-        final long movesLeft = Math.max(MIN_MOVES_LEFT, EXPECTED_MY_MOVES - myMoveCount);
+    static long computeShare(long mainRemain, long reserve, int myMoveCount, int maxMoves) {
+        final long movesLeft = computeMovesLeft(myMoveCount, maxMoves);
         final long usable = Math.max(0, mainRemain - reserve);
         final long share = usable / movesLeft;
         if (myMoveCount >= FOCUS_MOVES) {
             return share;
         }
-        final long keep = (0 < reserve) ? (SLEEP_MIN_TIME * (MAX_MY_MOVES - myMoveCount)) : 0;
+        final long keep = (0 < reserve) ? (SLEEP_MIN_TIME * Math.max(0, MaxMoves.myMoves(maxMoves) - myMoveCount)) : 0;
         final long focusShare = usable * FOCUS_PERCENT / (100 * movesLeft);
         final long focusLimit = mainRemain - keep;
         final long focus = Math.min(focusShare, focusLimit);
         return Math.max(share, focus);
     }
 
+    /** 残りの持ち時間を配分する手数 (この先に自分が指す手の数の見込み) を計算する。
+     * 見込みを過ぎて長くなった対局では MIN_MOVES_LEFT 手。
+     * 最大手数が近ければ、そこまでの手数に減らす (LAST_MOVES_LEFT 手より少なくはしない)
+     * @param myMoveCount 自分が指した手の数
+     * @param maxMoves 最大手数
+     * @return 配分する手数
+     */
+    static long computeMovesLeft(int myMoveCount, int maxMoves) {
+        final long left = Math.max(MIN_MOVES_LEFT, MaxMoves.expectedMyMoves(maxMoves) - myMoveCount);
+        final long last = MaxMoves.myMoves(maxMoves) - myMoveCount;
+        if (last <= 0) {
+            return left;  // 最大手数を過ぎても続いているので、最大手数は当てにならない
+        }
+        return Math.clamp(last, LAST_MOVES_LEFT, left);  // left は MIN_MOVES_LEFT 以上なので、下限より小さくならない
+    }
+
     /** 評価が大きく動いた手で、computeSleepTime() に追加して使ってよい時間 (秒) を計算する。
      * 残りの持ち時間の配分 (加算時間と秒読みは含めない) の EXTEND_RATE 倍まで。
      * 合計が SLEEP_MAX_TIME 秒を超えないようにし、取っておく時間 (切れ負けの SUDDEN_DEATH_RESERVE 秒と
-     * SLEEP_SAFETY_TIME 秒) には手を付けない。切れ負けでは、対局が長引いても MAX_MY_MOVES 手まで
+     * SLEEP_SAFETY_TIME 秒) には手を付けない。切れ負けでは、対局が長引いても最大手数まで
      * SLEEP_MIN_TIME 秒ずつ指せる時間も残す。時間制限が無い対局では延長しない
      *
      * @param totalTime 持ち時間 (Time_Unit 単位)
@@ -342,10 +390,12 @@ public class StatusManager implements SendListener, Runnable {
      * @param myMoveCount 自分が指した手の数
      * @param timeUnitMs Time_Unit (ミリ秒)
      * @param sleepTime computeSleepTime() で決めた時間 (秒)
+     * @param maxMoves 最大手数
      * @return 追加して使ってよい時間 (秒)。延長できないときは 0
      */
     static long computeExtraTime(long totalTime, long incrementTime, long byoyomiTime,
-                                 long sumTime, int myMoveCount, long timeUnitMs, long sleepTime) {
+                                 long sumTime, int myMoveCount, long timeUnitMs, long sleepTime,
+                                 int maxMoves) {
         if ((totalTime == 0) && (incrementTime == 0) && (byoyomiTime == 0)) {
             return 0;
         }
@@ -354,36 +404,28 @@ public class StatusManager implements SendListener, Runnable {
         final boolean suddenDeath = (incrementTime == 0) && (byoyomiTime == 0);
         final long reserve = suddenDeath ? SUDDEN_DEATH_RESERVE : 0;
         final long usable = Math.max(0, mainRemain - reserve);
-        final long movesLeft = Math.max(MIN_MOVES_LEFT, EXPECTED_MY_MOVES - myMoveCount);
+        final long movesLeft = computeMovesLeft(myMoveCount, maxMoves);
         long extra = usable / movesLeft * EXTEND_RATE;
         extra = Math.min(extra, SLEEP_MAX_TIME - sleepTime);
         extra = Math.min(extra, usable - sleepTime - SLEEP_SAFETY_TIME);
         if (suddenDeath) {
-            final long keep = SLEEP_MIN_TIME * Math.max(0, MAX_MY_MOVES - myMoveCount);
+            final long keep = SLEEP_MIN_TIME * Math.max(0, MaxMoves.myMoves(maxMoves) - myMoveCount);
             extra = Math.min(extra, mainRemain - sleepTime - keep);
         }
         return Math.max(extra, 0);
     }
 
     /** コンストラクタ
-     * セレクターとパイプを作成する (作成に失敗した場合は null になる)
+     * セレクターを作成する (作成に失敗した場合は null になる)
      */
     public StatusManager() {
         Selector selector1;
-        Pipe pipe1;
         try {
             selector1 = Selector.open();
-            pipe1 = Pipe.open();
-            pipe1.source().configureBlocking(false);
-            pipe1.source().register(selector1, SelectionKey.OP_READ);
         } catch (IOException e) {
             selector1 = null;
-            pipe1 = null;
         }
-        //
         this.selector = selector1;
-        this.pipe = pipe1;
-        //
     }
 
     /** 接続用データの設定
@@ -391,6 +433,14 @@ public class StatusManager implements SendListener, Runnable {
      */
     public void connectData(MessageConnectRequest connectData) {
         this.connectData = connectData;
+        if ((connectData == null) && (this.reconnectTime != 0)) {
+            this.reconnectTime = 0;  // 切断の要求が来たので、再接続もやめる
+            try {
+                forGUI.send(new ConnectionResponse(false));  // 待っている間は画面を点けたままにしていた
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /** 指し手に評価値のコメントを常に付けるかを設定する。
@@ -463,6 +513,15 @@ public class StatusManager implements SendListener, Runnable {
      */
     public void addEngineStatusList(Engine engine, boolean decide) {
         this.engineStatusList.addLast(new EngineStatus(engine,decide));
+        engine.onIdle(() -> {
+            if (waitingIdle) {
+                try {
+                    send(new EngineIdle());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
         new Thread(engine, engine.getEngineId()).start();
     }
 
@@ -496,77 +555,17 @@ public class StatusManager implements SendListener, Runnable {
         this.explorerMinMax.maxEvalCache(0);  // ボタンを押したときしか使わないので、推論の結果を残さない
         this.engineEtcList.add(this.explorerMinMax);
         //
-        while (true) {
+        while ((selector != null) && selector.isOpen()) {  // 作れなかったときは、待てないので終わる
             //
             try {
-                //
                 try {
-                    final long keepAliveWait = keepAlive();
-                    if (targetTime == 0) {
-                        selector.select(keepAliveWait);  // 0 なら待ち続ける
-                    } else {
-                        long sleep = targetTime - System.currentTimeMillis();
-                        if (sleep <= 0) {
-                            targetTime = 0; // timeout発生
-                            if (this.serverState == ST.CONNECT) {
-                                forGUI.send("Connect timeout");
-                                stopSocket(); // 接続失敗した
-                            } else {
-                                forGUI.send("queue timeout");
-                                invokeEngine(null, true);
-                            }
-                            continue;
-                        }
-                        long pollWait = 2000 < sleep ? 2000 : sleep;
-                        selector.select(pollWait);
-                        if ((this.serverState == ST.FIGHT) && queue.isEmpty()) {
-                            forGUI.send("t=" + (sleep / 1000)
-                                    + " s=" + this.sumTime
-                                    + " tt=" + this.totalTime
-                                    + " it=" + this.incrementTime
-                                    + " fs=" + this.explorer.getFactorySize());
-                        }
-                    }
-                    // select() は割り込まれても例外を投げずにすぐ戻るだけなので、ここで終了する
-                    // (終了しないと、割り込まれたまま空回りして、将棋サーバとの接続も残る)
-                    if (Thread.interrupted()) {
-                        throw new InterruptedException("interrupted");
-                    }
-                    Iterator<SelectionKey> it = selector.selectedKeys().iterator();
-                    while (it.hasNext()) {
-                        SelectionKey key = it.next();
-                        it.remove();
-                        if (key.channel() == pipe.source()) {
-                            // GUIからなどの指示
-                            ByteBuffer buf = ByteBuffer.allocate(64);
-                            pipe.source().read(buf);
-                            Object command;
-                            while ((command = queue.poll()) != null) {
-                                this.switchObject(command);
-                            }
-                        } else {
-                            // ネットワークからの指示
-                            // 切断の処理 (stopSocket()) でキーが取り消されると、そのあと isReadable() などが
-                            // CancelledKeyException を投げてこのスレッドが止まり、再接続できなくなる。
-                            // そのため、毎回キーが有効かを確かめてから調べる
-                            if (key.isValid() && key.isConnectable()) {
-                                socketConnectable(key);
-                            }
-                            if (key.isValid() && key.isReadable()) {
-                                socketReadable(key);
-                            }
-                            if (key.isValid() && key.isWritable()) {
-                                socketWritable(key);
-                            }
-                        }
-                    }
-                } catch (IOException | CancelledKeyException e) {
-                    // ここはネットワークが切断で普通にエラーでるので catch を入れる
-                    // (CancelledKeyException は実行時例外なので、捕まえないとこのスレッドが止まる)
+                    waitEvent();
+                } catch (IOException | RuntimeException e) {
+                    // 接続を断られた、切断されたなど。普通に起きるので、GUI に知らせて接続だけを閉じる。
+                    // 実行時例外 (名前を引けない宛先の UnresolvedAddressException、CancelledKeyException など) も
+                    // 捕まえないと、このスレッドが止まり、アプリを起動し直すまで接続できなくなる
                     forGUI.send(e);
-                    //
-                    // 終了を呼ぶが、break はしない
-                    stopSocket();
+                    connectionLost();
                 }
             } catch (InterruptedException e) {
                 // 割り込みが来た＝明らかに変なので終了する
@@ -580,6 +579,192 @@ public class StatusManager implements SendListener, Runnable {
         }
         // 無限待ち whileが終了したら
         stopSocket();  // 終了宣言
+        for (EngineStatus status : engineStatusList) {
+            status.engine.quit();  // 終わらせないと、エンジンのスレッドとメモリが残り続ける
+        }
+        kifuWorker.close();
+        documentWorker.close();
+        closeSelector();
+    }
+
+    /** GUI からの指示、将棋サーバとの通信、時間切れのどれかを 1 回待って、処理する
+     * @throws IOException 将棋サーバとの通信に失敗した場合
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void waitEvent() throws IOException, InterruptedException {
+        long wait = keepAlive();
+        if (reconnectTime != 0) {
+            final long rest = reconnectTime - EngineClock.now();
+            if (rest <= 0) {
+                reconnectTime = 0;
+                reconnect();
+                return;
+            }
+            wait = (wait == 0) ? rest : Math.min(wait, rest);
+        }
+        if (targetTime == 0) {
+            select(wait);  // 0 なら待ち続ける
+        } else {
+            long sleep = targetTime - EngineClock.now();
+            if (sleep <= 0) {
+                targetTime = 0; // timeout発生
+                if (this.serverState == ST.CONNECT) {
+                    forGUI.send("Connect timeout");
+                    connectionLost(); // 接続失敗した
+                } else {
+                    forGUI.send("queue timeout");
+                    invokeEngine(null, true);
+                }
+                return;
+            }
+            select(Math.min(2000, sleep));
+            if ((this.serverState == ST.FIGHT) && queue.isEmpty()) {
+                forGUI.send("t=" + (sleep / 1000)
+                        + " s=" + this.sumTime
+                        + " tt=" + this.totalTime
+                        + " it=" + this.incrementTime
+                        + " fs=" + this.explorer.getFactorySize());
+            }
+        }
+        // select() は割り込まれても例外を投げずにすぐ戻るだけなので、ここで終了する
+        // (終了しないと、割り込まれたまま空回りして、将棋サーバとの接続も残る)
+        if (Thread.interrupted()) {
+            throw new InterruptedException("interrupted");
+        }
+        //
+        // GUI などからの指示
+        Object command;
+        while ((command = queue.poll()) != null) {
+            invokeCommand(command);
+        }
+        //
+        // 将棋サーバとの通信
+        Iterator<SelectionKey> it = selector.selectedKeys().iterator();
+        while (it.hasNext()) {
+            SelectionKey key = it.next();
+            it.remove();
+            // 切断の処理 (stopSocket()) でキーが取り消されると、そのあと isReadable() などが
+            // CancelledKeyException を投げる。そのため、毎回キーが有効かを確かめてから調べる
+            if (key.isValid() && key.isConnectable()) {
+                socketConnectable(key);
+            }
+            if (key.isValid() && key.isReadable()) {
+                socketReadable(key);
+            }
+            if (key.isValid() && key.isWritable()) {
+                socketWritable(key);
+            }
+        }
+    }
+
+    /** 通信か、キューに積まれるのを待つ
+     * @param waitMs 待つ時間 (ミリ秒)。0 なら待ち続ける
+     * @throws IOException セレクターの失敗
+     */
+    private void select(long waitMs) throws IOException {
+        if (queue.isEmpty()) {
+            selector.select(waitMs);
+        } else {
+            selector.selectNow();  // 処理の途中で例外が起きて、キューに残っている
+        }
+    }
+
+    /** キューから取り出した指示を処理する。
+     * GUI からの指示の失敗では、対局中の接続を閉じない (将棋サーバからの行と、接続の要求の失敗だけ閉じる)
+     * @param command 指示
+     * @throws IOException 将棋サーバとの通信に失敗した場合
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void invokeCommand(Object command) throws IOException, InterruptedException {
+        try {
+            this.switchObject(command);
+        } catch (RuntimeException e) {
+            if ((command instanceof String) || (command instanceof MessageConnectRequest)) {
+                throw e;
+            }
+            forGUI.send(e);
+        }
+    }
+
+    /** 接続に失敗した、または切断されたときの処理。
+     * 対局中なら棋譜を送る終了処理をする。連続実行なら、間をあけて再接続する
+     */
+    private void connectionLost() {
+        if (this.socketChannel == null) {
+            return;  // 終了処理が済んでいる
+        }
+        if (this.serverState == ST.FIGHT) {
+            finallySocket();
+        } else {
+            stopSocket();
+            scheduleReconnect();
+        }
+    }
+
+    /** 連続実行なら、次に再接続する時刻を決める */
+    private void scheduleReconnect() {
+        final MessageConnectRequest nowData = this.connectData;  // 停止が呼ばれた場合は null
+        if ((nowData == null) || !nowData.loopingMode() || !this.loggedIn) {
+            return;
+        }
+        final long wait = reconnectWaitMs[Math.min(reconnectCount, reconnectWaitMs.length - 1)];
+        reconnectCount++;
+        reconnectTime = EngineClock.now() + wait;
+        try {
+            if (0 < wait) {
+                forGUI.send("reconnect after " + (wait / 1000) + " sec");
+            }
+            forGUI.send(new ConnectionResponse(true));  // 待っている間に、画面が消えないようにする
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 前と同じ宛先に、もう一度接続する
+     * @throws IOException 接続に失敗した場合
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void reconnect() throws IOException, InterruptedException {
+        final MessageConnectRequest nowData = this.connectData;
+        if (nowData != null) {
+            forGUI.send("reconnect invokeMessageConnect()");
+            connect(nowData);
+        }
+    }
+
+    /** 再接続を待つ時間の設定 (テスト用)
+     * @param waitMs 待つ時間 (ミリ秒)。1 回目、2 回目、…の順。最後の値を繰り返す
+     */
+    void reconnectWaitMs(long... waitMs) {
+        this.reconnectWaitMs = waitMs.clone();
+    }
+
+    /** wakeup() と closeSelector() を同時に動かさないためのロック。
+     * select() は待っている間、selector 自身のロックを持ち続けるので、selector を synchronized に使うと、
+     * 起こす側が止まってしまう */
+    private final Object selectorLock = new Object();
+
+    /** セレクターを起こす。閉じたセレクターを起こすと失敗することがあるので、closeSelector() と同時に動かさない */
+    private void wakeup() {
+        synchronized (selectorLock) {
+            if (selector.isOpen()) {
+                selector.wakeup();
+            }
+        }
+    }
+
+    /** セレクターを閉じる (このスレッドの終わりに呼ぶ。閉じた後は接続できない) */
+    private void closeSelector() {
+        if (selector == null) {
+            return;
+        }
+        synchronized (selectorLock) {
+            try {
+                selector.close();
+            } catch (IOException e) {
+                // EMPTY
+            }
+        }
     }
 
     /** 空の行を送る間隔の設定 (テスト用)
@@ -604,10 +789,10 @@ public class StatusManager implements SendListener, Runnable {
         if (keepAliveTime == 0) {
             return 0;
         }
-        if (keepAliveTime <= System.currentTimeMillis()) {
+        if (keepAliveTime <= EngineClock.now()) {
             sendSocket("\n");  // 次に送る時刻も、この中で決める
         }
-        return Math.max(1, keepAliveTime - System.currentTimeMillis());
+        return Math.max(1, keepAliveTime - EngineClock.now());
     }
 
     /** 実行するコマンドを選択する
@@ -630,9 +815,7 @@ public class StatusManager implements SendListener, Runnable {
                 } catch (IOException e) {
                     // ここは普通にエラーでるので catch を入れる
                     forGUI.send(e);
-                    //
-                    // 終了を呼ぶ
-                    stopSocket();
+                    connectionLost();
                 }
             }
             case MessageRequest request -> request.run(this);
@@ -648,8 +831,22 @@ public class StatusManager implements SendListener, Runnable {
                     invokeDisplay(res);
                 }
             }
-            case MessageManualRequest messageManualRequest ->
+            case MessageManualRequest messageManualRequest -> {
+                if ((this.serverState == ST.FIGHT) || enginesBusy()) {
+                    // 対局で使っているエンジンを同時に動かすと、読みが途中で止まり、その間は通信もできない
+                    forGUI.send(MANUAL_ENGINE_NG);
+                } else {
                     requestManualEngine(messageManualRequest);
+                }
+            }
+            case EngineIdle ignored -> notifyGameEnd();
+            case MessageLowMemory ignored -> {
+                final boolean changed = explorer.reduceMemory();
+                explorerMinMax.reduceMemory();
+                if (changed) {
+                    forGUI.send("memory low: max table=" + explorer.maxTableFactory());
+                }
+            }
             case SocketClosed closed ->
                 // 将棋サーバからの切断 (切断の前に受信した行は処理済み)
                     invokeSocketClosed(closed);
@@ -659,19 +856,21 @@ public class StatusManager implements SendListener, Runnable {
         }
     }
 
-    /** socket 叩き起こし用データ */
-    private final byte[] WAKEUP = {1};
-
     /**
      * このクラスの入口
-     * キューに貯めて、パイプ経由でセレクターを起こす
+     * キューに貯めて、セレクターを起こす
      * @param x 要求された処理内容
      * @throws InterruptedException 割り込まれた場合
      */
     @Override
     public void send(Object x) throws InterruptedException {
-        if ((this.selector == null) || (pipe == null)) {
-            this.forGUI.send("selector or pipe is null!");
+        if (x instanceof MessageFileRequest<?> request) {
+            // このスレッドの状態には関係しないので、キューを通さない (終わる間際に頼まれた保存も捨てない)
+            (request.document() ? documentWorker : kifuWorker).execute(() -> request.run(forGUI));
+            return;
+        }
+        if (this.selector == null) {
+            this.forGUI.send("selector is null!");
             return;
         }
         if (x == null) {
@@ -683,18 +882,16 @@ public class StatusManager implements SendListener, Runnable {
             return;
         }
         this.queue.put(x);
-        try {
-            pipe.sink().write(ByteBuffer.wrap(WAKEUP));
-        } catch (IOException e) {
-            this.forGUI.send("send message is null!");
-        }
+        wakeup();
     }
 
     /** GUIからのサーバ接続要求
      * 探索エンジンの設定を反映してから、将棋サーバへの接続を開始する
      * @param connectData 接続用データ
+     * @throws IOException 接続に失敗した場合
+     * @throws InterruptedException 割り込まれた場合
      */
-    protected void invokeMessageConnect(MessageConnectRequest connectData) {
+    protected void invokeMessageConnect(MessageConnectRequest connectData) throws IOException, InterruptedException {
         this.connectData = connectData; // データ配置
         for (EngineExplorerMinMax e : List.of(explorer, explorerMinMax)) {
             e.maxTableFactory(connectData.maxTableFactory());
@@ -702,45 +899,50 @@ public class StatusManager implements SendListener, Runnable {
             e.maxLevel(connectData.maxLevel());
             e.maxSon(connectData.minSon());
         }
-        if (this.selector == null) {
-            try {
-                this.forGUI.send("selector is null!");
-            } catch(InterruptedException e) {
-                // EMPTY
-            }
-            return; // selectorが死んでいるので以降を終了する
-        }
         if (this.socketChannel != null) {
-            try {
-                this.forGUI.send("socketChannel already connected!");
-            } catch(InterruptedException e) {
-                // EMPTY
-            }
+            this.forGUI.send("socketChannel already connected!");
             return; // 既に起動中なので無視する
         }
+        this.reconnectTime = 0;  // 再接続を待っているなら、やめて新しい要求でつなぐ
+        this.reconnectCount = 0;
+        this.loggedIn = false;
+        connect(connectData);
+    }
+
+    /** 将棋サーバへの接続を始める。失敗したときは、呼び出し元 (run()) が connectionLost() で閉じる
+     * @param connectData 接続用データ
+     * @throws IOException 接続に失敗した場合
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void connect(MessageConnectRequest connectData) throws IOException, InterruptedException {
+        this.forGUI.send(
+                "connect IP=" + connectData.ip() + " " + "port=" + connectData.port());
+        this.socketChannel = SocketChannel.open();
+        this.serverState = ST.CONNECT;
+        // 接続できるまでの待ち時間 (run() でタイムアウトを見る)
+        this.targetTime = EngineClock.now() + CONNECT_TIMEOUT_MS;
+        forGUI.send(new ConnectionResponse(true));
         //
-        // サーバーからのメッセージを受信するスレッドを起動
-        try {
-            this.forGUI.send(
-                    "connect IP=" + connectData.ip() + " " + "port=" + connectData.port());
-            this.socketChannel = SocketChannel.open();
-            this.socketChannel.configureBlocking(false);
-            SocketAddress socketAddress = new InetSocketAddress(
-                    connectData.ip(), connectData.port());
-            this.socketChannel.connect(socketAddress);
+        this.socketChannel.configureBlocking(false);
+        // 指し手のような短いメッセージを、前の送信の確認 (ACK) を待たずにすぐ送る (Nagle アルゴリズムを使わない)
+        this.socketChannel.setOption(StandardSocketOptions.TCP_NODELAY, true);
+        if (startConnect(this.socketChannel, new InetSocketAddress(connectData.ip(), connectData.port()))) {
+            // すぐに接続できた。このときは OP_CONNECT の通知が来ないので、ここでログインする
+            this.socketChannel.register(selector, SelectionKey.OP_READ);
+            login();
+        } else {
             this.socketChannel.register(selector, SelectionKey.OP_CONNECT);
-            this.serverState = ST.CONNECT;
-            // 接続できるまでの待ち時間 (run() でタイムアウトを見る)
-            this.targetTime = System.currentTimeMillis() + CONNECT_TIMEOUT_MS;
-            forGUI.send(new ConnectionResponse(true));
-            //
-        } catch (IOException | InterruptedException e) {
-            try {
-                forGUI.send("Read end:" + e.getMessage());
-            } catch (InterruptedException ex) {
-                // EMPTY
-            }
         }
+    }
+
+    /** ソケットの接続を始める (テストで、すぐに接続できた場合を試せるように分けてある)
+     * @param ch ソケット
+     * @param address 宛先
+     * @return true: すぐに接続できた、false: 接続の途中 (OP_CONNECT で待つ)
+     * @throws IOException 接続に失敗した場合
+     */
+    boolean startConnect(SocketChannel ch, SocketAddress address) throws IOException {
+        return ch.connect(address);
     }
 
     /**
@@ -750,37 +952,51 @@ public class StatusManager implements SendListener, Runnable {
      * @throws IOException 将棋サーバとの通信に失敗した場合
      * @throws InterruptedException 割り込まれた場合
      */
-    public void socketConnectable(SelectionKey key) throws IOException, InterruptedException {
+    private void socketConnectable(SelectionKey key) throws IOException, InterruptedException {
         SocketChannel ch = (SocketChannel) key.channel();
         if (ch.finishConnect()) {
-            this.targetTime = 0;  // 接続できたので、接続のタイムアウトを止める
-            ch.register(selector,SelectionKey.OP_READ);
-            String login = "LOGIN " + connectData.user() + " " + connectData.pass();
-            if (connectData.extensionMode()) {
-                // CSA拡張モードのとき x1 を追加する
-                login = login + " x1";
-            }
-            sendSocket(login + "\n");
-            this.serverState = ST.START;
+            key.interestOps(SelectionKey.OP_READ);
+            login();
         }
     }
 
+    /** 接続できたので、ログインする
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void login() throws InterruptedException {
+        this.targetTime = 0;  // 接続できたので、接続のタイムアウトを止める
+        String login = "LOGIN " + connectData.user() + " " + connectData.pass();
+        if (connectData.extensionMode()) {
+            // CSA拡張モードのとき x1 を追加する
+            login = login + " x1";
+        }
+        // ログには、パスワードを出さない (会場で画面を見られても漏れないように)
+        sendSocket(login + "\n", "LOGIN " + connectData.user() + " ***"
+                + (connectData.extensionMode() ? " x1" : ""));
+        this.serverState = ST.START;
+    }
+
     /** ソケットの読み込み用バッファー */
-    public final ByteBuffer socketBuffer = ByteBuffer.allocateDirect(8192);
+    private final ByteBuffer socketBuffer = ByteBuffer.allocateDirect(8192);
     /** 受信バッファー */
-    public final StringBuilder receiveBuffer = new StringBuilder();
+    final StringBuilder receiveBuffer = new StringBuilder();
 
     /**
      * ソケットで読み込む
      * 1行ずつに区切って、このクラスのキューに送る
      * @param key 選択キー
-     * @throws IOException 将棋サーバとの通信に失敗した場合
      * @throws InterruptedException 割り込まれた場合
      */
-    public void socketReadable(SelectionKey key) throws IOException, InterruptedException {
+    private void socketReadable(SelectionKey key) throws InterruptedException {
         SocketChannel ch = (SocketChannel) key.channel();
         socketBuffer.clear();
-        int read = ch.read(socketBuffer);
+        int read;
+        try {
+            read = ch.read(socketBuffer);
+        } catch (IOException e) {
+            forGUI.send(e);
+            read = -1;  // 回線が切れたなどの異常な切断も、正常な切断と同じように終わらせる
+        }
         if (read < 0) {
             // 将棋サーバから切断された。
             // 切断の直前に受信した行 (#RESIGN、#LOSE など) はまだ待ちキューに残っているので、
@@ -809,16 +1025,23 @@ public class StatusManager implements SendListener, Runnable {
      * ソケットで書き込む
      * 送信用キューが空になったら読み込み待ちに戻す
      * @param key 選択キー
-     * @throws IOException 将棋サーバとの通信に失敗した場合
      * @throws InterruptedException 割り込まれた場合
      */
-    public void socketWritable(SelectionKey key) throws IOException, InterruptedException {
+    private void socketWritable(SelectionKey key) throws InterruptedException {
         while (!sendQueue.isEmpty()) {
             ByteBuffer buffer = sendQueue.peek();
             if (buffer == null) {
                 continue;
             }
-            socketChannel.write(buffer);
+            try {
+                socketChannel.write(buffer);
+            } catch (IOException e) {
+                // 切断された。socketReadable() と同じように、受信した行を全部処理してから閉じる
+                forGUI.send(e);
+                key.interestOps(0);
+                StatusManager.this.send(new SocketClosed(key));
+                return;
+            }
             if (!buffer.hasRemaining()) {
                 sendQueue.poll();
             } else {
@@ -840,7 +1063,7 @@ public class StatusManager implements SendListener, Runnable {
 
     /** 将棋サーバから切断されたときの処理。
      * 終局の通知 (#WIN / #LOSE など) で終了処理が済んでいれば何もしない。
-     * 対局中に切断された場合だけ、棋譜を送る終了処理 (連続実行なら再接続) を行う
+     * 対局中なら棋譜を送る終了処理を行い、連続実行なら再接続する
      * @param closed 切断の通知
      * @throws InterruptedException 割り込まれた場合
      */
@@ -849,17 +1072,13 @@ public class StatusManager implements SendListener, Runnable {
             return;  // 終了処理が済んでいる (連続実行で、すでに次の接続をしている場合もある)
         }
         forGUI.send("socket closed by server");
-        if (this.serverState == ST.FIGHT) {
-            finallySocket();  // 対局中なら棋譜を送り、連続実行なら再接続する
-        } else {
-            stopSocket();
-        }
+        connectionLost();
     }
 
     /** socketが終結する
      * 最終の手を GUI に送り、待ったを生成する。連続実行の場合は再接続する
      */
-    public void finallySocket() {
+    void finallySocket() {
         try {
             //
             flushAndStopSocket(); // 送り残し (LOGOUT など) を送ってから終了する
@@ -874,16 +1093,10 @@ public class StatusManager implements SendListener, Runnable {
             this.createTopOpBad();
             StatusManager.this.forGUI.send(String.format(Locale.ROOT, "%s (total=%d)",
                     BAD_MOVE_CHECK_FINISHED, topObBadAddTableSet.size()));
-            //
-            // クラスフィールドのコネクトを呼ぶ。
-            // 停止が呼ばれた場合、null になっているのを確認できる
-            final MessageConnectRequest nowData = this.connectData;
-            if ((nowData != null) && nowData.loopingMode()) {
-                StatusManager.this.forGUI.send("reconnect invokeMessageConnect()");
-                StatusManager.this.send(nowData); // 繰り返しモードなら実行
-            }
         } catch (InterruptedException ex) {
             // EMPTY
+        } finally {
+            scheduleReconnect(); // 繰り返しモードなら再接続する
         }
     }
 
@@ -896,10 +1109,10 @@ public class StatusManager implements SendListener, Runnable {
             // 送信バッファが空くのを、送信用のセレクターで待つ (sleep で待ち続けない)
             try (Selector writeSelector = Selector.open()) {
                 ch.register(writeSelector, SelectionKey.OP_WRITE);
-                final long limit = System.currentTimeMillis() + FLUSH_TIMEOUT_MS;
+                final long limit = EngineClock.now() + FLUSH_TIMEOUT_MS;
                 while (true) {
                     final ByteBuffer buffer = sendQueue.peek();
-                    final long remain = limit - System.currentTimeMillis();
+                    final long remain = limit - EngineClock.now();
                     if ((buffer == null) || (remain <= 0)) {
                         break;  // 送り終わった、または待ち時間を過ぎた
                     }
@@ -921,7 +1134,7 @@ public class StatusManager implements SendListener, Runnable {
     /** 将棋サーバを停止する。
      * 送り残したメッセージは捨てる (次に接続したときに送らないように)
      */
-    public void stopSocket() {
+    void stopSocket() {
         if ((this.serverState == ST.FIGHT) && gameRecord.isStarted()) {
             // 対局が終わった、または中断した: そこまでの棋譜を残す
             try {
@@ -930,7 +1143,13 @@ public class StatusManager implements SendListener, Runnable {
                 Thread.currentThread().interrupt();
             }
         }
+        if (this.serverState == ST.FIGHT) {
+            stopEngines();  // やめさせないと、対局が終わっても先読みを続けて、電池を使い続ける
+            waitingIdle = true;  // 先に立ててから確かめる (確かめた直後に止まっても、合図が届くように)
+            notifyGameEnd();
+        }
         this.serverState = ST.START;
+        this.targetTime = 0;  // 残っていると、閉じた後に時間切れになり、対局していないのに手を選ぼうとする
         this.keepAliveTime = 0;
         this.sendQueue.clear();
         this.receiveBuffer.setLength(0);
@@ -948,7 +1167,7 @@ public class StatusManager implements SendListener, Runnable {
                         key.cancel();
                     }
                     socketChannel.close();
-                    selector.wakeup();
+                    wakeup();
                 } else {
                     socketChannel.close();
                 }
@@ -960,23 +1179,33 @@ public class StatusManager implements SendListener, Runnable {
     }
 
     /** 送信用キュー */
-    public final Queue<ByteBuffer> sendQueue = new ArrayDeque<>();
+    final Queue<ByteBuffer> sendQueue = new ArrayDeque<>();
 
     /** 将棋サーバにメッセージを送信する
      *
      * @param message 送信するメッセージ
      * @throws InterruptedException 割り込まれた場合
      */
-    public void sendSocket(String message) throws InterruptedException {
+    void sendSocket(String message) throws InterruptedException {
+        sendSocket(message, message.trim());
+    }
+
+    /** 将棋サーバにメッセージを送信する (ログに出す文を変える)
+     *
+     * @param message 送信するメッセージ
+     * @param log ログに出す文
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void sendSocket(String message, String log) throws InterruptedException {
         if ((selector == null) || (socketChannel == null)) {
             forGUI.send("selector or socketChannel == null");
             return;
         }
         if (!message.isBlank()) {
-            forGUI.send(">" + message.trim());  // 接続を保つための空の行は、ログに出さない
+            forGUI.send(">" + log);  // 接続を保つための空の行は、ログに出さない
         }
         if (keepAliveTime != 0) {
-            keepAliveTime = System.currentTimeMillis() + keepAliveMs;  // 前の送信から数える
+            keepAliveTime = EngineClock.now() + keepAliveMs;  // 前の送信から数える
         }
         sendQueue.add(ByteBuffer.wrap(message.getBytes(StandardCharsets.UTF_8)));
         SelectionKey key =
@@ -988,7 +1217,7 @@ public class StatusManager implements SendListener, Runnable {
         }
         // 送っている間も受信は止めない (送信が詰まっている間に来た指し手や終局の通知を取りこぼさない)
         key.interestOps(SelectionKey.OP_READ | SelectionKey.OP_WRITE);
-        selector.wakeup();
+        wakeup();
     }
 
     /**
@@ -1034,8 +1263,9 @@ public class StatusManager implements SendListener, Runnable {
                     stopSocket();
                     return;
                 }
+                loggedIn = true;
                 // 対局が始まるまで、接続を保つための空の行を送る
-                keepAliveTime = System.currentTimeMillis() + keepAliveMs;
+                keepAliveTime = EngineClock.now() + keepAliveMs;
                 if (this.connectData.extensionMode()) {
                     // CSA拡張モードのとき %%GAME をコールする
                     sendSocket("%%GAME " + this.connectData.gameName() + " " + this.connectData.senGo() + "\n");
@@ -1062,6 +1292,8 @@ public class StatusManager implements SendListener, Runnable {
                 delayTime = Integer.parseInt(data.substring(DELAY.length()).trim());
             } else if (data.startsWith(INCREMENT)) {
                 incrementTime = Integer.parseInt(data.substring(INCREMENT.length()).trim());
+            } else if (data.startsWith(MaxMoves.KEY)) {
+                maxMoves = MaxMoves.parse(data.substring(MaxMoves.KEY.length()));
             } else if (data.startsWith(TIME_UNIT)) {
                 timeUnitMs = parseTimeUnit(data.substring(TIME_UNIT.length()));
             } else if (data.equals("END Game_Summary")) {
@@ -1080,6 +1312,8 @@ public class StatusManager implements SendListener, Runnable {
                 // 準備OKを渡す
                 sendSocket("AGREE\n");
                 serverState = ST.FIGHT;
+                waitingIdle = false;
+                forGUI.send(new GameStateResponse(true));
             }
         } else if (serverState == ST.FIGHT) {
             if (data.startsWith("%")) {
@@ -1105,6 +1339,7 @@ public class StatusManager implements SendListener, Runnable {
             } else if (data.startsWith("START")) {
                 // 対局開始。自分の手番であれば指す
                 keepAliveTime = 0;  // 対局中は、空の行を送らない
+                reconnectCount = 0;
                 startGame();
             } else if (data.startsWith("+")) {
                 // 先手が指した(dataは指し手)。後手が次に指す
@@ -1170,6 +1405,7 @@ public class StatusManager implements SendListener, Runnable {
         delayTime = 0;
         incrementTime = 0;
         timeUnitMs = 1000L;
+        maxMoves = MaxMoves.DEFAULT;
         sumTime = 0;
         myMoveCount = 0;
         yourTurn = 0;
@@ -1269,9 +1505,39 @@ public class StatusManager implements SendListener, Runnable {
      */
     private void startPondering() throws InterruptedException {
         final EnginePonder ponder = new EnginePonder(
-                new ArrayList<>(allTableList), allTableList.size());
+                new ArrayList<>(allTableList), allTableList.size(), maxMoves);
         for (EngineStatus engineStatus: engineStatusList) {
             engineStatus.engine.send(ponder);
+        }
+    }
+
+    /** 対局に使うエンジンが、1 つでもまだ動いているか
+     * @return true: 動いているものがある、false: 全部止まっている
+     */
+    private boolean enginesBusy() {
+        return engineStatusList.stream().anyMatch(status -> !status.engine.isIdle());
+    }
+
+    /** 対局が終わった後、エンジンが全部止まっていたら、対局が終わったことを GUI に知らせる。
+     * 止まりきる前に知らせると、ボタンが押せるようになり、同じエンジンを 2 つのスレッドで動かしてしまう */
+    private void notifyGameEnd() {
+        if (!waitingIdle || enginesBusy()) {
+            return;
+        }
+        waitingIdle = false;
+        try {
+            forGUI.send(new GameStateResponse(false));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 全エンジンに考えるのをやめさせ、後から届いた応答を無視する */
+    private void stopEngines() {
+        engineTurn = -1;
+        for (EngineStatus status : engineStatusList) {
+            status.engine.stopThinking();
+            status.setEngineResponse(false);  // フラグを落とす
         }
     }
 
@@ -1283,10 +1549,7 @@ public class StatusManager implements SendListener, Runnable {
         final String declaration = allTableList.getLast().table.getDeclaration();
         if (declaration != null) {
             targetTime = 0;   // 待ちを無限にする
-            engineTurn = -1;  // 応答後にやってきたエンジンを無視させる
-            for (EngineStatus engineStatus: engineStatusList) {
-                engineStatus.engine.send(new EngineStop());  // 先読みをやめさせる
-            }
+            stopEngines();  // 先読みをやめさせる
             // 将棋サーバから #JISHOGI と #WIN / #DRAW が来たら、終了処理をする
             sendSocket(declaration + "\n");
             return;
@@ -1298,20 +1561,20 @@ public class StatusManager implements SendListener, Runnable {
         // 待ち時間を決める (エンジン以外の処理の時間は computeThinkMs() で引く)
         long sleepTime = this.getSleepTime();
         final long remainMs = (totalTime + (myMoveCount * incrementTime) - sumTime + byoyomiTime) * timeUnitMs;
-        final long normalTime = System.currentTimeMillis() + computeThinkMs(sleepTime, remainMs, timeUnitMs);
+        final long normalTime = EngineClock.now() + computeThinkMs(sleepTime, remainMs, timeUnitMs);
         //
         // 評価が大きく動いたときは、探索エンジンが extendedTime まで考える。
         // それ以外は normalTime で全エンジンが応答するので、ここでは延長した時刻まで待つ。
         // マニュアルモードは人が指すのを待つので、延長しない
         final boolean manual = (this.connectData != null) && this.connectData.manualMode();
         final long extraTime = manual ? 0 : computeExtraTime(totalTime, incrementTime, byoyomiTime,
-                sumTime, myMoveCount, timeUnitMs, sleepTime);
+                sumTime, myMoveCount, timeUnitMs, sleepTime, maxMoves);
         targetTime = normalTime + (1000L * extraTime);
         //
         // リクエスト要求を作る
         engineTurn = allTableList.size();
         EngineRequest re = new EngineRequest(
-                this, engineTurn, allTableList, false, normalTime, targetTime);
+                this, engineTurn, allTableList, false, normalTime, targetTime, maxMoves);
         //
         // エンジンを叩き起こす
         for (EngineStatus engineStatus: engineStatusList) {
@@ -1326,10 +1589,14 @@ public class StatusManager implements SendListener, Runnable {
      * @param response 将棋エンジンの戻り値 (タイムアウト時は null)
      * @param timeout タイムアウトなら true
      * @throws InterruptedException 割り込まれた場合
-     * @throws IOException 将棋サーバとの通信に失敗した場合
      */
     public void invokeEngine(EngineResponse response, boolean timeout)
-            throws InterruptedException, IOException {
+            throws InterruptedException {
+        if (engineTurn != allTableList.size()) {
+            // この手番ではもう手を送った、または考えさせていない。
+            // ここで送ると、同じ手番で 2 回指したことになり、反則負けになる
+            return;
+        }
         // フラグ立て
         if (response != null) {
             if (response.turn() == allTableList.size()) {
@@ -1379,15 +1646,9 @@ public class StatusManager implements SendListener, Runnable {
         //
         // timeout発生
         targetTime = 0; // 待ちを無限に変更する
-        engineTurn = -1; // 同じ手数で応答後にやってきたエンジンを無視させる
         //
         final EngineResponse target = chooseResponse(engineStatusList, allTableList.getLast(), allTableList.size());
-        for (EngineStatus status : engineStatusList) {
-            status.engine.send(new EngineStop());  // 全てのstatusに停止を送る
-        }
-        for (EngineStatus status : engineStatusList) {
-            status.setEngineResponse(false);  // フラグを落とす
-        }
+        stopEngines();  // この手番の後からやってきた応答は無視する
         final int te = target.te();
         if (te == TableDefine.LOS) {
             //
@@ -1496,9 +1757,9 @@ public class StatusManager implements SendListener, Runnable {
         List<AbstractTable> addTableList = List.of(new AbstractTable(oldNewTable.newTable()));
         // MinMax は時間制限が無いと長く止まることがあるので、MCTS (PUCT) と同じ時間で打ち切る
         final long limit = (engine == explorerMinMax)
-                ? (System.currentTimeMillis() + EngineExplorerPuct.NO_LIMIT_MS) : 0;
+                ? (EngineClock.now() + EngineExplorerPuct.NO_LIMIT_MS) : 0;
         EngineRequest req = new EngineRequest(
-                this, -1, addTableList, true, limit);
+                this, manual.turn(), addTableList, true, limit);
         // 手動でcreateを呼ぶ。
         // エンジンが先読み中なら、やめさせてから呼ぶ (同じエンジンを 2 つのスレッドで動かさない)
         engine.createNowExclusive(req);
@@ -1509,11 +1770,27 @@ public class StatusManager implements SendListener, Runnable {
                 forGUI().send("engine.getNow()==null, e=" + engine.getEngineId());
             } else {
                 forGUI().send(manualResultMessage(engine.getEngineId(), result));
-                req.forResult().send(result);
+                req.forResult().send(withShownRow(result, oldNewTable.newTable()));
             }
         } catch(InterruptedException e) {
             // EMPTY
         }
+    }
+
+    /** 表示する行が無い結果に、調べた局面の行を付ける。
+     * 勝ち負けが決まっている局面では、指せる手が無いので、勝ち負けの行だけにする
+     * @param result エンジンの戻り値
+     * @param table 調べた局面
+     * @return 1 行以上ある結果
+     */
+    static EngineResponse withShownRow(EngineResponse result, Table table) {
+        final List<? extends AbstractTable> list = result.displayList();
+        final EndTable end = EndTable.of(table);
+        if ((end == null) && (list != null) && !list.isEmpty()) {
+            return result;
+        }
+        return new EngineResponse(result.turn(), result.oldTable(), result.newTable(), result.cls(),
+                List.of((end != null) ? end : new AbstractTable(table)), (end != null) ? end.eval : result.eval());
     }
 
     /** 手動で探索し終えたときに GUI に知らせる文を作る
@@ -1533,9 +1810,8 @@ public class StatusManager implements SendListener, Runnable {
      * 表示用リストを MessageDisplayResponse にして GUI に送る
      * @param response 将棋エンジンの戻り値
      * @throws InterruptedException 割り込まれた場合
-     * @throws IOException 将棋サーバとの通信に失敗した場合
      */
-    public void invokeDisplay(EngineResponse response) throws InterruptedException, IOException {
+    public void invokeDisplay(EngineResponse response) throws InterruptedException {
         if (response == null) {
             forGUI.send("invokeDisplay() response==null");
             return;
@@ -1566,7 +1842,7 @@ public class StatusManager implements SendListener, Runnable {
         //
         // 評価値を取得する
         EngineRequest req = new EngineRequest(
-                null, -1, allTableList, true, 0);
+                null, allTableList.size(), allTableList, true, 0);
         engineRecordEval.createNow(req);
         EngineResponse res = engineRecordEval.getNow();
         List<? extends AbstractTable> teTableList =
@@ -1580,7 +1856,7 @@ public class StatusManager implements SendListener, Runnable {
                 registerBadTable(teTableList, losSide);
             }
             invokeDisplay(res); // 結果を表示する
-        } catch (InterruptedException|IOException e) {
+        } catch (InterruptedException e) {
             // EMPTY
         }
     }

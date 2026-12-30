@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 評価値のグラフ (ダークモードの色は values-night/colors.xml) -->
+    <color name="graph_back">#FBF7EE</color>
+    <color name="graph_line">#4A3420</color>
+    <color name="graph_sente">#4A74A8</color>
+    <color name="graph_gote">#C8604A</color>
+    <color name="graph_pos">#2E7D32</color>
+</resources>

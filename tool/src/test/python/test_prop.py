@@ -113,7 +113,7 @@ def test_to_base_pass(config, name, expected):
     ("app.db.noext", "/mnt/e/assets/result/bin_mytable"),   # 拡張子が無くても同じ
 ])
 def test_to_bin_pass(config, name, expected):
-    """同じフォルダの「bin_ + 拡張子を除いた名前」を返す (A005DBWrite の出力先)。"""
+    """同じフォルダの「bin_ + 拡張子を除いた名前」を返す (A006DBWrite の出力先)。"""
     assert A001_create.to_bin_pass(name) == expected
 
 

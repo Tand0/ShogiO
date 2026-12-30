@@ -17,7 +17,7 @@ public class StatusManagerSleepTimeTest {
      * @return 1 手に使う時間 (秒)
      */
     private static long sleep(long total, long increment, long byoyomi, long sum, int moves) {
-        return StatusManager.computeSleepTime(total, increment, byoyomi, 0, sum, moves, 1000L);
+        return StatusManager.computeSleepTime(total, increment, byoyomi, 0, sum, moves, 1000L, 256);
     }
 
     /** 時間制限が無い対局は SLEEP_NO_LIMIT_TIME 秒 */
@@ -26,7 +26,7 @@ public class StatusManagerSleepTimeTest {
         assertEquals(StatusManager.SLEEP_NO_LIMIT_TIME, sleep(0, 0, 0, 0, 0));
     }
 
-    /** 残りの持ち時間を (EXPECTED_MY_MOVES - 指した手の数) 手で割って配分する。FOCUS_MOVES 手までは 1.8 倍 */
+    /** 残りの持ち時間を (45 - 指した手の数) 手で割って配分する。FOCUS_MOVES 手までは 1.8 倍 */
     @Test
     public void totalTimeTest() {
         assertEquals(57, sleep(1500, 0, 0, 0, 0));      // (1500 - 60) / 45 * 1.8 (切り捨て)
@@ -103,20 +103,20 @@ public class StatusManagerSleepTimeTest {
         long sum = 0;
         for (int moves = 0; moves < 90; moves++) {
             final long time = sleep(1500, 0, 0, sum, moves);
-            sum += time + StatusManager.computeExtraTime(1500, 0, 0, sum, moves, 1000L, time);
+            sum += time + StatusManager.computeExtraTime(1500, 0, 0, sum, moves, 1000L, time, 256);
             assertTrue("moves=" + moves + " sum=" + sum, sum < 1500);
         }
     }
 
-    /** 決めた時間より 1 秒早く指す (AFTER_TRANSACTION_TIME) ので、毎手延長しても、MAX_MY_MOVES 手まで時間切れにならない */
+    /** 決めた時間より 1 秒早く指す (AFTER_TRANSACTION_TIME) ので、毎手延長しても、最大手数 (256 手) まで時間切れにならない */
     @Test
     public void neverRunsOutUntilMaxMovesTest() {
         for (int total : new int[] {300, 600, 900, 1500}) {
             for (int book : new int[] {0, 14}) {  // 定跡 (0 秒) で指す手の数
                 long sum = 0;
-                for (int moves = book; moves < StatusManager.MAX_MY_MOVES; moves++) {
+                for (int moves = book; moves < 128; moves++) {
                     final long time = sleep(total, 0, 0, sum, moves);
-                    final long extra = StatusManager.computeExtraTime(total, 0, 0, sum, moves, 1000L, time);
+                    final long extra = StatusManager.computeExtraTime(total, 0, 0, sum, moves, 1000L, time, 256);
                     sum += time + extra - 1;
                     assertTrue("total=" + total + " moves=" + moves + " sum=" + sum, sum < total);
                 }
@@ -134,13 +134,26 @@ public class StatusManagerSleepTimeTest {
      */
     private static long extra(long total, long increment, long byoyomi, long sum, int moves) {
         return StatusManager.computeExtraTime(total, increment, byoyomi, sum, moves, 1000L,
-                sleep(total, increment, byoyomi, sum, moves));
+                sleep(total, increment, byoyomi, sum, moves), 256);
+    }
+
+    /** 配分する手数は、最大手数で頭打ちになる。最大手数を過ぎた対局では使わない */
+    @Test
+    public void movesLeftTest() {
+        for (int maxMoves : new int[] {256, 320}) {  // ふつうの長さの対局では、最大手数で変わらない
+            assertEquals(45, StatusManager.computeMovesLeft(0, maxMoves));
+            assertEquals(15, StatusManager.computeMovesLeft(60, maxMoves));
+        }
+        assertEquals(30, StatusManager.computeMovesLeft(0, 60));     // 60 手なら自分は 30 手
+        assertEquals(10, StatusManager.computeMovesLeft(150, 320));  // あと 10 手
+        assertEquals(5, StatusManager.computeMovesLeft(159, 320));   // 一度に使い切らない
+        assertEquals(15, StatusManager.computeMovesLeft(160, 320));
     }
 
     /** Time_Unit がミリ秒のときも秒で返す */
     @Test
     public void timeUnitTest() {
-        assertEquals(57, StatusManager.computeSleepTime(1_500_000, 0, 0, 0, 0, 0, 1L));
+        assertEquals(57, StatusManager.computeSleepTime(1_500_000, 0, 0, 0, 0, 0, 1L, 256));
     }
 
     /** 持ち時間がほとんど無くても、考える時間を 0 にしない (0 にするとランダムな手を指してしまう) */

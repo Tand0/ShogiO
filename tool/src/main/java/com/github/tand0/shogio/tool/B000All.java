@@ -23,13 +23,14 @@ import java.util.Set;
  * <p>
  * A000All は出来上がっているものを飛ばすので、学習した後にもう一度動かしても何もしない。
  * 学習した model で探索し直して学習データを作り直すには、次のファイルを片付ける必要がある。
- * このクラスはそれを行ってから、A004DBSearch、A005DBWrite、A006RunPython の順に動かす
+ * このクラスはそれを行ってから、A004DBSearch、A006DBWrite、A007RunPython の順に動かし、
+ * 最後に、新しい model に合わせて Policy を学習し直す (A008PolicyWrite、A009RunPolicy)
  * (A001～A003 の DB は棋譜から作るもので、学習では変わらないのでそのまま使う)。
  * <ol>
  * <li>探索値の DB (mytable_total_search.db): 今の model より古ければ、名前を .old に変えて残す
  *     (A004DBSearch が今の model で探索し直す)。今の model より新しければ、今の model で探索済みなので残す。</li>
  * <li>total の学習データのフォルダ (bin_mytable_total): 1 で探索し直す場合は消す
- *     (A005DBWrite が新しい探索値で作り直す)。</li>
+ *     (A006DBWrite が新しい探索値で作り直す)。</li>
  * <li>中盤の局面 (app.db.middle) の探索値の DB と学習データも、1、2 と同じように片付ける。</li>
  * <li>model.keras: 引数 {@code scratch=true} の場合だけ、名前を .old に変えて残す (最初から学習し直す)。
  *     ふだんは残して、続きから学習する。</li>
@@ -154,7 +155,7 @@ public class B000All {
             if (!dryRun) {
                 A004DBSearch.moveToOld(searchDb);
                 if (Files.isDirectory(totalBinDir)) {
-                    A005DBWrite.cleanSaveDir(totalBinDir);
+                    A006DBWrite.cleanSaveDir(totalBinDir);
                 }
             }
         } else if (searchDb.exists()) {
@@ -170,13 +171,13 @@ public class B000All {
     }
 
     /**
-     * 学習データのフォルダを求める (A005DBWrite と同じ決め方)
+     * 学習データのフォルダを求める (A006DBWrite と同じ決め方)
      * @param db 学習データの元の DB のプロパティ名
      * @return 学習データのフォルダ
      * @throws IOException 設定を読めない場合
      */
     static Path binDir(String db) throws IOException {
-        final A005DBWrite write = new A005DBWrite();
+        final A006DBWrite write = new A006DBWrite();
         write.setLoadDB(new String[] {db});
         return Paths.get(write.setTargetDb());
     }
@@ -227,14 +228,34 @@ public class B000All {
                 System.out.println(action);
             }
         }
+        if (A005DBOverlook.isEnabled()) {
+            // 見誤りやすい局面は model ごとに違うので、新しい model で選び直す
+            final File overlookDb = A005DBOverlook.overlookDb();
+            for (String action : prepare(new File(A004DBSearch.toSearchDbPath(overlookDb.getPath())), savedModel,
+                    binDir(PropertyDefine.APP_DB_OVERLOOK), modelKeras, false, options.dryRun())) {
+                System.out.println(action);
+            }
+            if (A004DBSearch.isSourceNewer(overlookDb, savedModel)) {
+                System.out.println("見誤りやすい局面の DB を .old にする: " + overlookDb);
+                if (!options.dryRun()) {
+                    A004DBSearch.moveToOld(overlookDb);
+                }
+            }
+        }
         if (options.dryRun()) {
             return;
         }
         System.out.println(A004DBSearch.class.getName());
         A004DBSearch.main(searchArgs);
-        System.out.println(A005DBWrite.class.getName());
-        A005DBWrite.main(new String[0]);
-        System.out.println(A006RunPython.class.getName());
-        A006RunPython.run(options.learningRate());
+        System.out.println(A005DBOverlook.class.getName());
+        A005DBOverlook.main(searchArgs);
+        System.out.println(A006DBWrite.class.getName());
+        A006DBWrite.main(new String[0]);
+        System.out.println(A007RunPython.class.getName());
+        A007RunPython.run(options.learningRate());
+        System.out.println(A008PolicyWrite.class.getName());
+        A008PolicyWrite.main(new String[0]);
+        System.out.println(A009RunPolicy.class.getName());
+        A009RunPolicy.main(new String[0]);
     }
 }

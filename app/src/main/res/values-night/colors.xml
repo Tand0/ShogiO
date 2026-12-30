@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 評価値のグラフ。明るいときと白黒を反転し、棒の色は黒い背景で見やすいように明るくする -->
+    <color name="graph_back">#141218</color>
+    <color name="graph_line">#E6DCCB</color>
+    <color name="graph_sente">#7FA6DC</color>
+    <color name="graph_gote">#E08A76</color>
+    <color name="graph_pos">#81C784</color>
+</resources>

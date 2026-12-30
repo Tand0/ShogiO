@@ -4,12 +4,14 @@ import static org.junit.Assert.assertEquals;
 
 import com.github.tand0.shogio.util.AbstractTable;
 import com.github.tand0.shogio.util.MinMaxEvalTable;
+import com.github.tand0.shogio.util.OldNewTable;
 import com.github.tand0.shogio.util.Table;
 
 import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 /** グラフの位置を、評価の一覧で選んだ局面に合わせる処理のテスト */
 public class MainViewModelFindTest {
@@ -47,6 +49,22 @@ public class MainViewModelFindTest {
         final int last = list.size() - 1;
         assertEquals(last, MainViewModel.findTable(list, list.getLast().table, last));
         assertEquals(0, MainViewModel.findTable(list, list.getLast().table, 0));
+    }
+
+    /** 盤の局面が棋譜の何手目か。同じ局面が 2 回出るときは、1 つ前の局面で見分ける。棋譜に無ければ -1 */
+    @Test
+    public void findTurnTest() {
+        final Table a = new Table(null, 0);
+        final Table b = a.createChild().getFirst().table;
+        final Table c = b.createChild().getFirst().table;
+        final List<AbstractTable> kifu = Stream.of(a, b, c, a, b).map(AbstractTable::new).toList();
+        assertEquals(1, MainViewModel.findTurn(kifu, new OldNewTable(null, a)));
+        assertEquals(2, MainViewModel.findTurn(kifu, new OldNewTable(a, b)));
+        assertEquals(3, MainViewModel.findTurn(kifu, new OldNewTable(b, c)));
+        assertEquals(4, MainViewModel.findTurn(kifu, new OldNewTable(c, a)));
+        assertEquals(-1, MainViewModel.findTurn(kifu, new OldNewTable(c, c.createChild().getFirst().table)));
+        assertEquals(-1, MainViewModel.findTurn(null, new OldNewTable(null, a)));
+        assertEquals(-1, MainViewModel.findTurn(kifu, null));
     }
 
     /** 一覧に無い局面と、一覧が無いときは -1 */

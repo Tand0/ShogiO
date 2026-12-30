@@ -1,6 +1,6 @@
 """ResNet 系の model で勝率を学習し、Android 用の tflite に変換する。
 
-A001_create_mobilenetv5.py と同じデータ (A005DBWrite の bin フォルダ) を使い、
+A001_create_mobilenetv5.py と同じデータ (A006DBWrite の bin フォルダ) を使い、
 学習、保存、tflite への変換、動作確認の流れも A001_create.py の main() をそのまま使う。
 違うのは model の構造と、結果を置くフォルダ (config.properties の app.model.dir) だけ。
 (A001_create.py を実行した場合も、このファイルの main() が呼ばれる)

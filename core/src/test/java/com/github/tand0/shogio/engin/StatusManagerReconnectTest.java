@@ -8,13 +8,20 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.net.ConnectException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.StandardSocketOptions;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
+import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -308,6 +315,269 @@ public class StatusManagerReconnectTest {
                 waitGui("close invokeMessageConnect()");
             }
         }
+    }
+
+    /** 接続要求を作る
+     * @param ip 宛先
+     * @param port ポート番号
+     * @param looping 連続実行なら true
+     * @return 接続要求
+     */
+    private static MessageConnectRequest request(String ip, int port, boolean looping) {
+        return new MessageConnectRequest(ip, port, "test", "test", false, false, "default-1500-0", "*", looping,
+                1, 1, 1, 1);
+    }
+
+    /** GUI に msg が届いた回数
+     * @param msg メッセージ
+     * @return 回数
+     */
+    private long count(Object msg) {
+        return gui.stream().filter(msg::equals).count();
+    }
+
+    /** GUI に例外が届くまで待つ
+     * @param type 例外の種類
+     * @throws Exception 例外
+     */
+    private void waitException(Class<? extends Exception> type) throws Exception {
+        final long limit = System.currentTimeMillis() + WAIT_MS;
+        while (gui.stream().noneMatch(type::isInstance) && (System.currentTimeMillis() < limit)) {
+            Thread.sleep(10);
+        }
+        assertTrue(type + " が来ない: " + gui, gui.stream().anyMatch(type::isInstance));
+    }
+
+    /** テスト用のサーバに、もう一度接続できること
+     * @throws Exception 例外
+     */
+    private void assertConnectable() throws Exception {
+        manager.send(request());
+        try (Socket socket = server.accept()) {
+            assertTrue(readLogin(socket).startsWith("LOGIN test test"));
+        }
+        assertTrue(thread.isAlive());
+    }
+
+    /** 接続を受け付けて、対局を始める (自分は後手)
+     * @param totalTime Total_Time の値
+     * @return 接続
+     * @throws Exception 例外
+     */
+    private Socket startGame(String totalTime) throws Exception {
+        final Socket socket = server.accept();
+        readLogin(socket);
+        write(socket.getOutputStream(), "LOGIN:test OK", "BEGIN Game_Summary", "Game_ID:k", "Your_Turn:-",
+                "BEGIN Time", "Time_Unit:1sec", "Total_Time:" + totalTime, "END Time", "END Game_Summary",
+                "START:k");
+        return socket;
+    }
+
+    /** 名前を引けない宛先や、範囲外のポート番号でも、セレクターのスレッドが止まらず、つなぎ直せること
+     * @throws Exception 例外
+     */
+    @Test
+    public void badAddressTest() throws Exception {
+        manager.send(request("no-such-host.invalid", 4081, true));
+        waitException(UnresolvedAddressException.class);
+        manager.send(request("127.0.0.1", 70_000, true));
+        waitException(IllegalArgumentException.class);
+        assertConnectable();
+    }
+
+    /** サーバから読めない数字が来ても、セレクターのスレッドが止まらず、つなぎ直せること
+     * @throws Exception 例外
+     */
+    @Test
+    public void badLineTest() throws Exception {
+        manager.send(request());
+        try (Socket ignored = startGame("abc")) {
+            waitException(NumberFormatException.class);
+        }
+        assertConnectable();
+    }
+
+    /** 接続を断られたら、待ち時間を無限に戻すこと (残っていると、10 秒後に手を選ぼうとしてスレッドが止まる)。
+     * 1 度もログインできていないので、連続実行でもつなぎに行かないこと
+     * @throws Exception 例外
+     */
+    @Test
+    public void refusedTest() throws Exception {
+        final int port;
+        try (ServerSocket closed = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            port = closed.getLocalPort();
+        }
+        manager.reconnectWaitMs(50);
+        manager.send(request("127.0.0.1", port, true));
+        waitException(ConnectException.class);
+        Thread.sleep(300);
+        assertEquals(0, count("reconnect invokeMessageConnect()"));
+        final Field f = StatusManager.class.getDeclaredField("targetTime");
+        f.setAccessible(true);
+        assertEquals(0L, f.getLong(manager));
+        assertConnectable();
+    }
+
+    /** 対局中に異常な切断 (RST) をされても、終局の処理をして、連続実行なら再接続すること
+     * @throws Exception 例外
+     */
+    @Test
+    public void resetTest() throws Exception {
+        manager.send(request("127.0.0.1", server.getLocalPort(), true));
+        try (Socket socket = startGame("600")) {
+            waitGui("<START:k");
+            socket.setSoLinger(true, 0);  // close() で RST を送る
+        }
+        try (Socket second = server.accept()) {
+            assertTrue(readLogin(second).startsWith("LOGIN test test"));
+        }
+        assertEquals(1, count("close invokeMessageConnect()"));
+        assertTrue(thread.isAlive());
+    }
+
+    /** 再接続を断られても、間をあけて、サーバが戻るまでつなぎに行くこと。切断の要求が来たら止めること
+     * @throws Exception 例外
+     */
+    @Test
+    public void reconnectRetryTest() throws Exception {
+        manager.reconnectWaitMs(0, 100);
+        final int port = server.getLocalPort();
+        manager.send(request("127.0.0.1", port, true));
+        Socket socket = startGame("600");
+        waitGui("<START:k");
+        server.close();
+        socket.close();
+        final long limit = System.currentTimeMillis() + WAIT_MS;
+        while ((count("reconnect invokeMessageConnect()") < 3) && (System.currentTimeMillis() < limit)) {
+            Thread.sleep(10);
+        }
+        assertTrue("続けてつなぎに行かない: " + gui, 3 <= count("reconnect invokeMessageConnect()"));
+        //
+        // サーバが戻ったら、つながること
+        server = new ServerSocket();
+        server.setReuseAddress(true);
+        server.setSoTimeout(WAIT_MS);
+        server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
+        socket = startGame("600");
+        //
+        // もう一度止めて、待っている間に切断の要求を送る
+        server.close();
+        socket.close();
+        Thread.sleep(500);
+        manager.send(new MessageConnectCloseRequest());
+        Thread.sleep(200);
+        final long before = count("reconnect invokeMessageConnect()");
+        Thread.sleep(500);
+        assertEquals(before, count("reconnect invokeMessageConnect()"));
+        final List<Object> screen = gui.stream().filter(ConnectionResponse.class::isInstance).toList();
+        assertEquals("画面が点いたままになる", new ConnectionResponse(false), screen.getLast());
+    }
+
+    /** 接続がすぐに終わったとき (OP_CONNECT の通知が来ない) も、ログインすること
+     * @throws Exception 例外
+     */
+    @Test
+    public void connectImmediatelyTest() throws Exception {
+        final StatusManager quick = new StatusManager() {
+            @Override
+            boolean startConnect(SocketChannel ch, SocketAddress address) throws IOException {
+                ch.configureBlocking(true);
+                final boolean result = ch.connect(address);
+                ch.configureBlocking(false);
+                return result;
+            }
+        };
+        quick.forGUI(gui::add);
+        final Thread t = new Thread(quick, "status-manager-quick");
+        t.setDaemon(true);
+        t.start();
+        quick.send(request());
+        try (Socket socket = server.accept()) {
+            assertTrue(readLogin(socket).startsWith("LOGIN test test"));
+            write(socket.getOutputStream(), "LOGIN:test OK");
+            waitGui("<LOGIN:test OK");
+        }
+        t.interrupt();
+        t.join(WAIT_MS);
+        assertFalse(t.isAlive());
+    }
+
+    /** 割り込まれたら、接続とセレクターを閉じて終わり、その後に送っても例外にならないこと
+     * @throws Exception 例外
+     */
+    @Test
+    public void closeSelectorTest() throws Exception {
+        manager.send(request());
+        try (Socket socket = server.accept()) {
+            readLogin(socket);
+            thread.interrupt();
+            thread.join(WAIT_MS);
+            assertFalse(thread.isAlive());
+            assertFalse(manager.selector.isOpen());
+            assertEquals("接続が残っている", -1, socket.getInputStream().read());
+        }
+        manager.send(request());
+    }
+
+    /** GUI の指示で例外が起きても、将棋サーバとの接続を閉じず、次の指示も処理すること
+     * @throws Exception 例外
+     */
+    @Test
+    public void guiExceptionTest() throws Exception {
+        manager.send(request());
+        try (Socket socket = server.accept()) {
+            readLogin(socket);
+            manager.send(new MessageRequest() {
+                @Override
+                public void run(StatusManager m) {
+                    throw new IllegalStateException("test");
+                }
+            });
+            manager.send(new MessageRequest() {
+                @Override
+                public void run(StatusManager m) throws InterruptedException {
+                    m.sendSocket("NEXT\n");
+                }
+            });
+            assertEquals("NEXT", readLogin(socket));
+        }
+    }
+
+    /** 短いメッセージをすぐに送る設定 (TCP_NODELAY) で接続すること
+     * @throws Exception 例外
+     */
+    @Test
+    public void tcpNoDelayTest() throws Exception {
+        manager.send(request());
+        try (Socket socket = server.accept()) {
+            readLogin(socket);
+            manager.send(new MessageRequest() {
+                @Override
+                public void run(StatusManager m) throws InterruptedException {
+                    for (SelectionKey key : m.selector.keys()) {
+                        try {
+                            m.forGUI().send("nodelay="
+                                    + ((SocketChannel) key.channel()).getOption(StandardSocketOptions.TCP_NODELAY));
+                        } catch (IOException e) {
+                            m.forGUI().send(e);
+                        }
+                    }
+                }
+            });
+            waitGui("nodelay=true");
+        }
+    }
+
+    /** エンジンの時計が、今の時刻から始まり、戻らずに進むこと
+     * @throws Exception 例外
+     */
+    @Test
+    public void clockTest() throws Exception {
+        assertEquals(System.currentTimeMillis(), EngineClock.now(), 1_000.0);
+        final long start = EngineClock.now();
+        Thread.sleep(50);
+        final long diff = EngineClock.now() - start;
+        assertTrue("diff=" + diff, (49 <= diff) && (diff < WAIT_MS));
     }
 
     /** テスト用サーバから行を送る

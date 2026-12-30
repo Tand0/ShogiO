@@ -8,6 +8,8 @@ import android.content.res.AssetManager;
 import android.util.Log;
 
 import com.github.tand0.shogio.util.AbstractTable;
+import com.github.tand0.shogio.util.MoveLabel;
+import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.Table;
 
 import com.google.ai.edge.litert.Accelerator;
@@ -195,6 +197,63 @@ public class TFLiteManagerManagerTest {
                     singleNs / 1000.0 / tables.size(), manager.getBatchSize(),
                     batchNs / 1000.0 / tables.size()));
         }
+    }
+
+    /** Policy を、既定 (ふつうは GPU) と CPU で求めて比べ、速さも測る
+     * (model_policy.tflite が無いビルドでは飛ばす)
+     */
+    @Test
+    public void policyTest() {
+        final List<Table> all = positions();
+        final List<Table> tables = all.subList(0, Math.min(41, all.size()));  // バッチの倍数にしない
+        try (TFLiteManager manager = new TFLiteManager(assets());
+             TFLiteManager cpu = new TFLiteManager(assets(), Accelerator.CPU)) {
+            Assume.assumeTrue("model_policy.tflite が無い", cpu.hasPolicy());
+            Assert.assertTrue(manager.hasPolicy());
+            final List<PolicyTenso.Out> expected = cpu.runPolicyBatch(tables, List.of());
+            final List<PolicyTenso.Out> actual = manager.runPolicyBatch(tables, tables.subList(0, 3));
+            Assert.assertEquals(tables.size() + 3, actual.size());
+            int same = 0;
+            for (int i = 0; i < tables.size(); i++) {
+                Assert.assertEquals(MoveLabel.SIZE, actual.get(i).policy().length);
+                if (bestMove(tables.get(i), expected.get(i).policy()) == bestMove(tables.get(i), actual.get(i).policy())) {
+                    same++;
+                }
+            }
+            for (int i = tables.size(); i < actual.size(); i++) {
+                Assert.assertNotNull("勝率も一緒に求まる", actual.get(i).value());
+            }
+            for (TFLiteManager m : List.of(manager, cpu)) {
+                final long t0 = System.nanoTime();
+                for (int i = 0; i < 20; i++) {
+                    m.runPolicyBatch(tables.subList(0, 8), List.of());
+                }
+                Log.i(TAG, String.format("Policy %s: 8局面 %.1fms 一番の手が CPU と同じ=%d/%d",
+                        m.getPolicyAccelerator(), (System.nanoTime() - t0) / 20e6, same, tables.size()));
+            }
+            // GPU は FP16 で計算するので、値の近い手が入れ替わることはある
+            Assert.assertTrue("CPU と違いすぎる: " + same + "/" + tables.size(), tables.size() * 0.9 <= same);
+        }
+    }
+
+    /** 合法手の中で、Policy の値が一番大きい手
+     * @param table 局面
+     * @param policy Policy
+     * @return 指し手
+     */
+    private static int bestMove(Table table, float[] policy) {
+        final MoveLabel label = new MoveLabel(table);
+        int best = 0;
+        float max = Float.NEGATIVE_INFINITY;
+        for (AbstractTable child : table.createChild()) {
+            final int te = table.getNewTe(child.table);
+            final int index = label.toIndex(te);
+            if ((0 <= index) && (max < policy[index])) {
+                max = policy[index];
+                best = te;
+            }
+        }
+        return best;
     }
 
     /** 評価値の確認

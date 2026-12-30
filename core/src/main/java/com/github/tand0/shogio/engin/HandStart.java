@@ -1,5 +1,6 @@
 package com.github.tand0.shogio.engin;
 
+import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 
@@ -15,8 +16,10 @@ import java.util.regex.Pattern;
  * @param before 開始局面の前に指されていた手の数 (ふつうは 0。盤に並べた局面から始めるときに使う)
  * @param adjust 指し手の消費時間の合計に足す秒数 (0: 先手、1: 後手)。審判が消費時間を指定したときなどに使う
  * @param names 棋譜に書かれていた対局者名 (0: 先手、1: 後手。無ければ空)
+ * @param maxMoves 引き分けになる手数 (棋譜に Max_Moves があればその値。無ければ選手権ルールの 320 手)
  */
-public record HandStart(List<String> position, List<String> moves, int before, long[] adjust, String[] names) {
+public record HandStart(List<String> position, List<String> moves, int before, long[] adjust, String[] names,
+                        int maxMoves) {
     /** 棋譜のコメントに残す、再開に必要な情報 */
     private static final Pattern RESUME = Pattern.compile("^'resume before=(\\d+) adjust=(-?\\d+),(-?\\d+)$");
 
@@ -24,7 +27,8 @@ public record HandStart(List<String> position, List<String> moves, int before, l
      * @return 平手の開始局面
      */
     public static HandStart hirate() {
-        return new HandStart(List.of("PI", "+"), List.of(), 0, new long[2], new String[]{"", ""});
+        return new HandStart(List.of("PI", "+"), List.of(), 0, new long[2], new String[]{"", ""},
+                MaxMoves.DEFAULT);
     }
 
     /** 盤に並べた局面
@@ -34,7 +38,7 @@ public record HandStart(List<String> position, List<String> moves, int before, l
      */
     public static HandStart of(Table table, int before) {
         final HandStart start = new HandStart(
-                toPosition(table), List.of(), before, new long[2], new String[]{"", ""});
+                toPosition(table), List.of(), before, new long[2], new String[]{"", ""}, MaxMoves.DEFAULT);
         if (!start.tables().getLast().equals(table)) {
             throw new IllegalArgumentException("この局面からは始められません (駒の数を確認してください)");
         }
@@ -52,6 +56,7 @@ public record HandStart(List<String> position, List<String> moves, int before, l
         final String[] names = {"", ""};
         final long[] adjust = new long[2];
         int before = 0;
+        int maxMoves = MaxMoves.DEFAULT;
         String side = null;
         for (String raw : csa.split("\\R")) {
             final String line = raw.stripTrailing();
@@ -60,6 +65,8 @@ public record HandStart(List<String> position, List<String> moves, int before, l
                 before = Integer.parseInt(resume.group(1));
                 adjust[0] = Long.parseLong(resume.group(2));
                 adjust[1] = Long.parseLong(resume.group(3));
+            } else if (line.startsWith("'" + MaxMoves.KEY)) {
+                maxMoves = MaxMoves.parse(line.substring(1 + MaxMoves.KEY.length()));
             } else if (line.startsWith("N+")) {
                 names[0] = line.substring(2).trim();
             } else if (line.startsWith("N-")) {
@@ -83,7 +90,7 @@ public record HandStart(List<String> position, List<String> moves, int before, l
             position.add("PI");
         }
         position.add((side == null) ? "+" : side);
-        final HandStart start = new HandStart(position, moves, before, adjust, names);
+        final HandStart start = new HandStart(position, moves, before, adjust, names, maxMoves);
         start.tables();  // 指せない手が無いかを確かめる
         return start;
     }
@@ -96,7 +103,8 @@ public record HandStart(List<String> position, List<String> moves, int before, l
         if ((ply < before) || (ply() < ply)) {
             throw new IllegalArgumentException("手数は " + before + " から " + ply() + " までです");
         }
-        return new HandStart(position, List.copyOf(moves.subList(0, ply - before)), before, adjust, names);
+        return new HandStart(position, List.copyOf(moves.subList(0, ply - before)), before, adjust, names,
+                maxMoves);
     }
 
     /** 消費時間を指定する
@@ -110,7 +118,7 @@ public record HandStart(List<String> position, List<String> moves, int before, l
                 next[side] = used[side] - moveTime(side);
             }
         }
-        return new HandStart(position, moves, before, next, names);
+        return new HandStart(position, moves, before, next, names, maxMoves);
     }
 
     /** 何手目まで進んでいるか
@@ -200,7 +208,7 @@ public record HandStart(List<String> position, List<String> moves, int before, l
         for (int side = 0; side < 2; side++) {
             final StringBuilder hand = new StringBuilder((side == 0) ? "P+" : "P-");
             for (byte koma = TableDefine.pP; koma <= TableDefine.pR; koma++) {
-                hand.append(("00" + Table.getKomaToString(koma)).repeat(table.getTegoma(koma, side)));
+                hand.repeat("00" + Table.getKomaToString(koma), table.getTegoma(koma, side));
             }
             if (2 < hand.length()) {
                 lines.add(hand.toString());

@@ -58,8 +58,11 @@ public class A000All {
             new Named(A002DBSmall.class, A002DBSmall::main),
             new Named(A003DBDivide.class, A003DBDivide::main),
             new Named(A004DBSearch.class, A004DBSearch::main),
-            new Named(A005DBWrite.class, A005DBWrite::main),
-            new Named(A006RunPython.class, A006RunPython::main));
+            new Named(A005DBOverlook.class, A005DBOverlook::main),
+            new Named(A006DBWrite.class, A006DBWrite::main),
+            new Named(A007RunPython.class, A007RunPython::main),
+            new Named(A008PolicyWrite.class, A008PolicyWrite::main),
+            new Named(A009RunPolicy.class, A009RunPolicy::main));
 
     /**
      * 開始位置を求める
@@ -77,7 +80,7 @@ public class A000All {
             }
         }
         throw new IllegalArgumentException("unknown step: " + from
-                + " (A001, A002, A003, A004, A005, A006 のどれかを指定する)");
+                + " (A001, A002, A003, A004, A005, A006, A007, A008, A009 のどれかを指定する)");
     }
 
     /**

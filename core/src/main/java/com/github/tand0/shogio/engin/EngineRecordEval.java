@@ -53,6 +53,8 @@ public class EngineRecordEval extends Engine {
                 tables.add(addTable.table);
             }
             Float[] results = this.tensoInterface.runCompiledModelBatch(tables);
+            // 最初の局面が何手目を指した後か。turn は「次に指す手が何手目か」なので、最後の局面は turn - 1 手目を指した後
+            final int first = r.turn() - r.addTableList().size();
             for (int i = 0; i < r.addTableList().size() ; i++) {
                 AbstractTable addTable = r.addTableList().get(i);
                 Float result = results[i];
@@ -60,7 +62,7 @@ public class EngineRecordEval extends Engine {
                     continue; // 初期化が終わってない
                 }
                 MinMaxEvalTable eTable = new MinMaxEvalTable(
-                        addTable.table, result, r.turn());
+                        addTable.table, result, (r.turn() < 0) ? -1 : (first + i));
                 displayList.add(eTable);
             }
         }

@@ -17,13 +17,13 @@
             android:id="@+id/setting_connect"
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_connect" />
         <Button
             android:id="@+id/setting_stop"
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_stop" />
         <Space
             android:layout_width="fill_parent"
@@ -32,7 +32,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_ip" />
         <EditText
             android:id="@+id/setting_ip"
@@ -42,7 +42,7 @@
             android:hint="@string/setting_ip_hint"
             android:inputType="text"
             app:title="@string/setting_ip"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:minHeight="48dp" />
 
         <Button
@@ -50,19 +50,19 @@
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
             android:text="@string/ip_10_0_2_2"
-            android:layout_marginStart="100sp"
+            android:layout_marginStart="100dp"
             android:minHeight="48dp" />
         <Button
             android:id="@+id/ip_wdoor_c_u_tokyo_ac_jp"
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
             android:text="@string/ip_wdoor_c_u_tokyo_ac_jp"
-            android:layout_marginStart="100sp"
+            android:layout_marginStart="100dp"
             android:minHeight="48dp" />
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_port" />
         <EditText
             android:id="@+id/setting_port"
@@ -72,13 +72,13 @@
             android:hint="@string/setting_port_hint"
             android:autofillHints="@string/setting_port_hint"
             android:inputType="number"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:minHeight="48dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_user" />
         <EditText
             android:id="@+id/setting_user"
@@ -88,29 +88,39 @@
             android:hint="@string/setting_user_hint"
             android:autofillHints="@string/setting_user_hint"
             android:inputType="text"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:minHeight="48dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_pass" />
-        <EditText
-            android:id="@+id/setting_pass"
-            android:layout_width="fill_parent"
-            android:layout_height="match_parent"
-            app:title="@string/setting_pass"
-            android:hint="@string/setting_pass_hint"
-            android:autofillHints="@string/setting_pass_hint"
-            android:inputType="text"
-            android:layout_marginStart="25sp"
-            android:minHeight="48dp" />
+        <!-- 入力した文字は隠す。右端のアイコンで、表示と非表示を切り替える。
+             theme は、ほかの入力欄と同じ見た目 (下線) に戻すため (TextInputLayout の中では変わってしまう) -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/setting_pass_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="25dp"
+            app:boxBackgroundMode="none"
+            app:endIconMode="password_toggle"
+            app:hintEnabled="false">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/setting_pass"
+                android:theme="@style/Theme.ShogiO"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/setting_pass_hint"
+                android:autofillHints="@string/setting_pass_hint"
+                android:inputType="textPassword"
+                android:minHeight="48dp" />
+        </com.google.android.material.textfield.TextInputLayout>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_manual_hint" />
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/setting_manual"
@@ -119,14 +129,14 @@
             app:title="@string/setting_manual"
             android:hint="@string/setting_manual_hint"
             android:autofillHints="@string/setting_manual_hint"
-            android:layout_marginStart="100sp"
+            android:layout_marginStart="100dp"
             android:minHeight="48dp"
             android:checked="false"/>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_used_csa_extension_hint" />
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/setting_used_csa_extension"
@@ -135,14 +145,14 @@
             app:title="@string/setting_used_csa_extension"
             android:hint="@string/setting_used_csa_extension_hint"
             android:autofillHints="@string/setting_used_csa_extension_hint"
-            android:layout_marginStart="100sp"
+            android:layout_marginStart="100dp"
             android:minHeight="48dp"
             android:checked="false"/>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_gamename" />
         <EditText
             android:id="@+id/setting_gamename"
@@ -152,13 +162,13 @@
             android:hint="@string/setting_gamename_hint"
             android:autofillHints="@string/setting_gamename_hint"
             android:inputType="text"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:minHeight="48dp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_spinner" />
         <Spinner
             android:id="@+id/setting_spinner"
@@ -170,12 +180,12 @@
             android:entries="@array/sen_go_list"
             android:entryValues="@array/sen_go_list"
             android:minHeight="48dp"
-            android:layout_marginStart="25sp"/>
+            android:layout_marginStart="25dp"/>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_looping_hint" />
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/setting_looping"
@@ -184,14 +194,14 @@
             app:title="@string/setting_looping"
             android:hint="@string/setting_looping_hint"
             android:autofillHints="@string/setting_looping_hint"
-            android:layout_marginStart="100sp"
+            android:layout_marginStart="100dp"
             android:minHeight="48dp"
             android:checked="false"/>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="25sp"
+            android:layout_marginStart="25dp"
             android:text="@string/setting_explorer" />
         <TextView
             android:layout_width="wrap_content"
@@ -255,7 +265,7 @@
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
             android:text="@string/setting_save"
-            android:layout_marginStart="100sp"
+            android:layout_marginStart="100dp"
             android:minHeight="48dp" />
     </LinearLayout>
 </ScrollView>

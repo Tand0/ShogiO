@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Android 11 (API 30) 以前のバックアップのルール。
-   minSdk は 35 なので実際には使われないが、data_extraction_rules.xml と同じにしておく。
-   See https://developer.android.com/guide/topics/data/autobackup
--->
-<full-backup-content>
-    <!-- パスワード (AndSettingFragment.APP_SECRET) はバックアップしない -->
-    <exclude domain="sharedpref" path="app_secret.xml"/>
-</full-backup-content>

@@ -1,5 +1,6 @@
 package com.github.tand0.shogio.engin;
 
+import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.Table;
 
 import org.junit.Test;
@@ -109,19 +110,34 @@ public class HandGameTest {
         assertFalse(game.isOpponentTurn());
     }
 
+    /** 棋譜の Max_Moves を引き継ぐ。開始局面の前の手の分は、AI には引いて渡す */
+    @Test
+    public void maxMovesTest() {
+        final String csa = "'Max_Moves:4\nPI\n+\n+2726FU,T1\n-8384FU,T1\n";
+        final HandGame game = game(0, HandStart.parse(csa));
+        assertTrue(game.summary().contains("Max_Moves:4"));
+        assertTrue(game.toCsa().contains("'Max_Moves:4\n"));
+        game.aiLine("+2625FU");
+        assertEquals(List.of("-8485FU,T0", "#MAX_MOVES", "#CENSORED"), game.opponentMove("-8485FU"));
+        //
+        final HandGame later = game(0, HandStart.of(new Table(null, 0), 20));
+        assertTrue(later.summary().contains("Max_Moves:300"));
+        assertTrue(later.toCsa().contains("'Max_Moves:320\n"));
+    }
+
     /** 千日手は回数を知らせるだけにして、320 手で終わる */
     @Test
     public void repetitionAndMaxMovesTest() {
         final HandGame game = game(0, HandStart.hirate());
         final String[][] loop = {{"+2838HI", "-8272HI"}, {"+3828HI", "-7282HI"}};
-        for (int i = 0; i < HandGame.MAX_MOVES / 2; i++) {
+        for (int i = 0; i < MaxMoves.DEFAULT / 2; i++) {
             game.aiLine(loop[i % 2][0]);
             final List<String> last = game.opponentMove(loop[i % 2][1]);
             if (i == 5) {
                 assertEquals(12, game.view().repeatedPly());
                 assertNull(game.view().end());
             }
-            if (i == (HandGame.MAX_MOVES / 2) - 1) {
+            if (i == (MaxMoves.DEFAULT / 2) - 1) {
                 assertEquals(List.of("-7282HI,T0", "#MAX_MOVES", "#CENSORED"), last);
             }
         }

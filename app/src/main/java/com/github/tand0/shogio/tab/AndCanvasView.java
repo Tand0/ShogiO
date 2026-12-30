@@ -61,18 +61,6 @@ public class AndCanvasView extends View {
     /** 移動元の印の色 */
     private static final int COLOR_MARK_FROM = 0x40F07818;
 
-    /** グラフの背景の色 */
-    private static final int COLOR_GRAPH_BACK = 0xFFFBF7EE;
-
-    /** グラフの棒の色 (先手が良い) */
-    private static final int COLOR_GRAPH_SENTE = 0xFFC8604A;
-
-    /** グラフの棒の色 (後手が良い) */
-    private static final int COLOR_GRAPH_GOTE = 0xFF4A74A8;
-
-    /** グラフの現在の位置の色 */
-    private static final int COLOR_GRAPH_POS = 0xFF2E7D32;
-
     /** 盤の左端の列 (マスの大きさが単位。以下も同じ) */
     private static final int BOARD_LEFT = 2;
 
@@ -112,6 +100,21 @@ public class AndCanvasView extends View {
     /** 手番、成るかどうか、表示モードの文字の大きさ */
     private static final float STATE_SIZE = 0.7f;
 
+    /** グラフの背景の色 (グラフの色は、ダークモードでは values-night の色になる) */
+    private final int colorGraphBack = getContext().getColor(R.color.graph_back);
+
+    /** グラフの線の色 */
+    private final int colorGraphLine = getContext().getColor(R.color.graph_line);
+
+    /** グラフの棒の色 (先手が良い) */
+    private final int colorGraphSente = getContext().getColor(R.color.graph_sente);
+
+    /** グラフの棒の色 (後手が良い) */
+    private final int colorGraphGote = getContext().getColor(R.color.graph_gote);
+
+    /** グラフの現在の位置の色 */
+    private final int colorGraphPos = getContext().getColor(R.color.graph_pos);
+
     /** ペイント情報 */
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -144,9 +147,6 @@ public class AndCanvasView extends View {
 
     /** 成るかフラグ */
     private boolean isPromoteFlag = true;
-
-    /** エンジンへの要求 */
-    private EngineRequest engineRequest = null;
 
     /** evalTeTable 情報 */
     private List<? extends AbstractTable> displayResponse = null;
@@ -488,7 +488,7 @@ public class AndCanvasView extends View {
      */
     protected void onDrawGraph(@NonNull Canvas canvas) {
         paint.setStrokeWidth(2);
-        paint.setColor(COLOR_GRAPH_BACK); // 塗りつぶす色
+        paint.setColor(colorGraphBack); // 塗りつぶす色
         paint.setStyle(Paint.Style.FILL); // 塗りつぶしモードに設定
         float x0 = xMax * 14 / xRMax;
         float xMax = (float) getWidth();
@@ -499,7 +499,7 @@ public class AndCanvasView extends View {
         canvas.drawRect(x0, 0f, xMax, yMax, paint);
         //
         // ボタン部分の線を轢く
-        paint.setColor(COLOR_LINE);
+        paint.setColor(colorGraphLine);
         paint.setStyle(Paint.Style.STROKE);
         canvas.drawLine(x0, y0, xMax, y0, paint);
         //
@@ -526,8 +526,8 @@ public class AndCanvasView extends View {
             // 詰みの値 (±10) などが来ても、グラフの外にはみ出さないようにする
             final float x1 = Math.clamp(eval, 0f, 1f) * (xMax - x0) + x0;
             final float top = (i * barHeight) + y0;
-            // 先手が良い (中央より右) は赤、後手が良い (中央より左) は青
-            paint.setColor((xCenter <= x1) ? COLOR_GRAPH_SENTE : COLOR_GRAPH_GOTE);
+            // 先手が良い (中央より右) は青、後手が良い (中央より左) は赤
+            paint.setColor((xCenter <= x1) ? colorGraphSente : colorGraphGote);
             canvas.drawRect(Math.min(xCenter, x1), top + gap,
                     Math.max(xCenter, x1), top + barHeight - gap, paint);
         }
@@ -535,7 +535,7 @@ public class AndCanvasView extends View {
         // 現在の pos の横線を、棒に隠れないように最後にもう一度引く
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(4);
-        paint.setColor(COLOR_GRAPH_POS);
+        paint.setColor(colorGraphPos);
         canvas.drawLine(x0, yPos, xMax, yPos, paint);
     }
 
@@ -762,6 +762,7 @@ public class AndCanvasView extends View {
                             int te = Table.changeTeToInt(
                                     piece, targetX1, targetY1, (int) newX, (int) newY);
                             Table nextTable = new Table(oldNewTable.newTable(), te);
+                            final EngineRequest engineRequest = viewModel.getEngineRequest();
                             if (engineRequest != null) {
                                 EngineResponse res = new EngineResponse(
                                         tableTurn,
@@ -772,7 +773,7 @@ public class AndCanvasView extends View {
                                 } catch (InterruptedException e) {
                                     // EMPTY
                                 }
-                                engineRequest = null;
+                                viewModel.setEngineRequest(null);
                             } else {
                                 // 手動でテーブル更新
                                 viewModel.setOldNewTable(
@@ -896,13 +897,5 @@ public class AndCanvasView extends View {
         //
         // GUIを更新する
         this.invalidate();
-    }
-
-    /** 手動指しの設定
-     *
-     * @param engineRequest 将棋エンジンへの要求 (手動指しを止める場合は null)
-     */
-    public void updateEngineRequest(EngineRequest engineRequest) {
-        this.engineRequest = engineRequest;
     }
 }

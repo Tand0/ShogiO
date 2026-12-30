@@ -208,6 +208,17 @@ public class EnginePonderTest {
         System.out.println("cancel wait=" + (System.currentTimeMillis() - start) + " ms");
     }
 
+    /** 先読みしていないときに createNowExclusive() を呼んでも、次の先読みが飛ばされないこと */
+    @Test(timeout = 30_000)
+    public void ponderAfterExclusiveTest() throws Exception {
+        final RecordingEngine e = new RecordingEngine();
+        start(e);
+        e.createNowExclusive(new EngineRequest(r -> { }, 1,
+                List.of(new AbstractTable(ponderRoot())), false, 0));
+        e.send(ponderRequest(ponderRoot()));
+        assertNotNull("先読みが飛ばされた", e.ponders.poll(5, TimeUnit.SECONDS));
+    }
+
     /** 先読みを記録するだけのエンジン */
     private static class RecordingEngine extends Engine {
         /** 受け取った先読みの要求 */

@@ -63,6 +63,9 @@ public class EngineDatabase extends Engine {
             // 選べる手が無ければ指し手を返さず、ほかのエンジン (探索など) に任せる
             double best = 0;
             for (AbstractTable addTable : nextAddTableList) {
+                if (Repetition.judge(r.addTableList(), addTable.table) != Repetition.Result.NONE) {
+                    continue;  // 千日手になる手は、探索に任せる (引き分けでよいかは評価値による)
+                }
                 TableKey tableKey = new TableKey(addTable.table);
                 long[] key = tableKey.getKey();
                 long[] winLos = db.getData(key);

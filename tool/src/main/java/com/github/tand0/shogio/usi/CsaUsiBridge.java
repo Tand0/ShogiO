@@ -1,5 +1,7 @@
 package com.github.tand0.shogio.usi;
 
+import com.github.tand0.shogio.engin.EngineClock;
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileDescriptor;
@@ -47,7 +49,7 @@ public final class CsaUsiBridge {
     static final String CSA_EOF = CSA_PREFIX + "<EOF>";
 
     /** 既定の USI エンジン */
-    static final String DEFAULT_ENGINE = "D:/gitwork/Ari-Shogi-Server/Shogidokoro/Engine/Lesserkai.exe";
+    static final String DEFAULT_ENGINE = "D:/gitwork/shogi-etc/Shogidokoro/Engine/Lesserkai.exe";
 
     /** 対局の終わりを表す行 */
     private static final List<String> RESULTS = List.of("#WIN", "#LOSE", "#DRAW", "#CENSORED", "#CHUDAN");
@@ -251,7 +253,7 @@ public final class CsaUsiBridge {
         String loop() throws IOException, InterruptedException {
             long logoutDeadline = Long.MAX_VALUE;
             while (true) {
-                final long rest = logoutDeadline - System.currentTimeMillis();
+                final long rest = logoutDeadline - EngineClock.now();
                 if (rest <= 0) {
                     return result;  // LOGOUT の返事が来ないが、対局は終わっている
                 }
@@ -278,7 +280,7 @@ public final class CsaUsiBridge {
                     return (result != null) ? result : csa;
                 }
                 if ((result != null) && (logoutDeadline == Long.MAX_VALUE)) {
-                    logoutDeadline = System.currentTimeMillis() + 5000;
+                    logoutDeadline = EngineClock.now() + 5000;
                 }
             }
         }
@@ -381,10 +383,10 @@ public final class CsaUsiBridge {
             thinking = false;
             usi.send("stop");
             // bestmove を待ってから gameover を送る (待ち行列のほかの行は後で処理するので残す)
-            final long end = System.currentTimeMillis() + 5000;
+            final long end = EngineClock.now() + 5000;
             final List<String> keep = new ArrayList<>();
-            while (System.currentTimeMillis() < end) {
-                final String line = queue.poll(end - System.currentTimeMillis(), TimeUnit.MILLISECONDS);
+            while (EngineClock.now() < end) {
+                final String line = queue.poll(end - EngineClock.now(), TimeUnit.MILLISECONDS);
                 if ((line == null) || line.startsWith(UsiEngine.PREFIX + "bestmove")
                         || line.equals(UsiEngine.PREFIX + UsiEngine.EOF)) {
                     break;

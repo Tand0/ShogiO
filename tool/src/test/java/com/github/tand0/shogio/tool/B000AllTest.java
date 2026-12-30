@@ -71,8 +71,8 @@ public class B000AllTest {
         File savedModel = new File(tmp.newFolder("model_saved_model"), "saved_model.pb");
         Assert.assertTrue(savedModel.createNewFile());
         Path bin = tmp.newFolder("bin_mytable_total").toPath();
-        Files.writeString(bin.resolve(A005DBWrite.COUNT_FILE), "{}");
-        Files.writeString(bin.resolve(A005DBWrite.TRAIN_PREFIX + "0" + A005DBWrite.RECORD_SUFFIX), "x");
+        Files.writeString(bin.resolve(A006DBWrite.COUNT_FILE), "{}");
+        Files.writeString(bin.resolve(A006DBWrite.TRAIN_PREFIX + "0" + A006DBWrite.RECORD_SUFFIX), "x");
         File modelKeras = tmp.newFile("model.keras");
         Assert.assertTrue(searchDb.setLastModified(searchTime));
         Assert.assertTrue(savedModel.setLastModified(modelTime));
@@ -100,7 +100,7 @@ public class B000AllTest {
                 f.searchDb(), f.savedModel(), f.totalBinDir(), f.modelKeras(), true, true);
         Assert.assertEquals(3, actions.size());
         Assert.assertTrue(f.searchDb().exists());
-        Assert.assertTrue(Files.exists(f.totalBinDir().resolve(A005DBWrite.COUNT_FILE)));
+        Assert.assertTrue(Files.exists(f.totalBinDir().resolve(A006DBWrite.COUNT_FILE)));
         Assert.assertTrue(f.modelKeras().exists());
     }
 
@@ -112,7 +112,7 @@ public class B000AllTest {
                 f.searchDb(), f.savedModel(), f.totalBinDir(), f.modelKeras(), false, false);
         Assert.assertEquals(1, actions.size());  // 残すという表示だけ
         Assert.assertTrue(f.searchDb().exists());
-        Assert.assertTrue(Files.exists(f.totalBinDir().resolve(A005DBWrite.COUNT_FILE)));
+        Assert.assertTrue(Files.exists(f.totalBinDir().resolve(A006DBWrite.COUNT_FILE)));
     }
 
     /** 最初から学習し直す場合は、model.keras を .old にする */
@@ -131,6 +131,6 @@ public class B000AllTest {
         Assert.assertTrue(f.searchDb().delete());
         Assert.assertTrue(B000All.prepare(
                 f.searchDb(), f.savedModel(), f.totalBinDir(), f.modelKeras(), false, false).isEmpty());
-        Assert.assertTrue(Files.exists(f.totalBinDir().resolve(A005DBWrite.COUNT_FILE)));
+        Assert.assertTrue(Files.exists(f.totalBinDir().resolve(A006DBWrite.COUNT_FILE)));
     }
 }

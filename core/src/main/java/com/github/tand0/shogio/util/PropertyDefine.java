@@ -58,6 +58,9 @@ public interface PropertyDefine {
     /** この手数までの局面は、学習データに書き出さない (序盤は定跡で指すため)。設定が無ければ全部書き出す */
     String APP_DB_WRITE_SKIP_TURN = "app.db.write.skip.turn";
 
+    /** 最大手数 (PC の対局サーバが引き分けにする手数。学習の「終盤」の手数の上限にもなる)。無ければ 320 手 */
+    String APP_MAX_MOVES = "app.max.moves";
+
     /** 1 局だけの局面 (app.db.remain) から選んだ中盤の局面。探索で読み直して、学習に多めに混ぜる */
     String APP_DB_MIDDLE = "app.db.middle";
 
@@ -69,6 +72,9 @@ public interface PropertyDefine {
 
     /** 中盤の局面 (app.db.middle) を間引く割合の分母 (16 なら 16 局面に 1 つを選ぶ) */
     String APP_DB_MIDDLE_DIVIDE = "app.db.middle.divide";
+
+    /** 中盤の局面から model が選んだ手の後の局面 (model が見誤りやすい局面)。読み直した値だけを教師信号にして学習に混ぜる */
+    String APP_DB_OVERLOOK = "app.db.overlook";
 
     /** 学習結果の置き場を決めるパス (Python の学習が使う) */
     String APP_DB_EVAL = "app.db.eval";

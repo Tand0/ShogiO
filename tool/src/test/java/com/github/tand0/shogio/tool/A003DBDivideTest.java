@@ -92,7 +92,7 @@ public class A003DBDivideTest {
             Assert.assertEquals(A003DBDivide.isPicked(key, 16), A003DBDivide.isPicked(key.clone(), 16));
             if (A003DBDivide.isPicked(key, 16)) {
                 picked++;
-                validation += A005DBWrite.isValidation(key) ? 1 : 0;
+                validation += A006DBWrite.isValidation(key) ? 1 : 0;
             }
         }
         Assert.assertEquals(all / 16.0, picked, all / 16.0 * 0.05);

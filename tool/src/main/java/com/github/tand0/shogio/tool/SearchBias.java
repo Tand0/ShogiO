@@ -47,9 +47,9 @@ class SearchBias {
     private final double[] slopeSum = new double[BINS + 1];
 
     /**
-     * 進行度の区間を求める (進行度の決め方は A005DBWrite.searchLambda() と同じ)
+     * 進行度の区間を求める (進行度の決め方は A006DBWrite.searchLambda() と同じ)
      * @param turn 手数
-     * @param max 総手数 (A005DBWrite.toProgressMax() の後の値。0 以下の場合は終盤扱い)
+     * @param max 総手数 (A006DBWrite.toProgressMax() の後の値。0 以下の場合は終盤扱い)
      * @return 区間の番号 (0～BINS - 1)
      */
     static int bin(long turn, long max) {

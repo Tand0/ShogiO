@@ -1,5 +1,6 @@
 package com.github.tand0.shogio.tool;
 
+import com.github.tand0.shogio.util.MaxMoves;
 import com.github.tand0.shogio.util.DatabaseTable;
 import com.github.tand0.shogio.util.InputGen;
 import com.github.tand0.shogio.util.Material;
@@ -53,7 +54,7 @@ import java.util.zip.GZIPOutputStream;
  * 1 ファイルには最大 RECORDS_PER_FILE 局面を入れる。
  * </p>
  */
-public class A005DBWrite extends DBBase {
+public class A006DBWrite extends DBBase {
     /** 探索値の DB を使うかフラグ */
     private boolean useSearchFlag = false;
 
@@ -107,7 +108,7 @@ public class A005DBWrite extends DBBase {
     private RecordWriter valWriter = null;
 
     /** 学習データの gzip の圧縮レベル。
-     * 5 万局面で測ると、既定のレベル 6 は 1 局面 45 µs (A005 の書き出しの約 8 割)、レベル 1 は 13 µs だった。
+     * 5 万局面で測ると、既定のレベル 6 は 1 局面 45 µs (A006 の書き出しの約 8 割)、レベル 1 は 13 µs だった。
      * ファイルは約 1.9 倍になるが、圧縮しない場合の 6% ほどの大きさで済む
      */
     static final int GZIP_LEVEL = Deflater.BEST_SPEED;
@@ -277,9 +278,21 @@ public class A005DBWrite extends DBBase {
     }
 
     /** 平滑化の進行度が 1.0 (終盤) になる手数。
-     * 進行度は 手数 / この値 にする (それ以上の手数は 1.0)
+     * 進行度は 手数 / この値 にする (それ以上の手数は 1.0)。
+     * ふつうは 120 手。最大手数 (config.properties の app.max.moves) がそれより短ければ、最大手数にする
      */
-    public static final long PROGRESS_FULL_TURN = 120;
+    public static final long PROGRESS_FULL_TURN = progressFullTurn();
+
+    /** PROGRESS_FULL_TURN を最大手数から決める
+     * @return 手数
+     */
+    private static long progressFullTurn() {
+        try {
+            return MaxMoves.fullProgress(MaxMoves.parse(MyPropertiesAccess.getString(PropertyDefine.APP_MAX_MOVES)));
+        } catch (IOException e) {
+            return MaxMoves.fullProgress(MaxMoves.DEFAULT);  // 設定が読めない
+        }
+    }
 
     /**
      * 平滑化の進行度に使う「総手数」を決める。
@@ -367,6 +380,20 @@ public class A005DBWrite extends DBBase {
     void setSearchedOnly(boolean searchedOnly) {
         this.searchedOnly = searchedOnly;
     }
+
+    /** true: 勝敗を使わず、探索値だけを教師信号にする */
+    private boolean searchTargetOnly = false;
+
+    /**
+     * 探索値だけを教師信号にするかを設定する (見誤りやすい局面で使う。棋譜に無い局面なので、勝敗が分からない)
+     * @param searchTargetOnly true: 探索値だけを教師信号にする
+     */
+    void setSearchTargetOnly(boolean searchTargetOnly) {
+        this.searchTargetOnly = searchTargetOnly;
+    }
+
+    /** 勝敗が分からない局面の学習の重み (1 局だけの局面と同じにする) */
+    static final float SEARCH_TARGET_WEIGHT = getSampleWeight(TableDefine.ONE_WIN, TableDefine.ONE_LOS);
 
     /** 今の局面の探索値 (手番側の勝率。無い場合は null)。createSaveData() に渡すために使う */
     private Float searchEval = null;
@@ -510,7 +537,7 @@ public class A005DBWrite extends DBBase {
      * @throws IOException IO Exception
      */
     public static void main(String[] ignoredArg) throws SQLException, IOException {
-        A005DBWrite db = new A005DBWrite();
+        A006DBWrite db = new A006DBWrite();
 
         final String sourceDb = MyPropertiesAccess.toLocalPath(
                 MyPropertiesAccess.getString(A004DBSearch.READ_DB));
@@ -518,8 +545,9 @@ public class A005DBWrite extends DBBase {
         //
         // 序盤の局面は、定跡で指すので学習データに書き出さない (total と remain)。
         // estimate は初期局面から数手の局面だけを、学習の後の表示に使うので、そのまま書き出す
+        // (この手数 0 の行は、定跡ではなく、棋譜を集計した初期局面)
         final String where = skipOpeningWhere(MyPropertiesAccess.getString(PropertyDefine.APP_DB_WRITE_SKIP_TURN));
-        System.out.println("序盤の局面を除く条件: " + (where.isEmpty() ? "なし" : where));
+        System.out.println("序盤の局面を除く条件: " + where);
         //
         db.setUseSearchFlag(false);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_ESTIMATE});
@@ -537,6 +565,9 @@ public class A005DBWrite extends DBBase {
         // 中盤の局面 (A003DBDivide が選び、A004DBSearch が読み直したもの)
         writeMiddle(db);
         //
+        // 見誤りやすい局面 (A005DBOverlook が選び、読み直したもの)
+        writeOverlook(db);
+        //
         db.setUseSearchFlag(false);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_REMAIN});
         db.setSelectSql(SELECT_ALL_TABLE + where + ";");
@@ -544,29 +575,33 @@ public class A005DBWrite extends DBBase {
         runIfStale(db, List.of());
     }
 
+    /** 手数 0 の局面 (定跡ファイルだけにある局面と、初期局面) を除く条件 */
+    static final String WITHOUT_BOOK_WHERE = " WHERE (0 < t.turn)";
+
     /**
      * 序盤の局面を除く条件を作る。
      * 手数は turntable の turn (初期局面が 0)。何局にも出た局面は、いちばん早い手数が入っている。
      * 定跡ファイルだけにある局面は、手数が分からず 0 なので、これも除く (30 手目までの定跡で、対局では定跡で指す)。
-     * 棋譜にも出てくる定跡の局面には、棋譜の手数が入っている (MyTimer.TURN_UPDATE_WHERE)
+     * 棋譜にも出てくる定跡の局面には、棋譜の手数が入っている (MyTimer.TURN_UPDATE_WHERE)。
+     * 手数 0 の局面の勝敗は定跡から入れた値で、正確ではないので、設定が無くても (0 や負の値でも) 必ず除く
      * @param value 設定の値 (この手数までを除く。設定が無いとキーの名前が入っている)
-     * @return WHERE 句 (設定が無ければ空文字列)
+     * @return WHERE 句
      */
     static String skipOpeningWhere(String value) {
         if ((value == null) || value.isBlank() || value.equals(PropertyDefine.APP_DB_WRITE_SKIP_TURN)) {
-            return "";
+            return WITHOUT_BOOK_WHERE;
         }
-        return " WHERE (" + Integer.parseInt(value.trim()) + " < t.turn)";
+        return " WHERE (" + Math.max(0, Integer.parseInt(value.trim())) + " < t.turn)";
     }
 
     /**
      * 中盤の局面のうち、探索値がある局面だけを書き出す。
      * まだ読み直していない (最初の学習の前で model が無い) 場合は書き出さない (A001_create.py は混ぜずに学習する)
-     * @param db 書き出しに使う A005DBWrite
+     * @param db 書き出しに使う A006DBWrite
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
-    private static void writeMiddle(A005DBWrite db) throws SQLException, IOException {
+    private static void writeMiddle(A006DBWrite db) throws SQLException, IOException {
         if (!A003DBDivide.isMiddleEnabled()) {
             return;
         }
@@ -579,20 +614,48 @@ public class A005DBWrite extends DBBase {
         db.setUseSearchFlag(true);
         db.setSearchedOnly(true);
         db.setLoadDB(new String[] {PropertyDefine.APP_DB_MIDDLE});
-        db.setSelectSql(SELECT_ALL_TABLE + ";");
-        db.setCountSql(COUNT_TABLE + ";");
+        // 手数の範囲は A003DBDivide が選んでいるが、範囲を 0 からに変えても、手数 0 の局面は入れない
+        db.setSelectSql(SELECT_ALL_TABLE + WITHOUT_BOOK_WHERE + ";");
+        db.setCountSql(COUNT_TABLE + WITHOUT_BOOK_WHERE + ";");
         runIfStale(db, List.of(middleSearch));
         db.setSearchedOnly(false);
     }
 
     /**
+     * 見誤りやすい局面を、読み直した値だけを教師信号にして書き出す。まだ読み直していなければ書き出さない
+     * @param db 書き出しに使う A006DBWrite
+     * @throws SQLException SQL Exception
+     * @throws IOException IO Exception
+     */
+    private static void writeOverlook(A006DBWrite db) throws SQLException, IOException {
+        if (!A005DBOverlook.isEnabled()) {
+            return;
+        }
+        final File overlook = A005DBOverlook.overlookDb();
+        final File search = new File(A004DBSearch.toSearchDbPath(overlook.getPath()));
+        if (!overlook.exists() || !search.exists()) {
+            System.out.println("skip 見誤りやすい局面: 探索値の DB がまだありません: " + search);
+            return;
+        }
+        db.setUseSearchFlag(true);
+        db.setSearchedOnly(true);
+        db.setSearchTargetOnly(true);
+        db.setLoadDB(new String[] {PropertyDefine.APP_DB_OVERLOOK});
+        db.setSelectSql(SELECT_ALL_TABLE + ";");
+        db.setCountSql(COUNT_TABLE + ";");
+        runIfStale(db, List.of(search));
+        db.setSearchedOnly(false);
+        db.setSearchTargetOnly(false);
+    }
+
+    /**
      * 学習データを書き出す。読み込む DB か、ほかに使うファイルが学習データより新しければ、作り直す
-     * @param db 読み込む DB などを設定した A005DBWrite
+     * @param db 読み込む DB などを設定した A006DBWrite
      * @param others 読み込む DB のほかに使うファイル (探索値の DB など)
      * @throws SQLException SQL Exception
      * @throws IOException IO Exception
      */
-    static void runIfStale(A005DBWrite db, List<File> others) throws SQLException, IOException {
+    static void runIfStale(A006DBWrite db, List<File> others) throws SQLException, IOException {
         final String binDir = db.setTargetDb();
         final List<File> sources = new ArrayList<>(db.loadDbFiles());
         sources.addAll(others);
@@ -602,7 +665,7 @@ public class A005DBWrite extends DBBase {
         db.setOverrideFlag(false);
     }
 
-    /** 元のファイルのどれかが、学習データ (A005 が最後に書く count.json) より新しいか
+    /** 元のファイルのどれかが、学習データ (A006 が最後に書く count.json) より新しいか
      * @param sources 元のファイル (読み込む DB、探索値の DB。無いファイルは比べない)
      * @param binDir 学習データのフォルダ
      * @return 元のファイルのどれかの方が新しい場合は true。学習データが無い場合は false
@@ -768,7 +831,9 @@ public class A005DBWrite extends DBBase {
                             final double v = rs.getDouble("seval");
                             if (!rs.wasNull()) {
                                 eval = v;
-                                addSearchBias(rs, (float) v);
+                                if (!searchTargetOnly) {
+                                    addSearchBias(rs, (float) v);
+                                }
                             }
                         }
                         out.writeDouble(eval);
@@ -786,7 +851,7 @@ public class A005DBWrite extends DBBase {
                     }
                 }
             }
-            if (withSearch) {
+            if (withSearch && !searchTargetOnly) {
                 System.out.println(searchBias);
             }
             //
@@ -941,6 +1006,16 @@ public class A005DBWrite extends DBBase {
         Files.delete(dir);  // 知らないファイルが残っている場合は DirectoryNotEmptyException
     }
 
+    /** テスト用に、書き出し先を開いて今の局面の探索値を入れる
+     * @param dir 出力先のフォルダ
+     * @param search 探索値
+     */
+    void openForTest(Path dir, Float search) {
+        trainWriter = new RecordWriter(dir, TRAIN_PREFIX, RECORDS_PER_FILE);
+        valWriter = new RecordWriter(dir, VAL_PREFIX, RECORDS_PER_FILE);
+        searchEval = search;
+    }
+
     /**
      * 終了処理 (学習用と推定用のファイルを閉じる)
      * @throws IOException 閉じられなかった場合
@@ -980,6 +1055,19 @@ public class A005DBWrite extends DBBase {
             }
             //
             //inputGen.print(input); // 表示
+            //
+            // 勝敗が分からない局面は、探索値をそのまま教師信号にする (勝敗が無いので、偏りの補正もしない)
+            if (searchTargetOnly) {
+                if (searchEval == null) {
+                    throw new IOException("探索値がありません: " + tableKey);
+                }
+                mixedCount++;
+                bufferRec.putFloat(Math.clamp(searchEval, 0.0f, 1.0f));
+                bufferRec.putFloat(SEARCH_TARGET_WEIGHT);
+                final RecordWriter target = isValidation(tableKey.getKey()) ? valWriter : trainWriter;
+                target.write(bufferRec.array(), RECORD_BYTES);
+                return;
+            }
             //
             // 教師信号
             float output = moverResultRate(table, win, los, turn, max);

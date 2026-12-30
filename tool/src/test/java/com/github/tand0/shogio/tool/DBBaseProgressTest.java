@@ -19,9 +19,9 @@ public class DBBaseProgressTest {
     public void withProgressTest() {
         Assert.assertEquals(MyTimer.SELECT_ALL_TABLE + " WHERE " + DBBase.PROGRESS_FUNCTION + "(m.key1) ORDER BY RANDOM();",
                 DBBase.withProgress(MyTimer.SELECT_ALL_TABLE + " ORDER BY RANDOM();"));
-        Assert.assertEquals(A005DBWrite.SELECT_ALL_TABLE_WITH_SEARCH
+        Assert.assertEquals(A006DBWrite.SELECT_ALL_TABLE_WITH_SEARCH
                         + " WHERE " + DBBase.PROGRESS_FUNCTION + "(m.key1) ORDER BY RANDOM();",
-                DBBase.withProgress(A005DBWrite.SELECT_ALL_TABLE_WITH_SEARCH + " ORDER BY RANDOM();"));
+                DBBase.withProgress(A006DBWrite.SELECT_ALL_TABLE_WITH_SEARCH + " ORDER BY RANDOM();"));
         //
         // ORDER BY が無い場合と、WHERE が既にある場合はそのまま
         final String noOrder = MyTimer.SELECT_ALL_TABLE + " WHERE (10 < (win + los))";

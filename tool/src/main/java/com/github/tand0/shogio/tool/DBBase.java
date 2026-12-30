@@ -171,7 +171,7 @@ public abstract class DBBase extends MyTimer {
 
     /**
      * 作りかけの名前で書いてから本来の名前に変えるなら true を返す。
-     * 保存先が DB ファイルでないクラス (フォルダに書き出す A005DBWrite など) は false を返すように上書きする。
+     * 保存先が DB ファイルでないクラス (フォルダに書き出す A006DBWrite など) は false を返すように上書きする。
      * @return true: 作りかけの名前で書く、false: 保存先に直接書く
      */
     protected boolean useTempDb() {
