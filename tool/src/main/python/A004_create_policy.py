@@ -22,6 +22,7 @@ app.model.kind で選んだ model の置き場 (model.keras のフォルダ) に
 import glob
 import math
 import os
+import pathlib
 import time
 
 import numpy as np
@@ -72,15 +73,13 @@ WEIGHT_DECAY = 1e-4
 MIN_TOP1 = 35.0
 
 # 1 局面の形 (A008PolicyWrite のクラスの説明を参照)
-INPUT_FIELDS = [("koma", "u1", (81,)), ("hand", "u1", (14,)), ("danger", "<f2", (162,)), ("move", "<i2"), ("turn", "<i2")]
+INPUT_FIELDS = [("koma", "u1", (81,)), ("hand", "u1", (14,)), ("danger", "u1", (162,)), ("move", "<i2"), ("turn", "<i2")]
 TRAIN_DTYPE = np.dtype(INPUT_FIELDS)
 VAL_DTYPE = np.dtype(INPUT_FIELDS + [("legal_count", "<i2"), ("legal", "<i2", (600,))])
 
-# 持ち駒の枚数の最大 (InputGen が割っている数。先手と後手)
-HAND_MAX = [18, 4, 4, 4, 4, 2, 2] * 2
-
-# 駒の種類の数 (先手と後手)
-KOMA_KINDS = 28
+# 1 局面の形を書いたファイル (A008PolicyWrite.FORMAT_FILE) と、その中身 (A008PolicyWrite.format())
+FORMAT_NAME = "format.txt"
+FORMAT_TEXT = f"input=uint8 train={TRAIN_DTYPE.itemsize} val={VAL_DTYPE.itemsize}"
 
 
 @tf.function
@@ -90,17 +89,32 @@ def decode(koma, hand, danger):
     Args:
         koma: マスごとの駒の番号 (バッチ, 81)。0 は駒なし。
         hand: 持ち駒の枚数 (バッチ, 14)。
-        danger: 利き (バッチ, 162)。
+        danger: 利きの数 (バッチ, 162)。
 
     Returns:
         (バッチ, 9, 9, 44) の入力。
     """
     size = tf.shape(koma)[0]
-    x = tf.one_hot(tf.cast(koma, tf.int32), KOMA_KINDS + 1)[:, :, 1:]
-    hands = tf.cast(hand, tf.float32) / tf.constant(HAND_MAX, tf.float32)
+    x = tf.one_hot(tf.cast(koma, tf.int32), base.KOMA_KINDS + 1)[:, :, 1:]
+    hands = tf.cast(hand, tf.float32) / tf.constant(base.HAND_MAX, tf.float32)
     hands = tf.tile(hands[:, None, :], [1, 81, 1])
-    dangers = tf.reshape(tf.cast(danger, tf.float32), [size, 81, 2])
-    return tf.reshape(tf.concat([x, hands, dangers], -1), [size, 9, 9, KOMA_KINDS + 14 + 2])
+    dangers = tf.reshape(tf.gather(base.DANGER_TABLE, tf.cast(danger, tf.int32)), [size, 81, 2])
+    return tf.reshape(tf.concat([x, hands, dangers], -1), [size, 9, 9, base.INPUT_CHANNELS])
+
+
+def check_format(bin_dir: str) -> None:
+    """学習データの 1 局面の形が、このスクリプトで読む形と同じか確かめる (違うまま読むと、中身がずれる)。
+
+    Args:
+        bin_dir: 学習データのフォルダ。
+
+    Raises:
+        ValueError: 形が違う、または形が分からない場合。
+    """
+    path = pathlib.Path(bin_dir, FORMAT_NAME)
+    text = path.read_text(encoding="utf-8").strip() if path.exists() else "(none)"
+    if text != FORMAT_TEXT:
+        raise ValueError(f"Run A008 again: {path}, expected '{FORMAT_TEXT}', got '{text}'")
 
 
 def build_policy(value_model: models.Model) -> tuple[models.Model, models.Model]:
@@ -359,6 +373,7 @@ def main(epochs: float = EPOCHS, min_top1: float = MIN_TOP1) -> None:
         base.copy_to_assets([tflite, large])
         return
     #
+    check_format(bin_dir)
     data = np.concatenate([np.fromfile(path, TRAIN_DTYPE) for path in train_files])
     val = np.concatenate([np.fromfile(path, VAL_DTYPE) for path in val_files])
     print(f"Policy records: train={len(data):,}, val={len(val):,}, model={source}", flush=True)

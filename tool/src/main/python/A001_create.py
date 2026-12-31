@@ -158,6 +158,9 @@ HAND_MAX = [18, 4, 4, 4, 4, 2, 2] * 2
 # 1 つのマスに効く駒の数の上限 (これより大きい値は無い)
 DANGER_MAX = 18
 
+# 利きの数から、入力の値への変換表 (Java で float16 に丸めて書いていたときと同じ値)
+DANGER_TABLE = (np.arange(DANGER_MAX + 1, dtype=np.float32) * np.float32(0.1)).astype(np.float16).astype(np.float32)
+
 # 入力の大きさ (バイト。A006DBWrite.INPUT_BYTES と同じ) と、戻した後のチャネル数 (InputGen.MAX_CHANNEL と同じ)
 INPUT_BYTES = 81 + len(HAND_MAX) + 81 * 2
 INPUT_CHANNELS = KOMA_KINDS + len(HAND_MAX) + 2
@@ -281,7 +284,6 @@ def make_parse_batch(channel_max: int) -> ParseBatch:
     counts = np.arange(max(HAND_MAX) + 1, dtype=np.float32)
     hand_table = (counts[None, :] / hand_max[:, None]).astype(np.float16).astype(np.float32).reshape(-1)
     hand_base = np.arange(len(HAND_MAX), dtype=np.int32) * len(counts)
-    danger_table = (np.arange(DANGER_MAX + 1, dtype=np.float32) * np.float32(0.1)).astype(np.float16).astype(np.float32)
 
     def parse_batch(raw: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor, tf.Tensor]:
         data = tf.cast(tf.io.decode_raw(tf.strings.substr(raw, 0, INPUT_BYTES), tf.uint8), tf.int32)
@@ -290,7 +292,7 @@ def make_parse_batch(channel_max: int) -> ParseBatch:
         koma = tf.one_hot(koma - 1, KOMA_KINDS)  # 駒なし (-1) は全部 0 になる
         hand = tf.gather(hand_table, hand + hand_base)
         hand = tf.tile(hand[:, None, :], [1, 81, 1])  # 全てのマスに同じ値を入れる
-        danger = tf.reshape(tf.gather(danger_table, danger), (-1, 81, 2))
+        danger = tf.reshape(tf.gather(DANGER_TABLE, danger), (-1, 81, 2))
         # 添字の順は [x, y, チャネル]
         x = tf.reshape(tf.concat([koma, hand, danger], axis=2), (-1, 9, 9, INPUT_CHANNELS))
         # 教師信号と重み (float32)

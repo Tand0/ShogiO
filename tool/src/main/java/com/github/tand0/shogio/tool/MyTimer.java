@@ -47,26 +47,30 @@ public class MyTimer {
             PRIMARY KEY (key1, key2, key3, key4)
         );""";
 
-    /** 投入する SQL。同じ局面があれば win と los を加算する。
+    /** 同じ局面があれば win と los を加算する SQL の後半 (INSERT_SQL と ATTACH_DATABASE で使う)。
      * 値が 1 (ONE_LOS) は「回数なし」の印なので足さない。
      * また、今の値が 1 (印のまま) なら、足さずに入れる値で置き換える
      * (足すと印の 1 が回数として残り、入れた順番で勝率が変わってしまうため)
      */
-    public static final String INSERT_SQL = """
-        INSERT INTO mytable (key1, key2, key3, key4, win, los)
-            VALUES (?, ?, ?, ?, ?, ?)
+    private static final String ADD_ON_CONFLICT = """
             ON CONFLICT(key1, key2, key3, key4)
             DO UPDATE SET
                 win = CASE
                     WHEN excluded.win = 1 THEN mytable.win
                     WHEN mytable.win = 1 THEN excluded.win
                     ELSE mytable.win + excluded.win
-            END,
+                END,
                 los = CASE
                     WHEN excluded.los = 1 THEN mytable.los
                     WHEN mytable.los = 1 THEN excluded.los
                     ELSE mytable.los + excluded.los
-            END;""";
+                END;""";
+
+    /** 投入する SQL。同じ局面があれば win と los を加算する (ADD_ON_CONFLICT) */
+    public static final String INSERT_SQL = """
+        INSERT INTO mytable (key1, key2, key3, key4, win, los)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """ + ADD_ON_CONFLICT;
 
     /** 総手数 (max) がこの値以下の行は、手数が分からない (棋譜ではない定跡から入れた局面。turn = 0、max = 1) */
     static final long UNKNOWN_TURN_MAX = 1;
@@ -82,15 +86,19 @@ public class MyTimer {
             + " OR (((max <= " + UNKNOWN_TURN_MAX + ") = (excluded.max <= " + UNKNOWN_TURN_MAX + "))"
             + " AND (excluded.turn < turn))";
 
-    /** 投入する SQL。同じ局面があれば、TURN_UPDATE_WHERE の条件で手数を置き換える */
-    public static final String INSERT_TURN_SQL = """
-        INSERT INTO turntable (key1, key2, key3, key4, turn, max)
-            VALUES (?, ?, ?, ?, ?, ?)
+    /** 同じ局面があれば手数を置き換える SQL の後半 (INSERT_TURN_SQL と ATTACH_TURN_DATABASE で使う) */
+    private static final String TURN_ON_CONFLICT = """
             ON CONFLICT(key1, key2, key3, key4)
             DO UPDATE SET
                 turn = excluded.turn,
                 max  = excluded.max
         """ + TURN_UPDATE_WHERE + ";";
+
+    /** 投入する SQL。同じ局面があれば、TURN_UPDATE_WHERE の条件で手数を置き換える */
+    public static final String INSERT_TURN_SQL = """
+        INSERT INTO turntable (key1, key2, key3, key4, turn, max)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """ + TURN_ON_CONFLICT;
 
     /** データベースをアタッチする (加算の仕方は INSERT_SQL と同じ)。
      * 主キーの順に並べてから書き込む。ばらばらの順に書き込むと、B-tree のあちこちのページを読み書きして、とても遅い。
@@ -102,18 +110,7 @@ public class MyTimer {
             SELECT key1, key2, key3, key4, win, los FROM a.mytable NOT INDEXED
                 WHERE true
                 ORDER BY key1, key2, key3, key4, rowid
-                ON CONFLICT(key1, key2, key3, key4)
-                DO UPDATE SET
-                    win = CASE
-                        WHEN excluded.win = 1 THEN mytable.win
-                        WHEN mytable.win = 1 THEN excluded.win
-                        ELSE mytable.win + excluded.win
-                    END,
-                    los = CASE
-                        WHEN excluded.los = 1 THEN mytable.los
-                        WHEN mytable.los = 1 THEN excluded.los
-                        ELSE mytable.los + excluded.los
-                    END;""";
+        """ + ADD_ON_CONFLICT;
 
     /** データベースをアタッチする (並べ替えの理由は ATTACH_DATABASE と同じ) */
     public static final String ATTACH_TURN_DATABASE = """
@@ -121,11 +118,7 @@ public class MyTimer {
             SELECT key1, key2, key3, key4, turn, max FROM a.turntable NOT INDEXED
                 WHERE true
                 ORDER BY key1, key2, key3, key4, rowid
-                ON CONFLICT(key1, key2, key3, key4)
-                DO UPDATE SET
-                    turn = excluded.turn,
-                    max  = excluded.max
-        """ + TURN_UPDATE_WHERE;
+        """ + TURN_ON_CONFLICT;
 
     /** データをselectする。
      * ※ 最後の ";" はわざと削除しています。続きで whereを付け加える場合があります

@@ -70,6 +70,7 @@ public class A008PolicyWriteTest {
         gen.updateTable(table);
         final float[] expected = gen.getInput();
         final int[] max = {18, 4, 4, 4, 4, 2, 2};
+        final int input = A006DBWrite.INPUT_BYTES;
         for (int p = 0; p < 81; p++) {
             final int at = p * InputGen.MAX_CHANNEL;
             for (int c = 0; c < 28; c++) {
@@ -79,17 +80,17 @@ public class A008PolicyWriteTest {
                 Assert.assertEquals(expected[at + 28 + c], row.get(81 + c) / (float) max[c % 7], 1e-6f);
             }
             for (int d = 0; d < 2; d++) {
-                Assert.assertEquals(expected[at + 42 + d], Float.float16ToFloat(row.getShort(95 + (p * 2 + d) * 2)), 1e-3f);
+                Assert.assertEquals(expected[at + 42 + d], row.get(95 + p * 2 + d) * 0.1f, 1e-6f);
             }
         }
         final int answer = new MoveLabel(table).toIndex(te);
-        Assert.assertEquals(answer, row.getShort(419));
-        Assert.assertEquals(4, row.getShort(421));
-        final int count = row.getShort(423);
+        Assert.assertEquals(answer, row.getShort(input));
+        Assert.assertEquals(4, row.getShort(input + 2));
+        final int count = row.getShort(input + 4);
         Assert.assertEquals(table.createChild().size(), count);
         boolean found = false;
         for (int i = 0; i < A008PolicyWrite.LEGAL_MAX; i++) {
-            final int index = row.getShort(425 + i * 2);
+            final int index = row.getShort(input + 6 + i * 2);
             Assert.assertEquals(i < count, 0 <= index);
             found |= index == answer;
         }
@@ -108,7 +109,7 @@ public class A008PolicyWriteTest {
         Assert.assertEquals(count * A008PolicyWrite.TRAIN_BYTES, out.size());
         final ByteBuffer rows = ByteBuffer.wrap(out.toByteArray()).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < count; i++) {
-            Assert.assertEquals("先手の手だけ", 0, rows.getShort(i * A008PolicyWrite.TRAIN_BYTES + 421) % 2);
+            Assert.assertEquals("先手の手だけ", 0, rows.getShort(i * A008PolicyWrite.TRAIN_BYTES + A006DBWrite.INPUT_BYTES + 2) % 2);
         }
         for (String text : List.of(csa("", "", "%TORYO"), csa(high, low, "%TIME_UP"), "V2\nPI\n+\n%TORYO\n")) {
             Assert.assertEquals(0, A008PolicyWrite.writeGame("g.csa", text, A008PolicyWrite.Use.TRAIN, out));
@@ -162,7 +163,7 @@ public class A008PolicyWriteTest {
             }
         }
         final Path dir = folder.newFolder("bin").toPath();
-        A008PolicyWrite.write(zip, dir);
+        A008PolicyWrite.write(zip, dir, false);
         final Path train = dir.resolve("train_w.bin");
         final Path val = dir.resolve("val_w.bin");
         Assert.assertEquals(A008PolicyWrite.POSITIONS * A008PolicyWrite.TRAIN_BYTES, Files.size(train));
@@ -171,10 +172,28 @@ public class A008PolicyWriteTest {
             Assert.assertEquals("作りかけのファイルは残らない", 2, files.count());
         }
         Files.write(train, new byte[0]);
-        A008PolicyWrite.write(zip, dir);
+        A008PolicyWrite.write(zip, dir, false);
         Assert.assertEquals("新しければ飛ばす", 0, Files.size(train));
+        A008PolicyWrite.write(zip, dir, true);
+        Assert.assertNotEquals("形が違えば、新しくても作り直す", 0, Files.size(train));
+        Files.write(train, new byte[0]);
         Assert.assertTrue(zip.setLastModified(val.toFile().lastModified() + 10_000));
-        A008PolicyWrite.write(zip, dir);
+        A008PolicyWrite.write(zip, dir, false);
         Assert.assertNotEquals("棋譜が新しければ作り直す", 0, Files.size(train));
+    }
+
+    /** 形の印が無い (前の形で書いた) フォルダと、印が違うフォルダは、作り直しになる
+     * @throws IOException 読み書きできない場合 */
+    @Test
+    public void isOtherFormatTest() throws IOException {
+        // A004_create_policy.py の FORMAT_TEXT と同じ (違うと、Python 側が学習を止める)
+        Assert.assertEquals("input=uint8 train=261 val=1463", A008PolicyWrite.format());
+        final Path dir = folder.newFolder("format").toPath();
+        Assert.assertTrue(A008PolicyWrite.isOtherFormat(dir));
+        final Path file = dir.resolve(A008PolicyWrite.FORMAT_FILE);
+        Files.writeString(file, A008PolicyWrite.format() + "\n", StandardCharsets.UTF_8);
+        Assert.assertFalse(A008PolicyWrite.isOtherFormat(dir));
+        Files.writeString(file, "input=float16 train=423 val=1625\n", StandardCharsets.UTF_8);
+        Assert.assertTrue(A008PolicyWrite.isOtherFormat(dir));
     }
 }

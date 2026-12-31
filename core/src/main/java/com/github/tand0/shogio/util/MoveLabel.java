@@ -46,8 +46,10 @@ public final class MoveLabel {
     public MoveLabel(Table table) {
         this.table = table;
         this.flipY = table.getSide() != 0;
-        final Table fv = this.flipY ? table.flippingVertical() : table;
-        this.flipX = 0 < fv.compareTo(fv.flippingHorizontal());  // InputGen.updateTable() と同じ選び方
+        // 入力 (InputGen.updateTable()) と必ず同じ向きになるように、同じメソッドで選ぶ
+        final Table horizontal = Table.createNullTable();
+        this.flipX = InputGen.normalize(
+                table, this.flipY ? Table.createNullTable() : null, horizontal) == horizontal;
     }
 
     /** 指し手を番号にする

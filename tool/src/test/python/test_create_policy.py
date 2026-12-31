@@ -41,15 +41,28 @@ def records(count: int) -> np.ndarray:
     data = np.zeros(count, policy.TRAIN_DTYPE)
     data["koma"] = rng.integers(0, 29, (count, 81))
     data["hand"] = rng.integers(0, 3, (count, 14))
-    data["danger"] = rng.random((count, 162))
+    data["danger"] = rng.integers(0, 19, (count, 162))
     data["move"] = data["koma"][:, 0] % 2
     return data
 
 
 def test_record_size():
     """1 局面の大きさは A008PolicyWrite と同じ。"""
-    assert policy.TRAIN_DTYPE.itemsize == 423
-    assert policy.VAL_DTYPE.itemsize == 423 + 2 + 1200
+    assert policy.TRAIN_DTYPE.itemsize == base.INPUT_BYTES + 4 == 261
+    assert policy.VAL_DTYPE.itemsize == 261 + 2 + 1200
+
+
+def test_check_format(tmp_path):
+    """形の印が無いか違えば、読まずに止める。印の中身は A008PolicyWrite.format() と同じ。"""
+    assert policy.FORMAT_TEXT == "input=uint8 train=261 val=1463"
+    with pytest.raises(ValueError):
+        policy.check_format(str(tmp_path))
+    path = tmp_path / policy.FORMAT_NAME
+    path.write_text("input=float16 train=423 val=1625\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        policy.check_format(str(tmp_path))
+    path.write_text(policy.FORMAT_TEXT + "\n", encoding="utf-8")
+    policy.check_format(str(tmp_path))
 
 
 def test_decode():
@@ -63,8 +76,10 @@ def test_decode():
         assert flat[1, p, :28].sum() == (koma > 0)
         if koma > 0:
             assert flat[1, p, koma - 1] == 1
-    assert np.allclose(flat[1, :, 28:42], data["hand"][1] / np.array(policy.HAND_MAX))
-    assert np.allclose(flat[1, :, 42:], data["danger"][1].reshape(81, 2))
+    assert np.allclose(flat[1, :, 28:42], data["hand"][1] / np.array(base.HAND_MAX))
+    # 前の形 (0.1 倍を float16 で書いていた) と、ビット単位で同じ値になる
+    old = (data["danger"][1].astype(np.float32) * np.float32(0.1)).astype(np.float16).astype(np.float32)
+    assert np.array_equal(flat[1, :, 42:], old.reshape(81, 2))
 
 
 def test_legal_rank():

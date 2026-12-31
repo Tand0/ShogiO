@@ -45,7 +45,7 @@ import java.util.zip.ZipFile;
  * </p>
  * 1 局面の形 (リトルエンディアン。A004_create_policy.py が同じ形で読む):
  * <ul>
- * <li>マスごとの駒の番号 81 バイト (0 は駒なし)、持ち駒の枚数 14 バイト、利き 162 × float16 (InputGen の入力を詰めたもの)</li>
+ * <li>InputGen の入力を詰めたもの (駒の番号 81、持ち駒の枚数 14、利きの数 162 バイト。{@link A006DBWrite#putInput} と同じ形)</li>
  * <li>指し手の番号 short ({@link MoveLabel})、手数 short</li>
  * <li>確認用だけ: 合法手の数 short、合法手の番号 {@value #LEGAL_MAX} × short (余りは -1)</li>
  * </ul>
@@ -54,6 +54,9 @@ public class A008PolicyWrite {
 
     /** 学習データを置くフォルダの名前 */
     static final String BIN_DIR = "bin_policy";
+
+    /** 1 局面の形を書くファイル (最後に書く。Python 側でも確かめる) */
+    static final String FORMAT_FILE = "format.txt";
 
     /** floodgate の棋譜の名前の始まり (自己対局の棋譜にもレートの行があるので、名前で見分ける) */
     static final String FLOODGATE = "wdoor+floodgate";
@@ -74,7 +77,7 @@ public class A008PolicyWrite {
     static final int TRAIN_PERCENT = 50;
 
     /** 学習用の 1 局面の大きさ (バイト) */
-    static final int TRAIN_BYTES = 81 + 14 + 162 * 2 + 2 + 2;
+    static final int TRAIN_BYTES = A006DBWrite.INPUT_BYTES + 2 + 2;
 
     /** 確認用に書く合法手の数の上限 (将棋の合法手は最大 593 手) */
     static final int LEGAL_MAX = 600;
@@ -84,12 +87,6 @@ public class A008PolicyWrite {
 
     /** 同時に読む棋譜のファイルの数 */
     private static final int THREADS = 3;
-
-    /** 持ち駒の枚数の最大 (InputGen が割っている数。歩、香、桂、銀、金、角、飛) */
-    private static final int[] HAND_MAX = {18, 4, 4, 4, 4, 2, 2};
-
-    /** 駒の種類の数 (先手と後手) */
-    private static final int KOMA_KINDS = 28;
 
     /** 棋譜 1 局の処理 */
     @FunctionalInterface
@@ -247,7 +244,7 @@ public class A008PolicyWrite {
         final ByteBuffer row = ByteBuffer.allocate((use == Use.VAL) ? VAL_BYTES : TRAIN_BYTES)
                 .order(ByteOrder.LITTLE_ENDIAN);
         inputGen.updateTable(table);
-        putInput(row, inputGen.getInput());
+        A006DBWrite.putInput(row, inputGen.getInput());
         row.putShort((short) answer).putShort((short) turn);
         if (use == Use.VAL) {
             final List<TableInfo> children = table.createChild();
@@ -269,30 +266,6 @@ public class A008PolicyWrite {
             }
         }
         return row.array();
-    }
-
-    /** 入力を詰めて書く (そのまま float で書くより 30 倍小さい)
-     * @param row 書き込む先
-     * @param input InputGen の入力
-     */
-    private static void putInput(ByteBuffer row, float[] input) {
-        for (int p = 0; p < 81; p++) {
-            int id = 0;
-            for (int c = 0; c < KOMA_KINDS; c++) {
-                if (input[p * InputGen.MAX_CHANNEL + c] != 0) {
-                    id = c + 1;
-                }
-            }
-            row.put((byte) id);
-        }
-        for (int c = 0; c < HAND_MAX.length * 2; c++) {
-            row.put((byte) Math.round(input[KOMA_KINDS + c] * HAND_MAX[c % HAND_MAX.length]));
-        }
-        for (int p = 0; p < 81; p++) {
-            for (int d = 0; d < 2; d++) {
-                row.putShort(Float.floatToFloat16(input[p * InputGen.MAX_CHANNEL + InputGen.DANGER_CHANNEL + d]));
-            }
-        }
     }
 
     /** 棋譜のファイル (zip か 7z) の中の、CSA の棋譜を順に読む
@@ -347,14 +320,15 @@ public class A008PolicyWrite {
     /** 1 つの棋譜のファイルから、学習用と確認用のファイルを作る。最後まで書けてから、本来の名前に変える
      * @param archive 棋譜のファイル
      * @param dir 学習データのフォルダ
+     * @param remake true: できているファイルがあっても作り直す
      * @throws IOException 読み書きできない場合
      */
-    static void write(File archive, Path dir) throws IOException {
+    static void write(File archive, Path dir, boolean remake) throws IOException {
         final String stem = archive.getName().substring(0, archive.getName().lastIndexOf('.'));
         final Path train = dir.resolve("train_" + stem + ".bin");
         final Path val = dir.resolve("val_" + stem + ".bin");
         // 確認用を後から名前を変えるので、確認用が棋譜より新しければ、両方できている
-        if (Files.exists(train) && Files.exists(val)
+        if (!remake && Files.exists(train) && Files.exists(val)
                 && (archive.lastModified() <= val.toFile().lastModified())) {
             System.out.println("skipping f=" + train);
             return;
@@ -375,6 +349,23 @@ public class A008PolicyWrite {
         System.out.println("policy data f=" + archive + " train=" + counts[0] + " val=" + counts[1]);
     }
 
+    /** 1 局面の形を表す文字列 (FORMAT_FILE の中身)
+     * @return 文字列
+     */
+    static String format() {
+        return "input=" + A006DBWrite.INPUT_DTYPE + " train=" + TRAIN_BYTES + " val=" + VAL_BYTES;
+    }
+
+    /** 書き出してある学習データの 1 局面の形が、今の形と違うか (違えば、そのままでは学習に使えない)
+     * @param dir 学習データのフォルダ
+     * @return 違う場合と、形が分からない場合は true
+     * @throws IOException 読めない場合
+     */
+    static boolean isOtherFormat(Path dir) throws IOException {
+        final Path file = dir.resolve(FORMAT_FILE);
+        return !Files.exists(file) || !Files.readString(file, StandardCharsets.UTF_8).trim().equals(format());
+    }
+
     /**
      * メイン処理
      * @param ignoredArg arg (使わない)
@@ -384,6 +375,7 @@ public class A008PolicyWrite {
     public static void main(String[] ignoredArg) throws IOException, InterruptedException {
         final Path dir = binDir();
         Files.createDirectories(dir);
+        final boolean remake = isOtherFormat(dir);
         final List<String> targets = A001DBCreate.selectTargets(
                 MyPropertiesAccess.getMap(PropertyDefine.APP_LOAD_TARGET).values());
         final ExecutorService pool = Executors.newFixedThreadPool(THREADS);
@@ -392,13 +384,15 @@ public class A008PolicyWrite {
             for (String target : targets) {
                 final File archive = new File(MyPropertiesAccess.toLocalPath(target));
                 futures.add(pool.submit(() -> {
-                    write(archive, dir);
+                    write(archive, dir, remake);
                     return null;
                 }));
             }
             for (Future<?> future : futures) {
                 future.get();
             }
+            // 全部できてから書く (途中で止まったら、次に全部作り直す)
+            Files.writeString(dir.resolve(FORMAT_FILE), format() + "\n", StandardCharsets.UTF_8);
         } catch (ExecutionException e) {
             throw new IOException("Policy の学習データを作れません", e.getCause());
         } finally {

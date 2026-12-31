@@ -55,46 +55,18 @@ public class AndButtonFragment extends Fragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        addButton(view);
+        ButtonFinder.forEach(view, button -> button.setOnClickListener(this::myAction));
         //
         // モデルを読み込んでいる間と、対局中は押せないようにする
         // (対局で使っているエンジンを、ボタンで同時に動かさないため)
         final MainViewModel viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
-        final Observer<Boolean> observer = ignored -> enableButton(view,
-                Boolean.TRUE.equals(viewModel.getReady().getValue())
-                        && !Boolean.TRUE.equals(viewModel.getPlaying().getValue()));
+        final Observer<Boolean> observer = ignored -> {
+            final boolean enabled = Boolean.TRUE.equals(viewModel.getReady().getValue())
+                    && !Boolean.TRUE.equals(viewModel.getPlaying().getValue());
+            ButtonFinder.forEach(view, button -> button.setEnabled(enabled));
+        };
         viewModel.getReady().observe(getViewLifecycleOwner(), observer);
         viewModel.getPlaying().observe(getViewLifecycleOwner(), observer);
-    }
-
-    /**
-     * View の中にある全てのボタンを、押せるようにするか、押せないようにする
-     * @param view 調べる View
-     * @param enabled 押せるようにするなら true
-     */
-    private static void enableButton(View view, boolean enabled) {
-        if (view instanceof Button) {
-            view.setEnabled(enabled);
-        } else if (view instanceof ViewGroup vg) {
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                enableButton(vg.getChildAt(i), enabled);
-            }
-        }
-    }
-
-    /**
-     * ボタンの追加
-     * View がボタンならクリック時の処理を設定し、ViewGroup なら子供を再帰的に調べる
-     * @param view 調べる View
-     */
-    public void addButton(View view) {
-        if (view instanceof Button) {
-            view.setOnClickListener(this::myAction);
-        } else if (view instanceof ViewGroup vg) {
-            for (int i = 0 ; i < vg.getChildCount() ; i++) {
-                addButton(vg.getChildAt(i));
-            }
-        }
     }
 
     /**

@@ -111,13 +111,7 @@ public class A002DBSmall extends DBBase {
             long turn, long max) throws SQLException {
         //
         // ps2をセーブするとデータ容量が大きくなるので保存しない
-        long[] key = tableKey.getKey();
-        ps1.setLong(1, key[0]);
-        ps1.setLong(2, key[1]);
-        ps1.setLong(3, key[2]);
-        ps1.setLong(4, key[3]);
-        ps1.setLong(5, win);
-        ps1.setLong(6, los);
+        setRow(ps1, tableKey.getKey(), win, los);
         ps1.addBatch();
     }
 }

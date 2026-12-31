@@ -390,23 +390,13 @@ public class A001DBCreate extends MyTimer {
             //
             // テーブル更新
             final long[] key = (new TableKey(eval.table)).getKey();
-            ps1.setLong(1, key[0]);
-            ps1.setLong(2, key[1]);
-            ps1.setLong(3, key[2]);
-            ps1.setLong(4, key[3]);
-            ps1.setLong(5, eval.win);
-            ps1.setLong(6, eval.los);
+            DBBase.setRow(ps1, key, eval.win, eval.los);
             if (usePair) {
                 ps1.setLong(PAIR_COLUMN, isCsa ? pair : bookRow++);
             }
             ps1.addBatch();
             //
-            ps2.setLong(1, key[0]);
-            ps2.setLong(2, key[1]);
-            ps2.setLong(3, key[2]);
-            ps2.setLong(4, key[3]);
-            ps2.setLong(5, turn);
-            ps2.setLong(6, max);
+            DBBase.setRow(ps2, key, turn, max);
             ps2.addBatch();
             addBatchCounter++;
             if (addBatchCounterMax < addBatchCounter) {

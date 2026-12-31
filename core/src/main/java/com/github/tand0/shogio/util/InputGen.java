@@ -157,22 +157,25 @@ public class InputGen {
      * @return InputGen が生成するテーブルキー
      */
     public synchronized TableKey createInputGenKey(TableKey key) {
-        return new TableKey(normalize(key.createTable()));
+        return new TableKey(normalize(key.createTable(), workVertical, workHorizontal));
     }
 
     /**
      * 入力にする向きの局面を選ぶ
-     * 後手番の場合は上下反転して先手番にし、左右反転したものと比べて小さい方を使う
+     * 後手番の場合は上下反転して先手番にし、左右反転したものと比べて小さい方を使う。
+     * 指し手の番号 (MoveLabel) の向きも、このメソッドで決める
      * @param table 局面テーブル
-     * @return 必ず先手番の局面テーブル (作業テーブルの場合があるので、次に呼ぶまでに使い終わること)
+     * @param vertical 上下反転の結果を書き込む作業テーブル (先手番の局面なら使わないので null でもよい)
+     * @param horizontal 左右反転の結果を書き込む作業テーブル
+     * @return 必ず先手番の局面テーブル (table、vertical、horizontal のどれか。左右反転したときだけ horizontal になる)
      */
-    private Table normalize(Table table) {
+    static Table normalize(Table table, Table vertical, Table horizontal) {
         // 元のテーブルが後手番の場合、上下反転して先手番に替える
         // (作業テーブルを使い回すので、局面テーブルは新しく作らない)
-        final Table fv = (0 == table.getSide()) ? table : table.flippingVertical(workVertical);
+        final Table fv = (0 == table.getSide()) ? table : table.flippingVertical(vertical);
         //
         // 左右反転しても評価値は同じだが、より小さい方を選ぶ
-        final Table fh = fv.flippingHorizontal(workHorizontal);
+        final Table fh = fv.flippingHorizontal(horizontal);
         return (fv.compareTo(fh) <= 0) ? fv : fh;
     }
 
@@ -203,7 +206,7 @@ public class InputGen {
         clearWritten();
         //
         // 先手番にそろえて、左右の向きを選ぶ
-        final Table table = normalize(paramTable);
+        final Table table = normalize(paramTable, workVertical, workHorizontal);
         //
         // コマがあるマス (AllBitboard を作らずに局面テーブルから直接求める)
         final long occLo = table.occupiedLo();

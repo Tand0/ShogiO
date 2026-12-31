@@ -156,7 +156,7 @@ public class AndSettingFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
         //
-        addButton(view);
+        ButtonFinder.forEach(view, button -> button.setOnClickListener(this::myAction));
         // モデルを読み込み終わるまでは、接続できないようにする
         viewModel.getReady().observe(getViewLifecycleOwner(),
                 ready -> view.findViewById(R.id.setting_connect).setEnabled(ready));
@@ -212,21 +212,6 @@ public class AndSettingFragment extends Fragment {
         }
     }
     /**
-     * ボタンの追加
-     * View がボタンならクリック時の処理を設定し、ViewGroup なら子供を再帰的に調べる
-     * @param view 調べる View
-     */
-    public void addButton(View view) {
-        if (view instanceof Button) {
-            view.setOnClickListener(this::myAction);
-        } else if (view instanceof ViewGroup vg) {
-            for (int i = 0 ; i < vg.getChildCount() ; i++) {
-                addButton(vg.getChildAt(i));
-            }
-        }
-    }
-
-    /**
      * ボタンがクリックされた時の処理
      * 保存、接続先の切り替え、接続、停止を行う
      * @param v クリックされた View
@@ -277,26 +262,38 @@ public class AndSettingFragment extends Fragment {
         super.onResume();
     }
 
+    /** 設定の画面と保存先
+     * @param view 設定の View
+     * @param preferences 設定の保存先
+     * @param secret バックアップしない設定の保存先
+     */
+    private record Settings(View view, SharedPreferences preferences, SharedPreferences secret) {
+    }
+
+    /** 設定の画面と保存先を取り出す
+     * @return 画面と保存先。どれかが使えない (画面が破棄された後など) 場合は null
+     */
+    private Settings getSettings() {
+        final View view = getView();
+        if (view == null) {
+            return null;
+        }
+        final SharedPreferences preferences = getSharedPreferences();
+        final SharedPreferences secret = getSecretPreferences();
+        return ((preferences == null) || (secret == null))
+                ? null : new Settings(view, preferences, secret);
+    }
+
     /** ロードする
      * 保存されている設定を View に反映する
      */
     public void load() {
-        //
-        View viewGroup = getView();
-        if (viewGroup == null) {
+        final Settings settings = getSettings();
+        if (settings == null) {
             return;
         }
-        SharedPreferences preferences = getSharedPreferences();
-        if (preferences == null) {
-            return;
-        }
-        final SharedPreferences secret = getSecretPreferences();
-        if (secret == null) {
-            return;
-        }
-        moveSecret(preferences, secret);
-        loadApply(preferences, secret, viewGroup);
-        //
+        moveSecret(settings.preferences(), settings.secret());
+        loadApply(settings.preferences(), settings.secret(), settings.view());
     }
 
     /** 再帰処理
@@ -432,21 +429,13 @@ public class AndSettingFragment extends Fragment {
      * View の値を設定の保存先に書き込む
      */
     public void save() {
-        View viewGroup = getView();
-        if (viewGroup == null) {
+        final Settings settings = getSettings();
+        if (settings == null) {
             return;
         }
-        SharedPreferences preferences = getSharedPreferences();
-        if (preferences == null) {
-            return;
-        }
-        final SharedPreferences secret = getSecretPreferences();
-        if (secret == null) {
-            return;
-        }
-        final SharedPreferences.Editor editor = preferences.edit();
-        final SharedPreferences.Editor secretEditor = secret.edit();
-        saveApply(editor, secretEditor, viewGroup);
+        final SharedPreferences.Editor editor = settings.preferences().edit();
+        final SharedPreferences.Editor secretEditor = settings.secret().edit();
+        saveApply(editor, secretEditor, settings.view());
         secretEditor.apply();
         editor.apply();
     }

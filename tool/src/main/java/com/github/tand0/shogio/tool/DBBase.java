@@ -595,20 +595,26 @@ public abstract class DBBase extends MyTimer {
                               PreparedStatement ps1, PreparedStatement ps2,
                               long win, long los, long turn, long max)
             throws SQLException {
-        ps1.setLong(1, key[0]);
-        ps1.setLong(2, key[1]);
-        ps1.setLong(3, key[2]);
-        ps1.setLong(4, key[3]);
-        ps1.setLong(5, win);
-        ps1.setLong(6, los);
+        setRow(ps1, key, win, los);
         ps1.addBatch();
-        ps2.setLong(1, key[0]);
-        ps2.setLong(2, key[1]);
-        ps2.setLong(3, key[2]);
-        ps2.setLong(4, key[3]);
-        ps2.setLong(5, turn);
-        ps2.setLong(6, max);
+        setRow(ps2, key, turn, max);
         ps2.addBatch();
+    }
+
+    /** 1 行分の値 (キーと 2 つの値) を SQL に渡す。addBatch() は呼び出し側で行う
+     * @param ps SQL のセッション
+     * @param key キー値
+     * @param value1 5 番目の値 (win か turn)
+     * @param value2 6 番目の値 (los か max)
+     * @throws SQLException SQLの例外
+     */
+    static void setRow(PreparedStatement ps, long[] key, long value1, long value2) throws SQLException {
+        ps.setLong(1, key[0]);
+        ps.setLong(2, key[1]);
+        ps.setLong(3, key[2]);
+        ps.setLong(4, key[3]);
+        ps.setLong(5, value1);
+        ps.setLong(6, value2);
     }
 
     /** 元データから何かを作って保存する
