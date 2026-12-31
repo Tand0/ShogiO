@@ -131,6 +131,10 @@ public class StatusManager implements SendListener, Runnable {
      * 同じ手番で 2 回送らないように、invokeEngine() で確かめる */
     private int engineTurn = -1;
 
+    /** 自分の手番になったが、まだ全エンジンに思考を要求し終えていないなら true。
+     * 要求の途中で失敗したときに、やり直すため (手を送った後にやり直すと、2 回指したことになり反則負けになる) */
+    private boolean needThinking = false;
+
     /** 自分のターン 先手:0 後手: 1 */
     private int yourTurn = 0;
 
@@ -584,6 +588,9 @@ public class StatusManager implements SendListener, Runnable {
                     // 捕まえないと、このスレッドが止まり、アプリを起動し直すまで接続できなくなる
                     forGUI.send(e);
                     connectionLost();
+                } catch (OutOfMemoryError e) {
+                    // このスレッドが止まると、以後ずっと指せなくなる。接続は閉じずに、メモリを空けて続ける
+                    recoverMemory();
                 }
             } catch (InterruptedException e) {
                 // 割り込みが来た＝明らかに変なので終了する
@@ -605,11 +612,39 @@ public class StatusManager implements SendListener, Runnable {
         closeSelector();
     }
 
+    /** メモリが足りなくなったときの処理。捨ててもよいものを捨てて、自分の手番なら続きから指せるようにする
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void recoverMemory() throws InterruptedException {
+        try {
+            if (needThinking) {
+                stopEngines();  // 先読みをやめさせる (使っていたメモリが空く)
+            }
+            for (EngineStatus status : engineStatusList) {
+                status.engine.releaseMemory();
+            }
+            if ((serverState == ST.FIGHT) && (engineTurn == allTableList.size()) && (targetTime == 0)) {
+                targetTime = 1;  // 手を選ぶ途中で失敗した。まだ送っていないので、すぐに選び直す
+            }
+            forGUI.send("out of memory: retry");
+        } catch (OutOfMemoryError e) {
+            // まだ足りない。少し待って、もう一度試す
+        }
+        Thread.sleep(MEMORY_RETRY_MS);  // ほかのスレッドがやめて、メモリが空くのを待つ
+    }
+
+    /** メモリが足りなくなったとき、やり直すまでに待つ時間 (ミリ秒) */
+    private static final int MEMORY_RETRY_MS = 50;
+
     /** GUI からの指示、将棋サーバとの通信、時間切れのどれかを 1 回待って、処理する
      * @throws IOException 将棋サーバとの通信に失敗した場合
      * @throws InterruptedException 割り込まれた場合
      */
     private void waitEvent() throws IOException, InterruptedException {
+        if (needThinking && (serverState == ST.FIGHT) && (allTableList.getLast().table.getSide() == yourTurn)) {
+            startThinking();  // メモリが足りなくて、思考を要求できていなかった
+            return;
+        }
         long wait = keepAlive();
         if (reconnectTime != 0) {
             final long rest = reconnectTime - EngineClock.now();
@@ -1208,13 +1243,35 @@ public class StatusManager implements SendListener, Runnable {
         sendSocket(message, message.trim());
     }
 
-    /** 将棋サーバにメッセージを送信する (ログに出す文を変える)
+    /** 将棋サーバにメッセージを送信する (ログに出す文を変える)。
+     * 指した手が送られないと、時間切れで負けるので、メモリが足りなければ、空けてからやり直す
      *
      * @param message 送信するメッセージ
      * @param log ログに出す文
      * @throws InterruptedException 割り込まれた場合
      */
     private void sendSocket(String message, String log) throws InterruptedException {
+        for (;;) {
+            final int size = sendQueue.size();
+            try {
+                sendSocketNow(message, log);
+                return;
+            } catch (OutOfMemoryError e) {
+                if (size != sendQueue.size()) {
+                    throw e;  // もう積んである (やり直すと、2 回送ってしまう)
+                }
+                recoverMemory();
+            }
+        }
+    }
+
+    /** 将棋サーバにメッセージを送信する (失敗しても、やり直さない)
+     *
+     * @param message 送信するメッセージ
+     * @param log ログに出す文
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void sendSocketNow(String message, String log) throws InterruptedException {
         if ((selector == null) || (socketChannel == null)) {
             forGUI.send("selector or socketChannel == null");
             return;
@@ -1475,6 +1532,7 @@ public class StatusManager implements SendListener, Runnable {
      * @throws InterruptedException 割り込まれた場合
      */
     private void startGame() throws InterruptedException {
+        needThinking = false;
         gameRecord.start();
         final Table last = allTableList.getLast().table;
         if (last.getSide() != yourTurn) {
@@ -1494,16 +1552,30 @@ public class StatusManager implements SendListener, Runnable {
      * @throws InterruptedException 割り込まれた場合
      */
     public void invokeYourTurn(String teString) throws InterruptedException {
-        TableInfo lastTable = allTableList.getLast();
-        int te = Table.changeTeStringToInt(teString);
-        Table newTable = new Table(lastTable.table, te);
+        addMove(teString);
         countTime(teString);  // 自分の手なら、使った時間を数える
         forGUI.send(gameRecord.timeLog(teString));  // 1 手の消費時間と、両者の累計
-        allTableList.add(new TableInfo(newTable));
         forGUI.send(new EngineKifuResponse(allTableList));
         //
         // 待ち時間を決める
         targetTime = 0; // 無限待ち
+    }
+
+    /** 指し手を局面のリストに加える。加え損ねると、以後の局面がずれて反則負けになるので、
+     * メモリが足りなければ、空けてからやり直す
+     * @param teString CSA サーバプロトコルの指し手情報
+     * @throws InterruptedException 割り込まれた場合
+     */
+    private void addMove(String teString) throws InterruptedException {
+        for (;;) {
+            try {
+                final int te = Table.changeTeStringToInt(teString);
+                allTableList.add(new TableInfo(new Table(allTableList.getLast().table, te)));
+                return;
+            } catch (OutOfMemoryError e) {
+                recoverMemory();
+            }
+        }
     }
 
     /** 自分の手を指す
@@ -1514,6 +1586,7 @@ public class StatusManager implements SendListener, Runnable {
      */
     public void invokeMyTurn(String teString) throws InterruptedException {
         // 指し手を反映する
+        needThinking = true;
         invokeYourTurn(teString);
         startThinking();
     }
@@ -1565,11 +1638,13 @@ public class StatusManager implements SendListener, Runnable {
      * @throws InterruptedException 割り込まれた場合
      */
     private void startThinking() throws InterruptedException {
+        needThinking = true;
         final String declaration = allTableList.getLast().table.getDeclaration();
         if (declaration != null) {
             targetTime = 0;   // 待ちを無限にする
             stopEngines();  // 先読みをやめさせる
             // 将棋サーバから #JISHOGI と #WIN / #DRAW が来たら、終了処理をする
+            needThinking = false;
             sendSocket(declaration + "\n");
             return;
         }
@@ -1599,6 +1674,7 @@ public class StatusManager implements SendListener, Runnable {
         for (EngineStatus engineStatus: engineStatusList) {
             engineStatus.engine.send(re);
         }
+        needThinking = false;
     }
 
     /**
@@ -1667,9 +1743,9 @@ public class StatusManager implements SendListener, Runnable {
         targetTime = 0; // 待ちを無限に変更する
         //
         final EngineResponse target = chooseResponse(engineStatusList, allTableList.getLast(), allTableList.size());
-        stopEngines();  // この手番の後からやってきた応答は無視する
         final int te = target.te();
         if (te == TableDefine.LOS) {
+            stopEngines();  // この手番の後からやってきた応答は無視する
             //
             // 詰んだ (指せる手が無い) ので投了する。
             // ここで接続を閉じると %TORYO が送られないので、閉じない。
@@ -1678,11 +1754,13 @@ public class StatusManager implements SendListener, Runnable {
             return;
         }
         // 詰んでなければ指し手を送信する
+        final String move = Table.changeTeIntToString(te) + (isEvalComment() ? evalComment(target) : "") + "\n";
+        this.forGUI.send("engine=" + target.cls().getName());
+        stopEngines();  // この手番の後からやってきた応答は無視する (この後は、選び直せない)
         if (target.cls() == EngineDatabase.class) {
             bookMoves = myMoveCount + 1;  // この後から、長く考える手を数える
         }
-        this.forGUI.send("engine=" + target.cls().getName());
-        sendSocket(Table.changeTeIntToString(te) + (isEvalComment() ? evalComment(target) : "") + "\n");
+        sendSocket(move);
         //
     }
 

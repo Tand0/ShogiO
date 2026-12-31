@@ -166,6 +166,21 @@ public class EnginePnDn extends Engine {
         }
     }
 
+    /** メモリが足りないので、覚えている結果を捨てる (捨てても、もう一度探索するだけ) */
+    @Override
+    protected void releaseMemory() {
+        mateCache.clear();
+        noMateCache.clear();
+    }
+
+    /** メモリが足りなくなったなら、覚えている結果を捨てる */
+    @Override
+    protected void onFailure(Throwable e) {
+        if (e instanceof OutOfMemoryError) {
+            releaseMemory();
+        }
+    }
+
     /** 詰みを探す計算 */
     private final PnDnSearch emi = new PnDnSearch() {
         /** 探索を終了するべきか？

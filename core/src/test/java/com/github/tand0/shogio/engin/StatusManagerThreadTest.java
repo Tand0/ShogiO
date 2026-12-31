@@ -252,6 +252,49 @@ public class StatusManagerThreadTest {
         }
     }
 
+    /** 対局中にメモリが足りなくなっても、スレッドは止まらず、接続も閉じず、その手番を 1 回だけ指すこと
+     * @throws Exception 例外
+     */
+    @Test
+    public void outOfMemoryTest() throws Exception {
+        startGame();
+        waitFor("先読みを始めない", () -> 20 < count.get());
+        // 相手の手を反映した所、手を選んだ所、手を送る所で、1 回ずつ失敗させる
+        final Set<String> failed = new java.util.concurrent.ConcurrentSkipListSet<>();
+        manager.forGUI(x -> {
+            gui.add(x);
+            final String text = String.valueOf(x);
+            final String place = (x instanceof EngineKifuResponse) ? "kifu"
+                    : text.startsWith("engine=") ? "engine" : text.startsWith(">+") ? "send" : null;
+            if ((place != null) && failed.add(place)) {
+                throw new OutOfMemoryError("test " + place);
+            }
+        });
+        write("-3334FU,T1");
+        waitFor("思考を要求しない", () -> gui.stream().anyMatch(x -> String.valueOf(x).startsWith("out of memory")));
+        // 考える時間が過ぎたことにする
+        manager.send(new MessageRequest() {
+            @Override
+            public void run(StatusManager m) throws InterruptedException {
+                m.invokeEngine(null, true);
+            }
+        });
+        final String move = readMove();
+        assertEquals(Set.of("kifu", "engine", "send"), failed);
+        socket.setSoTimeout(500);
+        try {
+            assertFalse("2 回指した", reader.readLine().startsWith("+"));
+        } catch (java.net.SocketTimeoutException e) {
+            // 何も来ない (正しい)
+        }
+        socket.setSoTimeout(WAIT_MS);
+        final Table now = new Table(new Table(new Table(null, 0), Table.changeTeStringToInt("+2726FU")),
+                Table.changeTeStringToInt("-3334FU"));
+        final Table next = new Table(now, Table.changeTeStringToInt(move));
+        assertTrue("合法手でない: " + move, now.createChild().stream().anyMatch(x -> x.table.equals(next)));
+        assertTrue(thread.isAlive());
+    }
+
     /** ダメな手の一覧は、読んでいる途中で追加されても壊れないこと */
     @Test
     public void badTableSetTest() {

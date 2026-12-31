@@ -54,6 +54,11 @@ public abstract class PnDnSearch {
             factory.clear();
             stack.clear();
         }
+        if (target != null) {
+            // 子局面をたどると、探索した局面がほとんど全部つながっている。
+            // 残しておくと、結果を覚えている間 (EnginePnDn の mateCache)、その全部がメモリに残る
+            target.setChildCache(-1, null);
+        }
         //
         // 結果を出す
         return target;

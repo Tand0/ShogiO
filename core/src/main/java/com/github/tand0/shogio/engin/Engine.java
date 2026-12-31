@@ -177,6 +177,11 @@ public abstract class Engine implements Runnable, SendListener {
         // 何もしない
     }
 
+    /** メモリが足りないときに、捨ててもよいものを捨てる (ほかのスレッドから呼ばれる) */
+    protected void releaseMemory() {
+        // 何もしない
+    }
+
     /** エンジンのスレッドが終わるときの処理 (ほかのスレッドを使うエンジンは、ここで止める) */
     protected void onQuit() {
         // 何もしない

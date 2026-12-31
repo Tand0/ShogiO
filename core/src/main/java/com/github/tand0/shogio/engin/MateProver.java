@@ -214,7 +214,13 @@ final class MateProver implements Runnable {
             } catch (InterruptedException e) {
                 break;
             }
-            prove(job);
+            try {
+                prove(job);
+            } catch (RuntimeException | OutOfMemoryError e) {
+                // このスレッドが止まると、以後ずっと詰みを確認できなくなる。
+                // この局面はあきらめ、溜まっている局面と結果も捨てて、次の局面から続ける
+                clear();
+            }
         }
     }
 

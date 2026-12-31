@@ -63,6 +63,32 @@ public class MateProverTest {
         assertEquals(1, p.pending());
     }
 
+    /** 調べている途中で失敗しても (メモリ不足など)、スレッドは止まらず、次の局面を調べる */
+    @Test
+    public void failureTest() throws Exception {
+        prover = new MateProver().start("mate_prover_test");
+        final Table broken = new Table(MATE) {
+            @Override
+            public Table clone() {
+                return this;  // 渡すときの写しも、この失敗する局面のままにする
+            }
+
+            @Override
+            public <T extends com.github.tand0.shogio.util.TableInfo> java.util.List<T> createChild(
+                    kotlin.jvm.functions.Function1<Table, T> creator, boolean onlyCheck) {
+                throw new OutOfMemoryError("test");
+            }
+        };
+        final int generation = prover.generation();
+        assertTrue(prover.offer(broken, 5_000, 1));
+        for (int i = 0; (i < 500) && (prover.generation() == generation); i++) {
+            Thread.sleep(10);
+        }
+        assertEquals("失敗したら、溜まっている局面と結果を捨てる", generation + 1, prover.generation());
+        assertTrue(prover.offer(new Table(MATE), 5_000, 1));
+        assertTrue("スレッドが止まった", waitMate(prover, new Table(MATE)));
+    }
+
     /** 渡した後に元の局面を変えても、調べる局面は変わらない (写しを取る) */
     @Test
     public void offerCopiesTableTest() throws Exception {

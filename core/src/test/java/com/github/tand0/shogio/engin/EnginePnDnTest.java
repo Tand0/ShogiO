@@ -190,6 +190,21 @@ public class EnginePnDnTest {
         assertEquals(normal.getNow().te(), res.te());
     }
 
+    /** 覚えている詰みの手に、探索した局面をつなげて残さない (残すと、勝っている終盤でメモリが足りなくなる) */
+    @Test
+    public void mateCacheTest() throws IOException {
+        final MatePosition p = matePosition();
+        final EnginePnDn e = new EnginePnDn();
+        e.ponder(new EnginePonder(List.of(new TableInfo(p.before())), 1));
+        final PnDnInfo mate = (PnDnInfo) thinkWithoutTime(e, p.mate()).displayList().getLast();
+        assertEquals(0, mate.getPn(0));
+        Assert.assertNull(mate.getChildCache(0));
+        Assert.assertNull(mate.getChildCache(1));
+        // メモリが足りなくなったら、覚えている結果を捨てる
+        e.onFailure(new OutOfMemoryError("test"));
+        assertEquals(TableDefine.LOS, thinkWithoutTime(e, p.mate()).te());
+    }
+
     /** 次の要求が来ていたら、先読みはすぐにやめる */
     @Test
     public void ponderInterruptTest() throws Exception {

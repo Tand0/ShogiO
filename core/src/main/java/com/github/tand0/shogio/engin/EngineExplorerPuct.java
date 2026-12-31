@@ -458,6 +458,14 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         }
     }
 
+    /** メモリが足りないので、詰みの結果を捨てて、上限も減らす
+     * (探索木は、このエンジンのスレッドが使っているので触らない。次に上限を確かめるときに減る) */
+    @Override
+    protected void releaseMemory() {
+        mateProver.clear();
+        reduceMemory();
+    }
+
     /** エンジンのスレッドが終わるときに、詰み確認係のスレッドも止める */
     @Override
     protected void onQuit() {
