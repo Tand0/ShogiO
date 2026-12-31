@@ -53,6 +53,10 @@ public class PolicySearchTest {
         private final boolean withValue;
         /** 勝率を頼まれた局面の数 */
         private int values = 0;
+        /** 1 回に頼むと速い局面の数 */
+        private int leaves = DEFAULT_LEAVES;
+        /** Policy を 1 回に頼まれた局面の数の最大 */
+        private int maxPolicies = 0;
 
         /** コンストラクタ
          * @param first true: Policy を先に求める */
@@ -84,6 +88,11 @@ public class PolicySearchTest {
         }
 
         @Override
+        public int leaves() {
+            return leaves;
+        }
+
+        @Override
         public Float runCompiledModel(Table table) {
             values++;
             return EngineTestUtil.MATERIAL_TENSO.runCompiledModel(table);
@@ -91,6 +100,7 @@ public class PolicySearchTest {
 
         @Override
         public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
+            maxPolicies = Math.max(maxPolicies, policyTables.size());
             final List<Out> outs = new ArrayList<>();
             for (Table t : policyTables) {
                 final float[] policy = new float[MoveLabel.SIZE];
@@ -240,6 +250,19 @@ public class PolicySearchTest {
         think(lazy, true, table, 3000);
         Assert.assertTrue(0 < lazy.values);
         Assert.assertTrue(lazy.values + " < " + all.values, lazy.values < all.values / 4);
+    }
+
+    /** 推論が多くの局面をまとめると速いときは、その数まで選んでから頼む。
+     * 勝率を後回しにしないときは、展開する局面ごとに子を全部推論するので、増やさない */
+    @Test
+    public void leavesTest() {
+        final Table table = EngineTestUtil.randomPosition(5, 40);
+        for (boolean lazy : new boolean[]{true, false}) {
+            final FakeTenso tenso = new FakeTenso(true, true);
+            tenso.leaves = 64;
+            think(tenso, lazy, table, 20000);
+            Assert.assertEquals(lazy ? 64 : EngineExplorerPuct.LEAVES, tenso.maxPolicies);
+        }
     }
 
     /** 勝率を後回しにしても、取られた駒は取り返す */

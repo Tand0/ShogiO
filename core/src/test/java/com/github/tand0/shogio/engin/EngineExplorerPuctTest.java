@@ -382,6 +382,41 @@ public class EngineExplorerPuctTest {
         assertTrue("先読みした木が残っていない: " + max, 500 < max);
     }
 
+    /** 先読みで一番多く読んだ手を相手が指したときだけ当たりとし、この対局で当たった率を知らせる。先読みしなければ知らせない */
+    @Test
+    public void ponderMessageTest() {
+        assertEquals("ponder hit: reuse=123/456 total=2/3 (67%)", EngineExplorerPuct.ponderMessage(true, 123, 456, 2, 3));
+        assertEquals("ponder miss: reuse=0/456 total=0/1 (0%)", EngineExplorerPuct.ponderMessage(false, 0, 456, 0, 1));
+        //
+        final Table root = EngineTestUtil.play("+7776FU");
+        int hits = 0;
+        for (TableInfo reply : root.createChild()) {
+            final EngineExplorerPuct e = engine(EngineTestUtil.HASH_TENSO, 2000);
+            final List<TableInfo> history = List.of(new TableInfo(root), reply);
+            for (int game = 0; game < 2; game++) {  // 次の対局では、数え直す
+                assertEquals(0, ponderMessages(e, history).size());
+                e.ponder(new EnginePonder(one(root), 1));
+                final List<String> messages = ponderMessages(e, history);
+                assertEquals(1, messages.size());
+                final boolean isHit = messages.getFirst().startsWith("ponder hit");
+                assertTrue(messages.getFirst(), messages.getFirst().contains(isHit ? "total=1/1 (100%)" : "total=0/1 (0%)"));
+                hits += isHit ? 1 : 0;
+            }
+        }
+        assertTrue("当たりが 1 手だけでない: " + hits, (1 <= hits) && (hits <= 4));  // 2 局目は前の木の続きなので、読む量が違う
+    }
+
+    /** 対局の自分の手番として少し考えさせ、先読みについて知らせた文だけを集める */
+    private static List<String> ponderMessages(EngineExplorerPuct e, List<TableInfo> history) {
+        final List<String> list = new ArrayList<>();
+        EngineTestUtil.think(e, match(x -> {
+            if ((x instanceof GUIMessage(String message)) && message.startsWith("ponder")) {
+                list.add(message);
+            }
+        }, history, 20, 20));
+        return list;
+    }
+
     /** 先読み中に思考の要求が来たら、先読みをやめて、時間内に指す */
     @Test(timeout = 30_000)
     public void interruptPonderTest() throws Exception {

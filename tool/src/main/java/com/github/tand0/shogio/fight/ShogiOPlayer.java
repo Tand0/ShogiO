@@ -28,7 +28,7 @@ public final class ShogiOPlayer {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
         final FightArgs a = new FightArgs(arg, Map.of(
                 "port", "4091", "user", "shogio", "game", "default-1500-0", "side", "B",
-                "table", "300000", "son", "20", "bad", ""));
+                "table", "500000", "son", "20", "bad", ""));
         final CsaMyAppBridge bridge = new CsaMyAppBridge();
         if (!a.text("bad").isEmpty()) {
             // 悪手をファイルに残し、次の局で同じ悪手を指さないようにする (1 局ごとに起動し直すため)

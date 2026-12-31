@@ -2,6 +2,7 @@ package com.github.tand0.shogio.linux;
 
 import com.github.tand0.shogio.engin.EngineExplorerMinMax;
 import com.github.tand0.shogio.tool.A004DBSearch;
+import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.Table;
 
@@ -68,8 +69,29 @@ public class TFLiteManagerLinuxTest {
             Float single = manager.runCompiledModel(tables.get(i));
             Assert.assertNotNull(single);
             Assert.assertNotNull(batch[i]);
-            Assert.assertEquals(single, batch[i], 1e-5f);
+            Assert.assertEquals(single, batch[i], 1e-3f);  // GPU の半精度の計算は、まとめる数で少し変わる
             Assert.assertTrue(0f <= single && single <= 1f);
+        }
+    }
+
+    /** 探索が GPU で 1 回にまとめる数だけ Policy を頼んでも、1 局面ずつ頼んでも、勝率と Policy は同じ (Policy の無いモデルでは飛ばす) */
+    @Test
+    public void policyBatchMatchesSingleTest() {
+        Assume.assumeTrue("Policy の無いモデル", manager.hasPolicy());
+        final List<Table> all = positions();
+        final List<Table> parents = all.subList(0, TFLiteManagerLinux.leaves(true));
+        final List<Table> values = all.subList(100, 110);
+        final List<PolicyTenso.Out> outs = manager.runPolicyBatch(parents, values);
+        Assert.assertEquals(parents.size() + values.size(), outs.size());
+        for (int i = 0; i < parents.size(); i++) {
+            final PolicyTenso.Out single = manager.runPolicyBatch(List.of(parents.get(i)), List.of()).getFirst();
+            Assert.assertEquals(single.value(), outs.get(i).value(), 3e-3f);
+            Assert.assertArrayEquals("i=" + i, single.policy(), outs.get(i).policy(), 0.1f);
+        }
+        for (int i = 0; i < values.size(); i++) {
+            final PolicyTenso.Out out = outs.get(parents.size() + i);
+            Assert.assertEquals(manager.runCompiledModel(values.get(i)), out.value(), 3e-3f);
+            Assert.assertNull(out.policy());
         }
     }
 

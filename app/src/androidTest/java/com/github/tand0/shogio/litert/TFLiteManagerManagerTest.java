@@ -210,6 +210,7 @@ public class TFLiteManagerManagerTest {
              TFLiteManager cpu = new TFLiteManager(assets(), Accelerator.CPU)) {
             Assume.assumeTrue("model_policy.tflite が無い", cpu.hasPolicy());
             Assert.assertTrue(manager.hasPolicy());
+            Assert.assertEquals("CPU ではまとめる数を増やさない", PolicyTenso.DEFAULT_LEAVES, cpu.leaves());
             final List<PolicyTenso.Out> expected = cpu.runPolicyBatch(tables, List.of());
             final List<PolicyTenso.Out> actual = manager.runPolicyBatch(tables, tables.subList(0, 3));
             Assert.assertEquals(tables.size() + 3, actual.size());
@@ -226,12 +227,15 @@ public class TFLiteManagerManagerTest {
                 Assert.assertNotNull("勝率だけを頼んだ局面", actual.get(i).value());
             }
             for (TFLiteManager m : List.of(manager, cpu)) {
-                final long t0 = System.nanoTime();
-                for (int i = 0; i < 20; i++) {
-                    m.runPolicyBatch(tables.subList(0, 8), List.of());
+                for (int size : new int[]{PolicyTenso.DEFAULT_LEAVES, 64}) {
+                    final List<Table> some = all.subList(0, Math.min(size, all.size()));
+                    final long t0 = System.nanoTime();
+                    for (int i = 0; i < 20; i++) {
+                        m.runPolicyBatch(some, List.of());
+                    }
+                    Log.i(TAG, String.format("Policy %s: %d局面 %.1fms まとめる数=%d 一番の手が CPU と同じ=%d/%d",
+                            m.getPolicyAccelerator(), some.size(), (System.nanoTime() - t0) / 20e6, m.leaves(), same, tables.size()));
                 }
-                Log.i(TAG, String.format("Policy %s: 8局面 %.1fms 一番の手が CPU と同じ=%d/%d",
-                        m.getPolicyAccelerator(), (System.nanoTime() - t0) / 20e6, same, tables.size()));
             }
             // GPU は FP16 で計算するので、値の近い手が入れ替わることはある
             Assert.assertTrue("CPU と違いすぎる: " + same + "/" + tables.size(), tables.size() * 0.9 <= same);

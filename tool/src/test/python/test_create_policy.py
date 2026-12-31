@@ -102,7 +102,7 @@ def test_train_keeps_value(parts):
 def test_export(parts, tmp_path):
     """SavedModel と tflite は、Keras の model と同じ値を返す (GPU は計算の順番などで 0.0001 くらいずれる)。"""
     value_model, lower, head = parts
-    data = records(20)
+    data = records(policy.POLICY_ROWS + 6)
     x = policy.decode(data["koma"], data["hand"], data["danger"])
     value, feature = lower(x, training=False)
     logits = head(feature, training=False).numpy()
@@ -113,18 +113,18 @@ def test_export(parts, tmp_path):
     assert out["policy"].shape == (policy.POLICY_ROWS, 81 * policy.MOVE_KINDS)
     assert np.allclose(out["policy"].numpy(), logits[:policy.POLICY_ROWS], atol=1e-2)
     #
-    tflite = str(tmp_path / policy.TFLITE_NAME)
-    policy.convert_policy(value_model, head, tflite, build_small, CHANNELS)
-    interpreter = base.Interpreter(model_path=tflite)
-    interpreter.allocate_tensors()
-    size = base.INFERENCE_BATCH_SIZE
-    interpreter.set_tensor(interpreter.get_input_details()[0]["index"], x.numpy()[:size])
-    interpreter.invoke()
-    # 勝率と Policy を一緒に出力する (順番は決まっていないので、大きさで見分ける)
-    results = {r.size: r for r in (interpreter.get_tensor(d["index"]) for d in interpreter.get_output_details())}
-    assert len(results) == 2
-    assert np.allclose(results[size].ravel(), value.numpy()[:size].ravel(), atol=1e-3)
-    assert np.allclose(results[logits[:size].size], logits[:size], atol=1e-2)
+    for name, size in ((policy.TFLITE_NAME, base.INFERENCE_BATCH_SIZE), (policy.LARGE_TFLITE_NAME, 16)):
+        tflite = str(tmp_path / name)
+        policy.convert_policy(value_model, head, tflite, build_small, CHANNELS, size)
+        interpreter = base.Interpreter(model_path=tflite)
+        interpreter.allocate_tensors()
+        interpreter.set_tensor(interpreter.get_input_details()[0]["index"], x.numpy()[:size])
+        interpreter.invoke()
+        # 勝率と Policy を一緒に出力する (順番は決まっていないので、大きさで見分ける)
+        results = {r.size: r for r in (interpreter.get_tensor(d["index"]) for d in interpreter.get_output_details())}
+        assert len(results) == 2
+        assert np.allclose(results[size].ravel(), value.numpy()[:size].ravel(), atol=1e-3)
+        assert np.allclose(results[logits[:size].size], logits[:size], atol=1e-2)
 
 
 def test_is_up_to_date(tmp_path):

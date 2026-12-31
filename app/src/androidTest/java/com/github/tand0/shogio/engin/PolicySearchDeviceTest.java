@@ -102,6 +102,11 @@ public class PolicySearchDeviceTest {
             }
 
             @Override
+            public int leaves() {
+                return manager.leaves();
+            }
+
+            @Override
             public Float runCompiledModel(Table table) {
                 return manager.runCompiledModel(table);
             }

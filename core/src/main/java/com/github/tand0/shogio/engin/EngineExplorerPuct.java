@@ -13,9 +13,11 @@ import com.github.tand0.shogio.util.PolicyTenso;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -62,7 +64,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             Double.parseDouble(System.getProperty("shogio.policy.unread", "0.05"));
 
     /** 1 回にまとめて展開する局面の数 */
-    static final int LEAVES = 8;
+    static final int LEAVES = PolicyTenso.DEFAULT_LEAVES;
 
     /** 時間制限の無い要求 (GUI の表示モードなど) で考える時間の上限 (ミリ秒) */
     static final long NO_LIMIT_MS = 10_000;
@@ -239,6 +241,14 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 && (this.tensoInterface instanceof PolicyTenso p) && p.hasPolicy();
     }
 
+    /** 1 回にまとめて展開する局面の数。
+     * 勝率を後回しにできないときは、展開する局面ごとに子を全部推論するので、LEAVES のままにする
+     * @return 局面の数
+     */
+    private int leaves() {
+        return isLazy() ? ((PolicyTenso) this.tensoInterface).leaves() : LEAVES;
+    }
+
     /** 詰み確認係を使うかを設定する
      * @param use true: 使う
      */
@@ -308,6 +318,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         if (p.addTableList().isEmpty()) {
             return;  // 読む局面が無い
         }
+        pondered = p.addTableList().getLast().table;
         search(new EngineRequest(NOP_LISTENER, p.turn(), p.addTableList(), false, 0, 0, p.maxMoves()), 0);
     }
 
@@ -333,7 +344,11 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         bestMove = null;
         //
         setHistory(Repetition.tables(r.addTableList()), r.maxMoves());
+        final Node ponderTree = isMatch ? takePonderTree(r) : null;
         final Node root = prepareRoot(now, pastMyTables(r.addTableList()));
+        if (ponderTree != null) {
+            notifyPonder(r, ponderTree, now, root.visits);
+        }
         if (root.children.length == 0) {
             return;  // 指す手が無い (詰み)、または、もう勝っている
         }
@@ -352,6 +367,68 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         if (mateActive) {
             notifyMate(r, mateProver.checked() - checkedBefore, mateProver.found() - foundBefore);
         }
+    }
+
+    /** 先読みした局面 (相手の手番)。先読みの後に自分の手番が来たら null に戻す */
+    private Table pondered = null;
+
+    /** この対局で、先読みの結果を確かめた回数 */
+    private int ponderCount = 0;
+
+    /** この対局で、先読みが当たった回数 */
+    private int ponderHits = 0;
+
+    /** 前に考えた自分の手番の手数 (次の対局が始まったら、当たった回数を数え直すため) */
+    private int lastTurn = 0;
+
+    /** 相手が指す前の局面を先読みしていたら、その木を返す
+     * @param r 将棋エンジンへの要求 (対局の自分の手番)
+     * @return 先読みした木 (先読みしていない場合は null)
+     */
+    private Node takePonderTree(EngineRequest r) {
+        if (r.turn() <= lastTurn) {
+            ponderCount = 0;  // 次の対局が始まった
+            ponderHits = 0;
+        }
+        lastTurn = r.turn();
+        final Table before = pondered;
+        pondered = null;
+        final int size = r.addTableList().size();
+        final boolean isPondered = (before != null) && (2 <= size) && before.equals(r.addTableList().get(size - 2).table)
+                && (tree != null) && before.equals(tree.table) && (0 < tree.visits);
+        return isPondered ? tree : null;
+    }
+
+    /** 先読みが当たったかと、この対局で当たった率を GUI に知らせる。
+     * 先読みで一番多く読んだ相手の手を、相手が指したら当たりとする。外れでも、読んでいた手なら、読んだ分は使い回す
+     * @param r 将棋エンジンへの要求
+     * @param before 先読みした木
+     * @param now 相手が指した後の局面
+     * @param reused 使い回す、読んだ回数
+     */
+    private void notifyPonder(EngineRequest r, Node before, Table now, int reused) {
+        final boolean isHit = (before.children != null) && Arrays.stream(before.children)
+                .max(Comparator.comparingInt(x -> x.visits)).filter(x -> x.table.equals(now)).isPresent();
+        ponderCount++;
+        ponderHits += isHit ? 1 : 0;
+        try {
+            r.forResult().send(new GUIMessage(ponderMessage(isHit, reused, before.visits, ponderHits, ponderCount)));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 先読みの結果を知らせる文字列
+     * @param isHit true: 当たった
+     * @param reused 使い回す、読んだ回数
+     * @param visits 先読みで読んだ回数
+     * @param hits この対局で当たった回数
+     * @param count この対局で先読みの結果を確かめた回数
+     * @return 文字列
+     */
+    static String ponderMessage(boolean isHit, int reused, int visits, int hits, int count) {
+        return String.format(Locale.ROOT, "ponder %s: reuse=%d/%d total=%d/%d (%d%%)",
+                isHit ? "hit" : "miss", reused, visits, hits, count, Math.round(100.0 * hits / count));
     }
 
     /**
@@ -445,9 +522,10 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 notifyExtend(r, lastEval);
             }
             final long start = EngineClock.now();
-            final int size = batchSize(this.targetTime() - start, cost);
+            final int leaves = leaves();
+            final int size = batchSize(this.targetTime() - start, cost, leaves);
             simulate(root, size);
-            cost = (EngineClock.now() - start) * LEAVES / size;
+            cost = (EngineClock.now() - start) * leaves / size;
         }
         //
         // 選んだ手を指すと相手に詰みがあるなら、詰まされない手に替える
@@ -469,14 +547,15 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * 1 回にまとめて展開する局面の数。
      * 推論の遅い端末で時間を超えないように、残り時間が少なければ減らす
      * @param rest 読みを終えるまでの時間 (ミリ秒。先読みでは時間制限が無いので使わない)
-     * @param cost LEAVES 個を読むのにかかる時間 (ミリ秒)
-     * @return 1 以上 LEAVES 以下
+     * @param cost leaves 個を読むのにかかる時間 (ミリ秒)
+     * @param leaves 時間が十分にあるときに、まとめる数
+     * @return 1 以上 leaves 以下
      */
-    private int batchSize(long rest, long cost) {
+    private int batchSize(long rest, long cost, int leaves) {
         if ((this.targetTime() == 0) || (cost <= rest)) {
-            return LEAVES;
+            return leaves;
         }
-        return Math.clamp(LEAVES * rest / cost, 1, LEAVES);
+        return Math.clamp(leaves * rest / cost, 1, leaves);
     }
 
     /** 途中の最善手を設定する

@@ -5,6 +5,9 @@ import java.util.List;
 /** 勝率と一緒に、Policy (指し手の確率分布) も求められる推論のインタフェース */
 public interface PolicyTenso extends TensoInterface {
 
+    /** 1 回にまとめて展開する局面の数の標準値 */
+    int DEFAULT_LEAVES = 8;
+
     /** 1 局面の推論の結果
      * @param value 先手勝率 (取得できない場合は null)
      * @param policy MoveLabel の番号ごとの、確率にする前の値 (Policy を頼んでいない場合や、取得できない場合は null)
@@ -31,6 +34,14 @@ public interface PolicyTenso extends TensoInterface {
      */
     default boolean isValueWithPolicy() {
         return true;
+    }
+
+    /** 勝率と Policy をまとめて求めるときに、1 回に頼むと速い局面の数。
+     * 探索は、この数の局面を選んでから推論を頼む
+     * @return 局面の数
+     */
+    default int leaves() {
+        return DEFAULT_LEAVES;
     }
 
     /** まとめて推論する

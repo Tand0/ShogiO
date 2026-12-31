@@ -70,7 +70,7 @@ public class CsaMyAppBridge {
         boolean extensionMode = false;
         String gameName = "default-1500-0";
         String senGo = "*";
-        int maxTableFactory = 300000; // fragment_setting.xml の値に合わせる
+        int maxTableFactory = 500000; // fragment_setting.xml の値に合わせる
         int maxNoChange = 25;
         int maxLevel = 4;
         int minSon = 20;

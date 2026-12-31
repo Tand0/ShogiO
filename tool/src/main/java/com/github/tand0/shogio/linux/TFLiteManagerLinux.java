@@ -46,8 +46,12 @@ import java.util.stream.IntStream;
  */
 public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
 
-    /** Policy を計算する局面の数 (モデルが、入力の先頭のこの数だけ計算する) */
-    static final int POLICY_ROWS = 16;
+    /** 1 回の推論で Policy を計算する局面の数 (モデルが、入力の先頭のこの数だけ計算する)。
+     * GPU のときに、探索が 1 回にまとめる局面の数でもある。端末の model_policy_large.tflite と同じ数にする */
+    static final int POLICY_ROWS = 64;
+
+    /** 読み込んだモデルが、Policy を計算する局面の数 (前に作ったモデルは POLICY_ROWS より少ないことがある) */
+    private int policyRows = POLICY_ROWS;
 
     /** Policy 付きの SavedModel のフォルダ名 (A004_create_policy.py の保存先。勝率も出力する) */
     public static final String POLICY_MODEL_NAME = "policy_saved_model";
@@ -294,9 +298,24 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
         final boolean two = signature.outputNames().size() == 2;
         this.outputName = two ? "value" : signature.outputNames().iterator().next();
         this.policyName = two ? "policy" : null;
+        if (two) {
+            this.policyRows = detectPolicyRows();
+        }
         System.out.println("モデルを読み込みました: " + modelDir
                 + " input=" + inputName + " output=" + outputName
                 + ((merger != null) ? " (GPU 版: 複数のスレッドの推論を 1 回にまとめる)" : ""));
+    }
+
+    /** 空の局面を POLICY_ROWS 個渡し、モデルが Policy を計算する局面の数を調べる
+     * @return 局面の数 (POLICY_ROWS 以下)
+     */
+    private int detectPolicyRows() {
+        try (TFloat32 input = newInputTensor(POLICY_ROWS);
+             Result result = function.call(Map.of(inputName, input))) {
+            // 出力の Tensor は Result が解放する
+            //noinspection resource
+            return (int) result.get(policyName).orElseThrow().shape().get(0);
+        }
     }
 
     /** モデルが使えるか
@@ -334,6 +353,20 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
     @Override
     public boolean hasPolicy() {
         return (this.function != null) && (this.policyName != null);
+    }
+
+    /** 端末のアプリと同じ探索になるように、GPU なら端末の GPU 用のモデル (model_policy_large.tflite) と同じ数をまとめる */
+    @Override
+    public int leaves() {
+        return leaves(isGpuBuild());
+    }
+
+    /** まとめる局面の数
+     * @param gpu true: GPU で推論する
+     * @return 局面の数
+     */
+    static int leaves(boolean gpu) {
+        return gpu ? POLICY_ROWS : DEFAULT_LEAVES;
     }
 
     @Override
@@ -384,7 +417,7 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
     }
 
     /** 複数の局面を、ほかのスレッドとまとめずに推論する。
-     * モデルは先頭の POLICY_ROWS 局面だけ Policy を計算するので、Policy を頼まれた局面を先頭に集める
+     * モデルは先頭の policyRows 局面だけ Policy を計算するので、Policy を頼まれた局面を先頭に集める
      * @param items 推論する局面
      * @return 結果 (items と同じ順番。モデルが無い場合や異常な出力の局面は、勝率が null)
      * @throws RuntimeException 推論に失敗した場合
@@ -401,7 +434,7 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
         int p = 0;
         int v = 0;
         while ((p < policyAt.length) || (v < valueAt.length)) {
-            final int policyCount = Math.min(POLICY_ROWS, policyAt.length - p);
+            final int policyCount = Math.min(policyRows, policyAt.length - p);
             final int count = policyCount + Math.min(maxBatch - policyCount, valueAt.length - v);
             final int[] at = new int[count];
             final List<Table> tables = new ArrayList<>(count);

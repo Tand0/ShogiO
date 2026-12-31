@@ -70,6 +70,13 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
     /** 勝率と Policy (指し手の確率分布) を一緒に出力するモデルのパス (無くても良い) */
     public static final String POLICY_MODEL_PATH = "model_policy.tflite";
 
+    /** POLICY_MODEL_PATH と同じ重みで、1 回に受け取る局面を増やしたモデルのパス (無くても良い)。GPU だけで使う。
+     * GPU は 1 回ごとに、局面の数によらない時間がかかるので、まとめるほど速い
+     * (2026-12-31 Pixel Tablet、1 回の推論: 8 局面=36ms、16=40ms、32=49ms、64=67ms、128=109ms。
+     *  同じ時間に読める量は、8 局面ずつに比べて 64 で約 3 倍になり、128 では増えなかった)
+     */
+    public static final String LARGE_POLICY_MODEL_PATH = "model_policy_large.tflite";
+
     /** GPU で計算する精度の標準値。FP16 は FP32 より速く、評価値の差は小さい */
     public static final CompiledModel.GpuOptions.Precision DEFAULT_GPU_PRECISION =
             CompiledModel.GpuOptions.Precision.FP16;
@@ -94,6 +101,12 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
 
     /** Policy を出力するモデル (無い場合や使えない場合は null) */
     private Runner policy = null;
+
+    /** 多くの局面をまとめて、勝率と Policy を出力するモデル (無い場合や使えない場合は null) */
+    private Runner largePolicy = null;
+
+    /** 探索が 1 回にまとめる局面の数 (ほかのスレッドからも読む) */
+    private volatile int leaves = DEFAULT_LEAVES;
 
     /** Policy のモデルの出力を局面ごとに分けるもの */
     private final PolicyRows policyRows = new PolicyRows();
@@ -234,12 +247,30 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
      * @return 作れた場合は true
      */
     private boolean tryCreatePolicy(AssetManager am, Accelerator target) {
-        if (!hasModel(am, POLICY_MODEL_PATH)) {
+        this.policy = createPolicy(am, POLICY_MODEL_PATH, target);
+        if (this.policy == null) {
             return false;
+        }
+        this.policyAccelerator = target;
+        // CPU はまとめても速くならないので、大きいモデルは使わない
+        this.largePolicy = (target == Accelerator.CPU) ? null : createPolicy(am, LARGE_POLICY_MODEL_PATH, target);
+        this.leaves = (this.largePolicy == null) ? DEFAULT_LEAVES : this.largePolicy.batchSize;
+        return true;
+    }
+
+    /** 勝率と Policy を出力するモデルを 1 つ作り、1 回推論して動くか確かめる
+     * @param am Asset Manager
+     * @param path モデルのパス
+     * @param target アクセラレータ
+     * @return モデル (無い場合や使えない場合は null)
+     */
+    private Runner createPolicy(AssetManager am, String path, Accelerator target) {
+        if (!hasModel(am, path)) {
+            return null;
         }
         Runner runner = null;
         try {
-            runner = new Runner(am, POLICY_MODEL_PATH, target, gpuPrecision);
+            runner = new Runner(am, path, target, gpuPrecision);
             // 勝率は、1 局面ずつのモデルと同じ結果になるか確かめる (違う学習結果を組み合わせていないか)
             final List<Table> init = List.of(new Table(null, 0));
             final PolicyRows.Row row = policyRows.split(runner.runAll(inputGen, init, List.of(0), 0, 1), 1, runner.batchSize)[0];
@@ -250,16 +281,14 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
             if ((expected == null) || (MODEL_MATCH_TOLERANCE < Math.abs(row.value() - expected[0]))) {
                 throw new IllegalStateException("勝率が " + MODEL_PATH + " と合いません");
             }
-            this.policy = runner;
-            this.policyAccelerator = target;
             Log.i(TAG, "Policy のモデル: アクセラレータ: " + target + " バッチ: " + runner.batchSize);
-            return true;
+            return runner;
         } catch (LiteRtException | RuntimeException e) {
-            Log.w(TAG, POLICY_MODEL_PATH + " は " + target + " で使えません: " + e.getMessage());
+            Log.w(TAG, path + " は " + target + " で使えません: " + e.getMessage());
             if (runner != null) {
                 runner.close();
             }
-            return false;
+            return null;
         } finally {
             policyRows.reset();
         }
@@ -455,6 +484,12 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         return true;
     }
 
+    /** 大きいモデルを使えるときは、それがちょうど埋まる数 */
+    @Override
+    public int leaves() {
+        return this.leaves;
+    }
+
     /** Policy と勝率をまとめて推論する。Policy を求める局面の勝率も一緒に求める
      * (Policy の推論に失敗した局面は、勝率だけのモデルで求める)
      * @param policyTables Policy と勝率を求める局面
@@ -499,12 +534,13 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         }
         final List<Out> results = new ArrayList<>(tables.size());
         while (results.size() < tables.size()) {
-            final Runner runner = this.policy;
+            final int left = tables.size() - results.size();
+            final Runner runner = selectPolicyRunner(left);
             if (runner == null) {
                 results.add(new Out(null, null));
                 continue;
             }
-            final int count = Math.min(runner.batchSize, tables.size() - results.size());
+            final int count = Math.min(runner.batchSize, left);
             List<float[]> output = null;
             try {
                 output = runner.runAll(inputGen, tables, indexList, results.size(), count);
@@ -522,17 +558,31 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         return results;
     }
 
+    /** 残りの局面数から、使う Policy のモデルを選ぶ。小さいモデルに入りきるなら、小さい方が速い
+     * @param left 残りの局面数
+     * @return 使うモデル (無ければ null)
+     */
+    private Runner selectPolicyRunner(int left) {
+        return ((this.largePolicy != null) && (this.policy.batchSize < left)) ? this.largePolicy : this.policy;
+    }
+
     /** 失敗が続いた Policy のモデルを捨てる。CPU 以外だった場合は、CPU で作り直す */
     private void replacePolicy() {
         final Accelerator old = this.policyAccelerator;
-        final Runner broken = this.policy;
+        final Runner[] broken = {this.policy, this.largePolicy};
         this.policy = null;
+        this.largePolicy = null;
+        this.leaves = DEFAULT_LEAVES;
         this.policyAccelerator = Accelerator.NONE;
         policyRows.reset();
-        try {
-            broken.close();
-        } catch (RuntimeException e) {
-            Log.w(TAG, "壊れたモデルを解放できませんでした: " + e.getMessage());
+        for (Runner x : broken) {
+            try {
+                if (x != null) {
+                    x.close();
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "壊れたモデルを解放できませんでした: " + e.getMessage());
+            }
         }
         if (old != Accelerator.CPU) {
             tryCreatePolicy(assetManager, Accelerator.CPU);
@@ -744,6 +794,11 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
             policy.close();
             policy = null;
         }
+        if (largePolicy != null) {
+            largePolicy.close();
+            largePolicy = null;
+        }
+        leaves = DEFAULT_LEAVES;
         accelerator = Accelerator.NONE;
         batchAccelerator = Accelerator.NONE;
         policyAccelerator = Accelerator.NONE;

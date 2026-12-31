@@ -22,10 +22,10 @@
     <string name="setting_looping">Continue</string>
     <string name="setting_looping_hint">Continue Game</string>
     <string name="setting_explorer">Explorer</string>
-    <string name="explorer_max_table_factory">Max Table Factory (not saved)</string>
-    <string name="explorer_max_no_change">Max No Change (not saved)</string>
-    <string name="explorer_max_level">Max Level (not saved)</string>
-    <string name="explorer_min_son">Min Son (not saved)</string>
+    <string name="explorer_max_table_factory">Max Positions (not saved)</string>
+    <string name="explorer_max_no_change">For Eval (MinMax): Max No Change (not saved)</string>
+    <string name="explorer_max_level">For Eval (MinMax): Max Depth (not saved)</string>
+    <string name="explorer_min_son">Max Width (not saved)</string>
     <string name="setting_stop">Stop</string>
     <string name="setting_spinner">Select */+/-</string>
     <string name="setting_used_csa_extension">CSA Extension Mode</string>

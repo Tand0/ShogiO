@@ -12,6 +12,7 @@ model の構造:
 app.model.kind で選んだ model の置き場 (model.keras のフォルダ) に、次のファイルを作る。
   - policy_saved_model   : 勝率と Policy の両方を出力する SavedModel (PC の対局用。TFLiteManagerLinux.playModelDir())
   - model_policy.tflite  : 勝率と Policy の両方を出力する Android 用の model。app の assets にもコピーする
+  - model_policy_large.tflite : 上と同じ重みで、1 回に LARGE_BATCH_SIZE 局面を受け取るもの (Android の GPU 用)。これも assets にコピーする
   - model_policy.keras   : 学習した Policy (最後に保存する。これが model.keras と学習データより新しければ、学習を飛ばす)
 
 実行方法 (CLAUDE.md を参照):
@@ -41,6 +42,13 @@ KERAS_NAME = "model_policy.keras"
 SAVED_MODEL_NAME = "policy_saved_model"
 TFLITE_NAME = "model_policy.tflite"
 
+# 1 回に受け取る局面を増やした、Android の GPU 用の model
+LARGE_TFLITE_NAME = "model_policy_large.tflite"
+
+# LARGE_TFLITE_NAME が 1 回に受け取る局面の数。端末の GPU は 1 回ごとに局面の数によらない時間がかかるので、まとめるほど速い
+# (Pixel Tablet では、128 にしても 64 より速くならなかった)
+LARGE_BATCH_SIZE = 64
+
 # 1 マスあたりの動き方の数 (Java の MoveLabel.KINDS)
 MOVE_KINDS = 27
 
@@ -50,8 +58,9 @@ POLICY_BLOCKS = 3
 # Policy の出力の前の畳み込みのチャネル数
 POLICY_FILTERS = 64
 
-# PC の対局用の model が、1 回の推論で Policy を計算する局面数 (入力の先頭から。TFLiteManagerLinux.POLICY_ROWS)
-POLICY_ROWS = 16
+# PC の対局用の model が、1 回の推論で Policy を計算する局面数 (入力の先頭から。TFLiteManagerLinux.POLICY_ROWS)。
+# 端末の LARGE_BATCH_SIZE と同じ数にする
+POLICY_ROWS = 64
 
 BATCH_SIZE = 1024
 EPOCHS = 5
@@ -279,7 +288,8 @@ def save_play_model(lower: models.Model, head: models.Model, path: str, channel_
     print(f"Saved play model to {path}")
 
 
-def convert_policy(value_model: models.Model, head: models.Model, path: str, build_fn, channel_max: int) -> None:
+def convert_policy(value_model: models.Model, head: models.Model, path: str, build_fn, channel_max: int,
+                   batch_size: int = base.INFERENCE_BATCH_SIZE) -> None:
     """Android 用に、勝率と Policy を一緒に出力する tflite を作る (float32 の model に作り直してから変換する)。
 
     勝率の model と分けると、下の部分の同じ計算を 2 回することになるので、1 つにまとめる。
@@ -291,6 +301,7 @@ def convert_policy(value_model: models.Model, head: models.Model, path: str, bui
         path: 保存先。
         build_fn: 勝率の model を作る関数。
         channel_max: 入力のチャネル数。
+        batch_size: 1 回に受け取る局面の数。
     """
     shape = (9, 9, channel_max)
     old = tf.keras.mixed_precision.global_policy()
@@ -299,7 +310,7 @@ def convert_policy(value_model: models.Model, head: models.Model, path: str, bui
         lower32, head32 = build_policy(base.rebuild_with_policy(value_model, 'float32', shape, build_fn))
         head32.set_weights(head.get_weights())
         full = models.Model(lower32.input, [lower32.output[0], head32(lower32.output[1])])
-        base.convert_to_tflite(base.fixed_batch_model(full, shape, base.INFERENCE_BATCH_SIZE), path)
+        base.convert_to_tflite(base.fixed_batch_model(full, shape, batch_size), path)
     finally:
         tf.keras.mixed_precision.set_global_policy(old)
 
@@ -336,15 +347,16 @@ def main(epochs: float = EPOCHS, min_top1: float = MIN_TOP1) -> None:
                 base.MODEL_KIND_SE: se_attn.build_se_regression,
                 base.MODEL_KIND_SE_ATTN: se_attn.build_se_attn_regression}[kind]
     source = f"{model_dir}/model.keras"
-    saved_model, tflite, keras = (f"{model_dir}/{name}" for name in (SAVED_MODEL_NAME, TFLITE_NAME, KERAS_NAME))
+    saved_model, tflite, large, keras = (
+        f"{model_dir}/{name}" for name in (SAVED_MODEL_NAME, TFLITE_NAME, LARGE_TFLITE_NAME, KERAS_NAME))
     bin_dir = f"{base.to_base_pass('app.db.all')}/{BIN_DIR}"
     train_files = sorted(glob.glob(f"{bin_dir}/train_*.bin"))
     val_files = sorted(glob.glob(f"{bin_dir}/val_*.bin"))
     if not os.path.exists(source) or not train_files or not val_files:
         raise ValueError(f"Run A007 and A008 first: {source}, {bin_dir}")
-    if is_up_to_date([saved_model, tflite, keras], [source] + train_files + val_files):
+    if is_up_to_date([saved_model, tflite, large, keras], [source] + train_files + val_files):
         print(f"skipping policy training: {keras}")
-        base.copy_to_assets([tflite])
+        base.copy_to_assets([tflite, large])
         return
     #
     data = np.concatenate([np.fromfile(path, TRAIN_DTYPE) for path in train_files])
@@ -363,8 +375,9 @@ def main(epochs: float = EPOCHS, min_top1: float = MIN_TOP1) -> None:
     #
     save_play_model(lower, head, saved_model, channel_max)
     convert_policy(value_model, head, tflite, build_fn, channel_max)
+    convert_policy(value_model, head, large, build_fn, channel_max, LARGE_BATCH_SIZE)
     base.save_atomic(keras, head.save)
-    base.copy_to_assets([tflite])
+    base.copy_to_assets([tflite, large])
 
 
 if __name__ == "__main__":

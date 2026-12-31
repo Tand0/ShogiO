@@ -170,9 +170,9 @@ public class MainViewModel extends ViewModel {
     /** 相手の手を入力する対局を途中から始めるための、CSA 形式の棋譜 (無ければ null) */
     private String handCsa;
 
-    /** 探索の設定 (最大局面数、最大非変化許容、最大探索深さ、最小探索幅)。
+    /** 探索の設定 (最大局面数、最大非変化許容、最大探索深さ、最大探索幅)。
      * 最初の値は fragment_setting.xml のスライダーの値と同じ (設定のタブを開かずに対局したとき用) */
-    private int[] explorerSetting = {300_000, 25, 4, 20};
+    private int[] explorerSetting = {500_000, 25, 4, 20};
 
     /** 相手の手を入力する対局の設定
      * @param handServer 対局
@@ -203,14 +203,14 @@ public class MainViewModel extends ViewModel {
     }
 
     /** 探索の設定を覚える
-     * @param explorerSetting 最大局面数、最大非変化許容、最大探索深さ、最小探索幅
+     * @param explorerSetting 最大局面数、最大非変化許容、最大探索深さ、最大探索幅
      */
     public void setExplorerSetting(int... explorerSetting) {
         this.explorerSetting = explorerSetting;
     }
 
     /** 探索の設定の取得
-     * @return 最大局面数、最大非変化許容、最大探索深さ、最小探索幅
+     * @return 最大局面数、最大非変化許容、最大探索深さ、最大探索幅
      */
     public int[] getExplorerSetting() {
         return this.explorerSetting;

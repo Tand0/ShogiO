@@ -23,9 +23,9 @@
     <string name="setting_looping_hint">繰り返し接続します</string>
     <string name="setting_explorer">探索設定</string>
     <string name="explorer_max_table_factory">最大局面数（保存されません）</string>
-    <string name="explorer_max_no_change">最大非変化許容（保存されません）</string>
-    <string name="explorer_max_level">最大探索深さ（保存されません）</string>
-    <string name="explorer_min_son">最小探索幅（保存されません）</string>
+    <string name="explorer_max_no_change">評価 (MinMax) 用：最大非変化許容（保存されません）</string>
+    <string name="explorer_max_level">評価 (MinMax) 用：最大探索深さ（保存されません）</string>
+    <string name="explorer_min_son">最大探索幅（保存されません）</string>
     <string name="setting_stop">停止</string>
     <string name="setting_spinner">選択 */+/-</string>
     <string name="setting_used_csa_extension">CSA拡張モード</string>
