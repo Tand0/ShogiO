@@ -301,6 +301,29 @@ public class InputGenTest {
     }
 
     /**
+     * createInputGenKey() が、入力を作ってから局面に戻す場合と同じキーになることを確かめる
+     * (getInput() の中身を変えないことと、続けて呼んでも前の局面の影響が残らないことも確かめる)
+     */
+    @Test
+    public void createInputGenKeySameAsInputTest() {
+        final InputGen gen = new InputGen();
+        final InputGen expect = new InputGen();
+        gen.updateTable(new Table(null, 0));
+        final float[] before = gen.getInput().clone();
+        int gote = 0;
+        for (Table t : RegressionHelper.randomTables(40, 120)) {
+            gote += t.getSide();
+            expect.updateTable(t);
+            final TableKey expectKey = new TableKey(expect.get3DToTable());
+            Assert.assertEquals(expectKey, gen.createInputGenKey(new TableKey(t)));
+            // 左右反転した局面も、同じキーになる
+            Assert.assertEquals(expectKey, gen.createInputGenKey(new TableKey(t.flippingHorizontal())));
+        }
+        Assert.assertTrue(0 < gote);  // 後手番の局面も確かめている
+        Assert.assertArrayEquals(before, gen.getInput(), 0f);
+    }
+
+    /**
      * 高速化の前後で、評価関数の入力が変わらないことを確かめる
      * (1 つの InputGen を使い回して、前の局面の値が残らないことも確かめる)
      */

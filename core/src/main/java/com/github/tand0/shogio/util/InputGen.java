@@ -150,14 +150,30 @@ public class InputGen {
      * テーブルキーから Layer が生成するテーブルを取得する。
      * 1. 後手番の場合、先手番になる
      * 2. 反転している可能性がある
+     * <p>
+     * updateTable() で入力を作って get3DToTable() で戻した局面と同じだが、
+     * キーに要るのは局面だけなので、入力は作らない (getInput() の中身は変わらない)
      * @param key 元となるテーブルキー
      * @return InputGen が生成するテーブルキー
      */
-    public TableKey createInputGenKey(TableKey key) {
-        Table table = key.createTable();
-        this.updateTable(table);
-        table = this.get3DToTable();
-        return new TableKey(table);
+    public synchronized TableKey createInputGenKey(TableKey key) {
+        return new TableKey(normalize(key.createTable()));
+    }
+
+    /**
+     * 入力にする向きの局面を選ぶ
+     * 後手番の場合は上下反転して先手番にし、左右反転したものと比べて小さい方を使う
+     * @param table 局面テーブル
+     * @return 必ず先手番の局面テーブル (作業テーブルの場合があるので、次に呼ぶまでに使い終わること)
+     */
+    private Table normalize(Table table) {
+        // 元のテーブルが後手番の場合、上下反転して先手番に替える
+        // (作業テーブルを使い回すので、局面テーブルは新しく作らない)
+        final Table fv = (0 == table.getSide()) ? table : table.flippingVertical(workVertical);
+        //
+        // 左右反転しても評価値は同じだが、より小さい方を選ぶ
+        final Table fh = fv.flippingHorizontal(workHorizontal);
+        return (fv.compareTo(fh) <= 0) ? fv : fh;
     }
 
     /** resultから値を取得する
@@ -186,14 +202,8 @@ public class InputGen {
         // 前回 0 以外を入れた所だけを 0 に戻す (全体の 3,564 個を毎回 0 で埋めない)
         clearWritten();
         //
-        // 元のテーブルが後手番の場合、上下反転して先手番に替える
-        // (作業テーブルを使い回すので、局面テーブルは新しく作らない)
-        final Table fv =(0 == paramTable.getSide()) ?
-                paramTable : paramTable.flippingVertical(workVertical);
-        //
-        // 左右反転しても評価値は同じだが、より小さい方を選ぶ
-        final Table fh = fv.flippingHorizontal(workHorizontal);
-        final Table table = (fv.compareTo(fh) <= 0) ? fv : fh;
+        // 先手番にそろえて、左右の向きを選ぶ
+        final Table table = normalize(paramTable);
         //
         // コマがあるマス (AllBitboard を作らずに局面テーブルから直接求める)
         final long occLo = table.occupiedLo();
