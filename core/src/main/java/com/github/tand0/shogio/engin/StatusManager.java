@@ -51,7 +51,7 @@ public class StatusManager implements SendListener, Runnable {
     /** 最大手数が近いときの、配分する手数の下限。残りを一度に使い切らないようにする */
     static final long LAST_MOVES_LEFT = 5;
 
-    /** この手数 (自分の手の数) までは、持ち時間の配分を FOCUS_PERCENT に増やす。
+    /** 定跡を抜けてからこの手数 (自分の手の数) までは、持ち時間の配分を FOCUS_PERCENT に増やす (isFocus() を参照)。
      * 定跡の手には時間を使わないので、定跡を抜けた直後の、勝負が決まりやすい所で長く考える */
     static final int FOCUS_MOVES = 25;
 
@@ -155,6 +155,9 @@ public class StatusManager implements SendListener, Runnable {
     /** 自分が指した手の数 (加算時間の計算に使う) */
     private int myMoveCount = 0;
 
+    /** 最後に定跡で指したときの、自分が指した手の数 (その手を含む。定跡で指していなければ 0) */
+    private int bookMoves = 0;
+
     /** 時間の単位 (ミリ秒)。Game_Summary の Time_Unit で決まる */
     private long timeUnitMs = 1000L;
 
@@ -247,7 +250,7 @@ public class StatusManager implements SendListener, Runnable {
      */
     public long getSleepTime() throws InterruptedException {
         final long time = computeSleepTime(totalTime, incrementTime, byoyomiTime, delayTime,
-                sumTime, myMoveCount, timeUnitMs, maxMoves);
+                sumTime, myMoveCount, bookMoves, timeUnitMs, maxMoves);
         forGUI.send("st=" + time + " s=" + this.sumTime
                 + " tt=" + totalTime + " it=" + incrementTime + " bt=" + byoyomiTime);
         return time;
@@ -258,14 +261,14 @@ public class StatusManager implements SendListener, Runnable {
      * <li>持ち時間・加算時間・秒読みが全部無い (時間制限が無い) 場合は SLEEP_NO_LIMIT_TIME 秒</li>
      * <li>残りの持ち時間を、この先に指す手の数の見込み (computeMovesLeft() を参照) で割り、この手で使える加算時間と秒読みを足す。
      *     切れ負け (加算時間も秒読みも無い) の場合は、SUDDEN_DEATH_RESERVE 秒を配分に使わずに残す</li>
-     * <li>自分の FOCUS_MOVES 手目までは、持ち時間の配分を FOCUS_PERCENT % に増やす。
+     * <li>定跡を抜けてから FOCUS_MOVES 手目までは (isFocus() を参照)、持ち時間の配分を FOCUS_PERCENT % に増やす。
      *     切れ負けでは、最大手数まで SLEEP_MIN_TIME 秒ずつ指せる時間を残せる分まで</li>
      * <li>SLEEP_MIN_TIME 秒以上、SLEEP_MAX_TIME 秒以下にする</li>
      * <li>使える時間 (残りの持ち時間 + 秒読み + 遅延時間) から SLEEP_SAFETY_TIME 秒を残す
      *     (下限より優先する。ただし 1 秒より短くはしない)</li>
      * </ul>
      * 例: 持ち時間 1500 秒・加算 0 の対局で、序盤の 15 手を定跡 (0 秒) で指すと、16 手目は
-     * (1500 - 60) ÷ 30 × 1.8 = 86 秒。26 手目からは 1.8 倍をやめ、
+     * (1500 - 60) ÷ 30 × 1.8 = 86 秒。31 手目からは 1.8 倍をやめ、
      * 30 手を過ぎると、残りから 60 秒を除いた分の 1/15 ずつになって短くなっていく。
      * 最後の 60 秒は、終盤が長引いたときに 2 秒ずつ指すために取っておく。
      * (以前は 60 手で配分していたので、実戦では 1,500 秒のうち 473 秒しか使わずに負けていた)
@@ -276,12 +279,13 @@ public class StatusManager implements SendListener, Runnable {
      * @param delayTime 遅延時間 (Time_Unit 単位)
      * @param sumTime 自分が使った時間 (Time_Unit 単位)
      * @param myMoveCount 自分が指した手の数
+     * @param bookMoves 最後に定跡で指したときの、自分が指した手の数
      * @param timeUnitMs Time_Unit (ミリ秒)
      * @param maxMoves 最大手数
      * @return 1 手に使う時間 (秒)
      */
     static long computeSleepTime(long totalTime, long incrementTime, long byoyomiTime, long delayTime,
-                                 long sumTime, int myMoveCount, long timeUnitMs, int maxMoves) {
+                                 long sumTime, int myMoveCount, int bookMoves, long timeUnitMs, int maxMoves) {
         if ((totalTime == 0) && (incrementTime == 0) && (byoyomiTime == 0)) {
             return SLEEP_NO_LIMIT_TIME;
         }
@@ -296,7 +300,7 @@ public class StatusManager implements SendListener, Runnable {
         // (加算時間は指した後に足されるので、この手でも同じだけ使って良い)
         // 切れ負けの対局では、SUDDEN_DEATH_RESERVE 秒を配分に使わずに残しておく
         final long reserve = ((increment == 0) && (byoyomi == 0)) ? SUDDEN_DEATH_RESERVE : 0;
-        final long share = computeShare(mainRemain, reserve, myMoveCount, maxMoves);
+        final long share = computeShare(mainRemain, reserve, myMoveCount, bookMoves, maxMoves);
         long time = share + Math.min(increment, mainRemain) + byoyomi;
         time = Math.clamp(time, SLEEP_MIN_TIME, SLEEP_MAX_TIME);
         //
@@ -336,7 +340,7 @@ public class StatusManager implements SendListener, Runnable {
     /** 残りの持ち時間から、この手に配分する時間 (秒) を計算する (computeSleepTime() から使う)。
      * 加算時間と秒読みは含めない。
      * <p>
-     * 自分の FOCUS_MOVES 手目までは FOCUS_PERCENT % に増やす。ただし切れ負けで増やすのは、
+     * 定跡を抜けてから FOCUS_MOVES 手目までは (isFocus() を参照) FOCUS_PERCENT % に増やす。ただし切れ負けで増やすのは、
      * 最大手数まで SLEEP_MIN_TIME 秒ずつ指せる時間を残せる分まで。
      * 増やした結果がふつうの配分より短くなる場合は、ふつうの配分を使う
      * (Math.clamp() にすると、下限が上限を超えたときに例外になるので使わない)
@@ -344,14 +348,15 @@ public class StatusManager implements SendListener, Runnable {
      * @param mainRemain 残りの持ち時間 (秒)
      * @param reserve 配分に使わずに残す時間 (秒。切れ負けでなければ 0)
      * @param myMoveCount 自分が指した手の数
+     * @param bookMoves 最後に定跡で指したときの、自分が指した手の数
      * @param maxMoves 最大手数
      * @return この手に配分する時間 (秒)
      */
-    static long computeShare(long mainRemain, long reserve, int myMoveCount, int maxMoves) {
+    static long computeShare(long mainRemain, long reserve, int myMoveCount, int bookMoves, int maxMoves) {
         final long movesLeft = computeMovesLeft(myMoveCount, maxMoves);
         final long usable = Math.max(0, mainRemain - reserve);
         final long share = usable / movesLeft;
-        if (myMoveCount >= FOCUS_MOVES) {
+        if (!isFocus(myMoveCount, bookMoves, maxMoves)) {
             return share;
         }
         final long keep = (0 < reserve) ? (SLEEP_MIN_TIME * Math.max(0, MaxMoves.myMoves(maxMoves) - myMoveCount)) : 0;
@@ -359,6 +364,19 @@ public class StatusManager implements SendListener, Runnable {
         final long focusLimit = mainRemain - keep;
         final long focus = Math.min(focusShare, focusLimit);
         return Math.max(share, focus);
+    }
+
+    /** 持ち時間の配分を増やす手か。定跡を抜けてから FOCUS_MOVES 手目までとする。
+     * ただし、残りの手数の見込みが下限 (MIN_MOVES_LEFT 手) になったら増やさない (長引いたときの時間が無くなるため)。
+     * 定跡が短くても、FOCUS_MOVES 手目までは増やす
+     * @param myMoveCount 自分が指した手の数
+     * @param bookMoves 最後に定跡で指したときの、自分が指した手の数 (定跡で指していなければ 0)
+     * @param maxMoves 最大手数
+     * @return true: 増やす
+     */
+    static boolean isFocus(int myMoveCount, int bookMoves, int maxMoves) {
+        return (myMoveCount < FOCUS_MOVES) || ((myMoveCount < bookMoves + FOCUS_MOVES)
+                && (MIN_MOVES_LEFT < MaxMoves.expectedMyMoves(maxMoves) - myMoveCount));
     }
 
     /** 残りの持ち時間を配分する手数 (この先に自分が指す手の数の見込み) を計算する。
@@ -1408,6 +1426,7 @@ public class StatusManager implements SendListener, Runnable {
         maxMoves = MaxMoves.DEFAULT;
         sumTime = 0;
         myMoveCount = 0;
+        bookMoves = 0;
         yourTurn = 0;
         inPosition = false;
         summaryTables.clear();
@@ -1659,6 +1678,9 @@ public class StatusManager implements SendListener, Runnable {
             return;
         }
         // 詰んでなければ指し手を送信する
+        if (target.cls() == EngineDatabase.class) {
+            bookMoves = myMoveCount + 1;  // この後から、長く考える手を数える
+        }
         this.forGUI.send("engine=" + target.cls().getName());
         sendSocket(Table.changeTeIntToString(te) + (isEvalComment() ? evalComment(target) : "") + "\n");
         //

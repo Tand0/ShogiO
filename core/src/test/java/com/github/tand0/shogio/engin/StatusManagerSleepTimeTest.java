@@ -3,6 +3,7 @@ package com.github.tand0.shogio.engin;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /** StatusManager.computeSleepTime() (1 手に使う時間の配分) のテスト */
@@ -17,7 +18,7 @@ public class StatusManagerSleepTimeTest {
      * @return 1 手に使う時間 (秒)
      */
     private static long sleep(long total, long increment, long byoyomi, long sum, int moves) {
-        return StatusManager.computeSleepTime(total, increment, byoyomi, 0, sum, moves, 1000L, 256);
+        return StatusManager.computeSleepTime(total, increment, byoyomi, 0, sum, moves, 0, 1000L, 256);
     }
 
     /** 時間制限が無い対局は SLEEP_NO_LIMIT_TIME 秒 */
@@ -33,6 +34,19 @@ public class StatusManagerSleepTimeTest {
         assertEquals(63, sleep(1500, 0, 0, 200, 10));   // (1300 - 60) / 35 * 1.8
         assertEquals(54, sleep(1500, 0, 0, 800, 24));   // (700 - 60) / 21 * 1.8
         assertEquals(32, sleep(1500, 0, 0, 800, 25));   // (700 - 60) / 20
+    }
+
+    /** 定跡で指した手は、配分を増やす FOCUS_MOVES 手に数えない。ただし、残りの見込みが MIN_MOVES_LEFT 手になったら増やさない */
+    @Test
+    public void bookMovesTest() {
+        assertFalse(StatusManager.isFocus(25, 0, 256));   // 定跡が無ければ 25 手目まで
+        assertTrue(StatusManager.isFocus(25, 1, 256));
+        assertFalse(StatusManager.isFocus(26, 1, 256));
+        assertTrue(StatusManager.isFocus(29, 15, 256));
+        assertFalse(StatusManager.isFocus(30, 15, 256));  // 45 - 30 = 15 手
+        assertTrue(StatusManager.isFocus(24, 0, 40));     // 最大手数が短くても、25 手目までは今までと同じ
+        assertFalse(StatusManager.isFocus(25, 20, 40));
+        assertEquals(57, StatusManager.computeSleepTime(1500, 0, 0, 0, 800, 25, 15, 1000L, 256));  // (700 - 60) / 20 * 1.8
     }
 
     /** 長い対局では MIN_MOVES_LEFT 手で配分し、残りを急に使い切らない */
@@ -153,7 +167,7 @@ public class StatusManagerSleepTimeTest {
     /** Time_Unit がミリ秒のときも秒で返す */
     @Test
     public void timeUnitTest() {
-        assertEquals(57, StatusManager.computeSleepTime(1_500_000, 0, 0, 0, 0, 0, 1L, 256));
+        assertEquals(57, StatusManager.computeSleepTime(1_500_000, 0, 0, 0, 0, 0, 0, 1L, 256));
     }
 
     /** 持ち時間がほとんど無くても、考える時間を 0 にしない (0 にするとランダムな手を指してしまう) */
