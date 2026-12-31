@@ -16,7 +16,7 @@
             android:id="@+id/topView"
             android:layout_width="0dp"
             android:layout_height="0dp"
-            android:background="#F3E6CC"
+            android:background="@color/board_back"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@id/bottomView"
             app:layout_constraintHorizontal_weight="4"

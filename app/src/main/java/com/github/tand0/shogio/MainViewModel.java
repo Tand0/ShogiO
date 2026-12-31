@@ -327,16 +327,20 @@ public class MainViewModel extends ViewModel {
     }
 
     /** 学習結果の手テーブルのリストの更新
-     * キャンバスを評価表示モードにして、選択位置を先頭に戻す
+     * グラフの選択位置を先頭に戻す
      *
      * @param displayMessage 評価表示用の手テーブルの応答
      */
     public void updateDisplayMessage(List<? extends TableInfo> displayMessage) {
-        // 新しい評価リストが来たときだけ評価表示モードにする
-        // (オブザーバ側で切り替えると、画面回転時の再通知でも切り替わってしまう)
-        this.canvasDisplayMode = 1;
+        // 新しい評価リストが来たときだけ先頭に戻す
+        // (オブザーバ側で戻すと、画面回転時の再通知でも戻ってしまう)
         this.evalTeTablePos = 0;
         setOrPostValue(this.displayMessage, displayMessage);
+    }
+
+    /** 前に評価した結果を消す (グラフと、評価の一覧が空になる) */
+    public void clearDisplayMessage() {
+        updateDisplayMessage(List.of());
     }
 
     /**
@@ -406,25 +410,8 @@ public class MainViewModel extends ViewModel {
         setOldNewTable(new OldNewTable(old, list.getLast().table));
     }
 
-    /** キャンバスの表示モード (0:通常, 1:評価表示) */
-    private int canvasDisplayMode = 0;
-
     /** 評価表示で選択している位置 */
     private int evalTeTablePos = 0;
-
-    /** キャンバスの表示モードの取得
-     * @return 表示モード (0:通常, 1:評価表示)
-     */
-    public int getCanvasDisplayMode() {
-        return this.canvasDisplayMode;
-    }
-
-    /** キャンバスの表示モードの設定
-     * @param canvasDisplayMode 表示モード (0:通常, 1:評価表示)
-     */
-    public void setCanvasDisplayMode(int canvasDisplayMode) {
-        this.canvasDisplayMode = canvasDisplayMode;
-    }
 
     /** 評価表示で選択している位置の取得
      * @return 評価表示で選択している位置 (手テーブルのリストの添字)

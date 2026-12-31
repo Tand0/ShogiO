@@ -241,7 +241,7 @@ public class HandGame {
         if (!started || (end != null) || (table().getSide() != ai)) {
             return List.of();
         }
-        final String body = line.split(",")[0];
+        final String body = line.split(",", 2)[0];
         return switch (body) {
             case "%TORYO" -> finish(End.RESIGN, ai, body);
             case "%KACHI" -> finish(End.DECLARE, 1 - ai, body);
@@ -316,7 +316,7 @@ public class HandGame {
      * @param line 指し手と消費時間
      */
     private void setLast(Table old, String line) {
-        lastMove = HandMoves.describe(old, line.split(",")[0]);
+        lastMove = HandMoves.describe(old, line.split(",", 2)[0]);
         lastSide = old.getSide();
     }
 

@@ -483,4 +483,17 @@ public class EngineExplorerPuctTest {
             helped.mateProver().stop();
         }
     }
+
+    /** まとめる局面の数は、時間が過ぎていて、読むのにかかった時間が 0 でも計算できること */
+    @Test
+    public void batchSizeTest() {
+        final EngineExplorerPuct engine = new EngineExplorerPuct(EngineTestUtil.HASH_TENSO, Set.of());
+        engine.targetTime(0);
+        assertEquals(8, engine.batchSize(-1, 0, 8));  // 時間制限が無い
+        engine.targetTime(1);
+        assertEquals(1, engine.batchSize(-1, 0, 8));
+        assertEquals(1, engine.batchSize(0, 100, 8));
+        assertEquals(4, engine.batchSize(50, 100, 8));
+        assertEquals(8, engine.batchSize(100, 100, 8));
+    }
 }

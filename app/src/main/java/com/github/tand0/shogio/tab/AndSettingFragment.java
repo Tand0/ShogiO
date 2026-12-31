@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
@@ -97,6 +98,9 @@ public class AndSettingFragment extends Fragment {
 
     /** ゲーム名のデフォルト (floodgate用) */
     private static final String GAME_NAME_FLOOD_DEFAULT = "floodgate-300-10F";
+
+    /** ゲーム名のデフォルト (ShogiZone 用)。CSA 拡張モードが OFF なので、サーバには送られない */
+    private static final String GAME_NAME_SHOGI_ZONE_DEFAULT = "hayazashi-300-2F";
 
 
     /** ゲーム名の View */
@@ -225,18 +229,15 @@ public class AndSettingFragment extends Fragment {
                     save();
                     break;
                 case "ip_10_0_2_2":
-                    if (this.settingIp != null) {
-                        String ip = this.getResources().getString(R.string.ip_10_0_2_2);
-                        this.settingIp.setText(ip);
-                        this.settingGameName.setText(GAME_NAME_DEFAULT);
-                    }
+                    setServer(R.string.ip_10_0_2_2, GAME_NAME_DEFAULT, false);
                     break;
                 case "ip_wdoor_c_u_tokyo_ac_jp":
-                    if (this.settingIp != null) {
-                        String ip = this.getResources().getString(R.string.ip_wdoor_c_u_tokyo_ac_jp);
-                        this.settingIp.setText(ip);
-                        this.settingGameName.setText(GAME_NAME_FLOOD_DEFAULT);
-                    }
+                    // floodgate は、CSA 拡張モードの %%GAME でゲーム名を指定する
+                    setServer(R.string.ip_wdoor_c_u_tokyo_ac_jp, GAME_NAME_FLOOD_DEFAULT, true);
+                    break;
+                case "ip_shogizone_com":
+                    setServer(R.string.ip_shogizone_com, GAME_NAME_SHOGI_ZONE_DEFAULT, false);
+                    this.settingPort.setText(String.valueOf(PORT_DEFAULT));
                     break;
                 case "setting_connect":
                     Toast.makeText(requireContext(), idString, Toast.LENGTH_SHORT).show();
@@ -254,6 +255,18 @@ public class AndSettingFragment extends Fragment {
             }
         }
     }
+
+    /** 接続先のボタンで、将棋サーバに合わせた値を入れる
+     * @param ip IP アドレスの文字列リソースの ID
+     * @param gameName ゲーム名
+     * @param extension CSA 拡張モードを使うなら true
+     */
+    private void setServer(@StringRes int ip, String gameName, boolean extension) {
+        this.settingIp.setText(ip);
+        this.settingGameName.setText(gameName);
+        this.settingExtension.setChecked(extension);
+    }
+
     /**
      * フラグメントの再開 (何もしない)
      */

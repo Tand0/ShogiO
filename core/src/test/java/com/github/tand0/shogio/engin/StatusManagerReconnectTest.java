@@ -385,14 +385,15 @@ public class StatusManagerReconnectTest {
         assertConnectable();
     }
 
-    /** サーバから読めない数字が来ても、セレクターのスレッドが止まらず、つなぎ直せること
+    /** サーバから盤の外の指し手が来ても、セレクターのスレッドが止まらず、つなぎ直せること
      * @throws Exception 例外
      */
     @Test
     public void badLineTest() throws Exception {
         manager.send(request());
-        try (Socket ignored = startGame("abc")) {
-            waitException(NumberFormatException.class);
+        try (Socket socket = startGame("600")) {
+            write(socket.getOutputStream(), "+RESIGN");
+            waitException(ArrayIndexOutOfBoundsException.class);
         }
         assertConnectable();
     }

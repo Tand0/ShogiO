@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.github.tand0.shogio.MainActivity;
 import com.github.tand0.shogio.MainViewModel;
+import com.github.tand0.shogio.R;
 import com.github.tand0.shogio.engin.SendListener;
 import com.github.tand0.shogio.util.TableInfo;
 
@@ -41,6 +42,7 @@ public abstract class AndListFragment  extends Fragment {
         super.onViewCreated(view, savedInstanceState);
         //
         listView = view.findViewById(getFindViewById());
+        listView.setEmptyView(view.findViewById(R.id.list_empty));  // 一覧が空のときだけ、代わりに出す文
         adapter = createAndTurnAdapter();
         listView.setAdapter(adapter);
         //

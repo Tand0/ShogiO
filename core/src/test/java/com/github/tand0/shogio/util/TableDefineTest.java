@@ -559,4 +559,24 @@ public class TableDefineTest {
         });
         Assert.assertEquals(GOLDEN_CSA, actual);
     }
+
+    /** 局面の行が途中で切れていても、例外を出さず、読める所までを置くこと */
+    @Test
+    public void shortPositionLineTest() {
+        final String line = "P1-KY-KE-GI-KI-OU-KI-GI-KE-KY";
+        for (int n = 0; n <= line.length(); n++) {
+            final Table table = Table.createNullTable();
+            TableDefine.readCsaPositionLine(table, line.substring(0, n));
+            for (int x = 0; x < 9; x++) {
+                if (n == x * 3 + 4) {
+                    continue;  // 駒の名前の 1 文字目まで (OU のように、1 文字目で決まる駒は置かれる)
+                }
+                Assert.assertEquals(n + " " + x, (x * 3 + 5) <= n, table.getKoma(8 - x) != TableDefine.pNull);
+            }
+        }
+        final Table table = Table.createNullTable();
+        TableDefine.readCsaPositionLine(table, "P+00KI00F");
+        Assert.assertEquals(1, table.getTegoma(TableDefine.pG, 0));
+        Assert.assertEquals(0, table.getTegoma(TableDefine.pP, 0));
+    }
 }

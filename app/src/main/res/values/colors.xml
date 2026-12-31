@@ -1,5 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 盤と駒 (ダークモードでも同じ色を使うので、values-night には置かない) -->
+    <!-- 盤の周り -->
+    <color name="board_back">#F3E6CC</color>
+    <color name="board">#E8C078</color>
+    <color name="board_line">#4A3420</color>
+    <!-- 筋と段の数字、手番などの文字 -->
+    <color name="board_label">#5A4632</color>
+    <color name="koma">#1A1208</color>
+    <!-- 成った駒 -->
+    <color name="koma_nari">#B3201A</color>
+    <!-- 移動先 (選んだ駒) と移動元の印。先頭の 2 桁は透明度 -->
+    <color name="mark_to">#80F07818</color>
+    <color name="mark_from">#40F07818</color>
+
     <!-- 評価値のグラフ (ダークモードの色は values-night/colors.xml) -->
     <color name="graph_back">#FBF7EE</color>
     <color name="graph_line">#4A3420</color>

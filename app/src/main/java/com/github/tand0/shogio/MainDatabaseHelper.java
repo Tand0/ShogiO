@@ -38,6 +38,9 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
     /** GUI への通知先 */
     private final SendListener forGui;
 
+    /** 取り出した定跡のバージョンの保存先 */
+    private final SharedPreferences pref;
+
     /** コンストラクタ
      * データベースの準備を別スレッドで開始する
      * @param context コンテキスト
@@ -47,6 +50,7 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
         // 別スレッドで forGui を使うので、スレッドを開始する前に設定する
         this.forGui = forGui;
+        this.pref = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         this.executor.execute(() -> prepare(context));
     }
     /** バージョンを保存する SharedPreferences の名前 */
@@ -66,7 +70,6 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
         try {
             synchronized (INSTALL_LOCK) {
                 final File dbFile = context.getDatabasePath(DATABASE_NAME);
-                final SharedPreferences pref = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
                 if (!dbFile.exists() || (pref.getInt(KEY_VERSION, 0) < DATABASE_VERSION)) {
                     forGui.send("Copy data base to inner storage");
                     DatabaseInstaller.install(context.getAssets().open(DATABASE_ZIP_NAME), dbFile);
@@ -141,9 +144,8 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
         // 読み込みモードでデータベースを開く
         try {
             db = this.getReadableDatabase();
-        } catch (Exception e) {
-            okFlag = false;
-            return null; // なんらかの読み込み失敗が出た
+        } catch (RuntimeException e) {
+            return fail(e); // なんらかの読み込み失敗が出た
         }
 
         // 取得したいカラムの指定
@@ -175,7 +177,20 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
                 los = cursor.getLong(cursor.getColumnIndexOrThrow(LOS));
                 hit = true;
             }
+        } catch (RuntimeException e) {
+            return fail(e); // ファイルが壊れている、テーブルが無いなど
         }
         return hit ? new long[]{win, los} : null;
+    }
+
+    /** 読めなかったので、もう定跡を使わない。次に起動したときに、もう一度取り出す
+     * @param e 例外
+     * @return 常に null (定跡に無いのと同じ)
+     */
+    private long[] fail(RuntimeException e) {
+        okFlag = false;
+        pref.edit().remove(KEY_VERSION).apply();
+        notifyError(e);
+        return null;
     }
 }

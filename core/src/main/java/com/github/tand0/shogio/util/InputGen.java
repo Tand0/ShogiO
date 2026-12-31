@@ -351,8 +351,8 @@ public class InputGen {
     public Table get3DToTable() {
         //
         Table table = new Table(null, 0);
-        this.changeTable1(table); // 盤面
-        this.changeTable2(table); // 持ち駒
+        this.restoreBoard(table); // 盤面
+        this.restoreTegoma(table); // 持ち駒
         //
         return table;
     }
@@ -360,7 +360,7 @@ public class InputGen {
     /** テーブル取得／盤面の処理
      * @param table 設定先の局面テーブル
      */
-    private void changeTable1(Table table) {
+    private void restoreBoard(Table table) {
         table.endForCSAProtocol();
         //
         // 局面上の確認処理
@@ -388,7 +388,7 @@ public class InputGen {
      * テーブル取得／持ち駒の処理
      * @param table 設定先の局面テーブル
      */
-    private void changeTable2(Table table) {
+    private void restoreTegoma(Table table) {
         //
         for (int side = 0 ; side <= 1 ; side++) {
             for (byte koma = TableDefine.pP; koma <= TableDefine.pR; koma++) {

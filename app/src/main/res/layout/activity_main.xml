@@ -13,7 +13,7 @@
 
         <com.github.tand0.shogio.tab.AndCanvasView
             android:id="@+id/topView"
-            android:background="#F3E6CC"
+            android:background="@color/board_back"
             android:layout_width="0dp"
             android:layout_height="0dp"
             app:layout_constraintVertical_weight="4"

@@ -140,7 +140,7 @@ public final class KifuExporter {
             }
             dialog.dismiss();
             viewModel.setPendingKifu(selected);
-            treeLauncher.launch(startFolder());
+            MainActivity.launch(treeLauncher, startFolder(), viewModel);
         });
     }
 

@@ -59,6 +59,13 @@
             android:text="@string/ip_wdoor_c_u_tokyo_ac_jp"
             android:layout_marginStart="100dp"
             android:minHeight="48dp" />
+        <Button
+            android:id="@+id/ip_shogizone_com"
+            android:layout_width="fill_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/ip_shogizone_com"
+            android:layout_marginStart="100dp"
+            android:minHeight="48dp" />
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -221,6 +228,21 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="48dp"
+            android:text="@string/explorer_min_son" />
+        <com.google.android.material.slider.Slider
+            android:id="@+id/explorer_min_son"
+            android:minHeight="48dp"
+            android:layout_width="fill_parent"
+            android:layout_height="match_parent"
+            android:valueFrom="0.0"
+            android:valueTo="30.0"
+            android:value="20.0"
+            android:stepSize="1.0" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="48dp"
             android:text="@string/explorer_max_no_change" />
         <com.google.android.material.slider.Slider
             android:id="@+id/explorer_max_no_change"
@@ -245,21 +267,6 @@
             android:valueTo="10.0"
             android:value="4.0"
             android:stepSize="1.0" />
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="48dp"
-            android:text="@string/explorer_min_son" />
-        <com.google.android.material.slider.Slider
-            android:id="@+id/explorer_min_son"
-            android:minHeight="48dp"
-            android:layout_width="fill_parent"
-            android:layout_height="match_parent"
-            android:valueFrom="0.0"
-            android:valueTo="30.0"
-            android:value="20.0"
-            android:stepSize="1.0" />
-
         <Button
             android:id="@+id/setting_save"
             android:layout_width="fill_parent"

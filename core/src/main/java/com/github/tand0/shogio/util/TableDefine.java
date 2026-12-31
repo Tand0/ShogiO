@@ -298,6 +298,9 @@ public interface TableDefine {
                     continue;
                 }
                 i++;
+                if (str.length() <= i) {
+                    break;  // 駒の名前が途中で切れている
+                }
                 char ch4 = str.charAt(i);
                 byte koma = Table.changeStringToKoma(ch3, ch4);
                 // 先手のコマを増やす
@@ -319,7 +322,7 @@ public interface TableDefine {
             if (ch2 == '1') {  // P1
                 nowTable.clearForCSAProtocol(); // 局面上のものを消す
             }
-            str = str + "        "; // エラー防止用に後ろにスペースを付けた
+            str = str + " ".repeat(TableDefine.B_MAX * 3); // 行が短くても読めるように、後ろにスペースを付けた
             int y = Math.clamp(ch2 - '1', 0, 8);  // 0～8に変わる
             for (int x = 0;
                  ((x * 3 + 2) < str.length()) && (x < TableDefine.B_MAX);

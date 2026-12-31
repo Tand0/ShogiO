@@ -559,8 +559,14 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param leaves 時間が十分にあるときに、まとめる数
      * @return 1 以上 leaves 以下
      */
-    private int batchSize(long rest, long cost, int leaves) {
-        if ((this.targetTime() == 0) || (cost <= rest)) {
+    int batchSize(long rest, long cost, int leaves) {
+        if (this.targetTime() == 0) {
+            return leaves;
+        }
+        if (rest <= 0) {
+            return 1;  // もう時間が無い (cost が 0 のときに、0 で割らないように先に確かめる)
+        }
+        if (cost <= rest) {
             return leaves;
         }
         return Math.clamp(leaves * rest / cost, 1, leaves);

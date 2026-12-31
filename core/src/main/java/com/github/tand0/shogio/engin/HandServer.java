@@ -90,9 +90,10 @@ public class HandServer {
                 while (!isDone()) {
                     try (Socket s = ss.accept()) {
                         serve(s);
-                    } catch (IOException e) {
+                    } catch (IOException | RuntimeException e) {
+                        // 実行時例外も捕まえないと、このスレッドだけでなくアプリごと終わってしまう
                         if (!isDone()) {
-                            onError.accept("hand server: " + e.getMessage());
+                            onError.accept("hand server: " + e);
                         }
                     }
                 }

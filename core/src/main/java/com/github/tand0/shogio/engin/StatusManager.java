@@ -879,7 +879,8 @@ public class StatusManager implements SendListener, Runnable {
                 // エンジンからの応答処理
                 if (res.displayList() == null) {
                     invokeEngine(res, false);
-                } else {
+                } else if (this.serverState != ST.FIGHT) {
+                    // 対局が始まる前に頼まれた評価が、対局中に終わったときは表示しない (消したグラフが戻ってしまう)
                     // 表示モード
                     invokeDisplay(res);
                 }
@@ -1360,13 +1361,13 @@ public class StatusManager implements SendListener, Runnable {
             } else if (data.startsWith("Your_Turn:-")) {
                 yourTurn = 1; // 後手
             } else if (data.startsWith(TOTAL_TIME)) {
-                totalTime = Integer.parseInt(data.substring(TOTAL_TIME.length()).trim());
+                totalTime = parseTime(data.substring(TOTAL_TIME.length()));
             } else if (data.startsWith(BYOYOMI)) {
-                byoyomiTime = Integer.parseInt(data.substring(BYOYOMI.length()).trim());
+                byoyomiTime = parseTime(data.substring(BYOYOMI.length()));
             } else if (data.startsWith(DELAY)) {
-                delayTime = Integer.parseInt(data.substring(DELAY.length()).trim());
+                delayTime = parseTime(data.substring(DELAY.length()));
             } else if (data.startsWith(INCREMENT)) {
-                incrementTime = Integer.parseInt(data.substring(INCREMENT.length()).trim());
+                incrementTime = parseTime(data.substring(INCREMENT.length()));
             } else if (data.startsWith(MaxMoves.KEY)) {
                 maxMoves = MaxMoves.parse(data.substring(MaxMoves.KEY.length()));
             } else if (data.startsWith(TIME_UNIT)) {
@@ -1453,7 +1454,27 @@ public class StatusManager implements SendListener, Runnable {
     }
 
     /** Game_Summary の Time_Unit の値 (1sec など) */
-    private static final Pattern TIME_UNIT_VALUE = Pattern.compile("^(\\d+)\\s*(msec|sec|min)$");
+    private static final Pattern TIME_UNIT_VALUE = Pattern.compile("^(\\d{1,9})\\s*(msec|sec|min)$");
+
+    /** Game_Summary の持ち時間などの値。小数点より下は使わない */
+    private static final Pattern TIME_VALUE = Pattern.compile("^(\\d+)(\\.\\d*)?$");
+
+    /** 持ち時間などの上限 (Time_Unit 単位)。けた数の多い値が来ても、計算があふれないようにする */
+    static final long TIME_VALUE_MAX = 999_999_999L;
+
+    /** Game_Summary の持ち時間などの値を読む。
+     * ここで例外を出すと、対局が始まる前に接続を閉じてしまうので、読めない値は 0 とみなす
+     * @param value Total_Time や Increment の値
+     * @return 時間 (Time_Unit 単位)。0 以上 TIME_VALUE_MAX 以下
+     */
+    static long parseTime(String value) {
+        final Matcher m = TIME_VALUE.matcher(value.trim());
+        if (!m.matches()) {
+            return 0;
+        }
+        final String digits = m.group(1);
+        return (18 < digits.length()) ? TIME_VALUE_MAX : Math.min(TIME_VALUE_MAX, Long.parseLong(digits));
+    }
 
     /** Time_Unit の値をミリ秒にする
      * @param value Time_Unit の値 (1sec、1min、1msec など)

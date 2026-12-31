@@ -125,11 +125,11 @@ public class GameRecord {
 
     /** ログに出す、1 手の消費時間と両者の累計
      * @param line 指し手の行 (+7776FU,T12 など)
-     * @return 例: time: +7776FU 12s (total ▲12s △0s)
+     * @return 例: time: +7776FU 12s (total black 12s, white 0s)
      */
     String timeLog(String line) {
         return "time: " + body(line) + " " + seconds(Table.changeTeStringToTime(line)) + "s"
-                + " (total ▲" + seconds(used[0]) + "s △" + seconds(used[1]) + "s)";
+                + " (total black " + seconds(used[0]) + "s, white " + seconds(used[1]) + "s)";
     }
 
     /** ファイル名を作る

@@ -315,13 +315,27 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** ファイルやフォルダを選ぶ画面を開く。開けるアプリが無い端末では、ログに出すだけにする
+     * @param launcher 開く画面
+     * @param input 開く画面に渡す値
+     * @param model ビューモデル
+     * @param <T> 渡す値の型
+     */
+    public static <T> void launch(ActivityResultLauncher<T> launcher, T input, MainViewModel model) {
+        try {
+            launcher.launch(input);
+        } catch (ActivityNotFoundException e) {
+            model.appendLog("File NG e=" + e.getMessage());
+        }
+    }
+
     /** 棋譜の保存先を選んでもらって書き込む
      * @param fileName ファイル名
      * @param csa CSA 形式の棋譜
      */
     public void saveCsaAs(String fileName, String csa) {
         viewModel.setPendingCsa(csa);
-        csaSaveLauncher.launch(fileName);
+        launch(csaSaveLauncher, fileName, viewModel);
     }
 
     /**
@@ -414,7 +428,12 @@ public class MainActivity extends AppCompatActivity {
             case ConnectionResponse res -> keepScreenOn(res.connected());
             case GuiTask res -> res.task().run();
             case EngineHost.Ready ignored -> viewModel.setReady();
-            case GameStateResponse res -> viewModel.setPlaying(res.playing());
+            case GameStateResponse res -> {
+                if (res.playing()) {
+                    viewModel.clearDisplayMessage();  // 新しい対局に、前に評価したグラフを残さない
+                }
+                viewModel.setPlaying(res.playing());
+            }
             case MessageDisplayResponse res -> {
                 viewModel.updateDisplayMessage(res.teTableList());
                 viewPager.setCurrentItem(4);
@@ -501,6 +520,7 @@ public class MainActivity extends AppCompatActivity {
             }
             return true;
         } else if (id == R.id.engine_clean) {
+            viewModel.clearDisplayMessage();  // 前に評価したグラフも消す
             try {
                 OldNewTable oldNewTable = new OldNewTable(
                         null, new Table(null,0));
@@ -715,7 +735,7 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra(Intent.EXTRA_MIME_TYPES, csaMimeTypes());  // 拡張子は loadKifu() で確かめる
         intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, KifuExporter.startFolder());
         //
-        filePickerLauncher.launch(intent);
+        launch(filePickerLauncher, intent, viewModel);
         return true;
     }
     /** 棋譜を別スレッドで読み込む。終わるのは待たない。

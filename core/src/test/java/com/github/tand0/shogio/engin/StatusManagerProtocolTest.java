@@ -321,8 +321,8 @@ public class StatusManagerProtocolTest {
         assertTrue(gui.contains("no game record"));
         summary("+", "1sec");
         receive("START:test", "+2726FU,T5", "-8384FU,T30", "+2625FU,T7");
-        assertTrue(gui.contains("time: -8384FU 30s (total ▲5s △30s)"));
-        assertTrue(gui.contains("time: +2625FU 7s (total ▲12s △30s)"));
+        assertTrue(gui.contains("time: -8384FU 30s (total black 5s, white 30s)"));
+        assertTrue(gui.contains("time: +2625FU 7s (total black 12s, white 30s)"));
         // 対局の途中でも取り出せる
         manager.sendGameRecord(false);
         assertTrue(record(false).csa().endsWith("+2625FU\nT7\n'used +:12 -:30\n%CHUDAN\n"));
@@ -368,5 +368,36 @@ public class StatusManagerProtocolTest {
         summary("+", "1sec");
         receive("REJECT:test by b");
         assertTrue(gui.contains("Game rejected"));
+    }
+
+    /** 持ち時間などの値が読めなくても、例外を出さないこと */
+    @Test
+    public void parseTimeTest() throws Exception {
+        assertEquals(900, StatusManager.parseTime(" 900 "));
+        assertEquals(5, StatusManager.parseTime("5.9"));
+        assertEquals(StatusManager.TIME_VALUE_MAX, StatusManager.parseTime("99999999999"));
+        assertEquals(StatusManager.TIME_VALUE_MAX, StatusManager.parseTime("9".repeat(30)));
+        for (String x : new String[]{"", "abc", "-5", "."}) {
+            assertEquals(x, 0, StatusManager.parseTime(x));
+        }
+        assertEquals(1000L, StatusManager.parseTimeUnit("9".repeat(30) + "sec"));
+        receive("BEGIN Game_Summary", "Total_Time:", "Byoyomi:x", "Delay:-1", "Increment:1.5");
+        assertEquals(0L, (long) field("totalTime"));
+        assertEquals(1L, (long) field("incrementTime"));
+    }
+
+    /** 対局の前に頼まれた評価の結果は、対局が始まった後に届いたら表示しないこと */
+    @Test
+    public void lateDisplayTest() throws Exception {
+        final Table table = new Table(null, 0);
+        final EngineResponse late = new EngineResponse(
+                1, table, null, EngineEval.class, List.of(new TableInfo(table)), 0.5f);
+        manager.switchObject(late);
+        assertEquals(1, gui.stream().filter(MessageDisplayResponse.class::isInstance).count());
+        summary("-", "1sec");
+        assertTrue(gui.contains(new GameStateResponse(true)));
+        gui.clear();
+        manager.switchObject(late);
+        assertTrue(gui.stream().noneMatch(MessageDisplayResponse.class::isInstance));
     }
 }

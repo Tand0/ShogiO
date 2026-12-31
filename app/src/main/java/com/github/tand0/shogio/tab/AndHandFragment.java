@@ -28,6 +28,7 @@ import com.github.tand0.shogio.MainActivity;
 import com.github.tand0.shogio.MainViewModel;
 import com.github.tand0.shogio.R;
 import com.github.tand0.shogio.engin.HandGame;
+import com.github.tand0.shogio.engin.HandMoves;
 import com.github.tand0.shogio.engin.HandServer;
 import com.github.tand0.shogio.engin.HandStart;
 import com.github.tand0.shogio.engin.MessageFileRequest;
@@ -129,7 +130,7 @@ public class AndHandFragment extends Fragment {
         endButton.setOnClickListener(v -> chooseEnd());
         saveButton.setOnClickListener(v -> save());
         reconnectButton.setOnClickListener(v -> activity().connectHand());
-        view.findViewById(R.id.hand_file).setOnClickListener(v -> fileLauncher.launch(MainActivity.csaMimeTypes()));
+        view.findViewById(R.id.hand_file).setOnClickListener(v -> MainActivity.launch(fileLauncher, MainActivity.csaMimeTypes(), viewModel));
         view.findViewById(R.id.hand_start).setOnClickListener(v -> confirmStart(view));
         // モデルを読み込み終わるまでは、対局を始められないようにする
         viewModel.getReady().observe(getViewLifecycleOwner(), ready -> {
@@ -250,9 +251,15 @@ public class AndHandFragment extends Fragment {
                     names[1 - ai].isEmpty() ? opponent : names[1 - ai]);
             config = new HandGame.Config(ai, names,
                     number(view, R.id.hand_total, 600), number(view, R.id.hand_increment, 5), start);
+            HandMoves.legal(start.tables().getLast());  // 壊れた棋譜の局面では、ここで例外になる
         } catch (IllegalArgumentException e) {
             // 数字が大きすぎる場合 (NumberFormatException) もここに来る
             message(String.valueOf(e.getMessage()));
+            return;
+        } catch (RuntimeException e) {
+            // 棋譜の行が途中で切れている場合など
+            viewModel.appendLog(String.valueOf(e));
+            message(getString(R.string.hand_broken_record));
             return;
         }
         final HandStart start = config.start();

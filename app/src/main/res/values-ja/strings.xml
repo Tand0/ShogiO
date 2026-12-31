@@ -4,9 +4,12 @@
     <string name="tab_log">Log</string>
     <string name="setting_login">ログイン</string>
     <string name="setting_turn">棋譜</string>
+    <string name="list_empty_turn">対戦後表示されます</string>
+    <string name="list_empty_eval">評価後表示されます</string>
     <string name="setting_ip">IPアドレス</string>
     <string name="ip_10_0_2_2">10.0.2.2</string>
     <string name="ip_wdoor_c_u_tokyo_ac_jp">wdoor.c.u-tokyo.ac.jp</string>
+    <string name="ip_shogizone_com">shogizone.com</string>
     <string name="setting_port">Port番号</string>
     <string name="setting_user">ユーザ名</string>
     <string name="setting_pass">パスワード（バックアップと端末間の転送には含めません）</string>
@@ -46,11 +49,11 @@
     <string name="engine_mate">詰み</string>
     <string name="engine_top_of_bad">今後待ったする手</string>
     <string name="engine_database_hint">今の局面から指せる手を、定跡データベースで調べます。\n・データベース：定跡にある手と、その成績\n・DBから評価：次の手ごとの、その先の定跡の成績（定跡にある手だけ）</string>
-    <string name="engine_eval_hint">今の局面を AI に聞きます。結果は「評価」タブと、盤の右のグラフに出ます。\n・One：次の手ごとの、モデルが見積もった勝率（先は読まない）\n・MinMax：αβ 法で先を読んで選んだ手と、その評価値\n・MCTS：モンテカルロ木探索（対局と同じ読み方）で選んだ手と、その評価値\n・現局面：今の局面の、モデルが見積もった勝率</string>
+    <string name="engine_eval_hint">今の局面を AI に聞きます。結果は「評価」タブと、盤の右か下のグラフに出ます。\n・One：次の手ごとの、モデルが見積もった勝率（先は読まない）\n・MinMax：αβ 法で先を読んで選んだ手と、その評価値\n・MCTS：モンテカルロ木探索（対局と同じ読み方）で選んだ手と、その評価値\n・現局面：今の局面の、モデルが見積もった勝率</string>
     <string name="engine_mate_hint">今の局面に詰みがあるかを調べます。</string>
     <string name="engine_random_hint">今の局面で指せる手を全部並べ、その中から 1 手をでたらめに選びます。</string>
     <string name="engine_top_of_bad_hint">負けた対局から見つけた、負けの原因になった手の一覧です。AI は、次の対局からこの手を避けます（アプリを終了すると、一覧は消えます）。</string>
-    <string name="engine_clean_hint">盤を、対局を始めるときの局面に戻します。</string>
+    <string name="engine_clean_hint">盤を、対局を始めるときの局面に戻し、評価のグラフを消します。</string>
     <string name="action_show_thread_hint">メモリの使用量と、動いているスレッドの一覧を「Log」タブに表示します（不具合を調べるため）。</string>
     <string name="action_flipping_hint">今の局面を反転します。\n・上下反転：先手と後手を入れ替える（駒、持ち駒、手番）\n・左右反転：1 筋と 9 筋を入れ替える</string>
     <string name="engine_read_csa">CSAファイル読み込み</string>
@@ -107,6 +110,7 @@
     <string name="hand_cancel">やめる</string>
     <string name="hand_confirm">確定</string>
     <string name="hand_no_record">棋譜がありません。</string>
+    <string name="hand_broken_record">この棋譜や局面からは始められません。棋譜が壊れていないか確認してください。</string>
     <string name="hand_file_ok">棋譜を読みました（%1$d 手）。</string>
     <string name="hand_confirm_start">AI: %1$s\n%2$d 手目まで進んだ局面（盤に表示中）\n次の手番: %3$s\n先手: 消費 %4$s 残り %5$s\n後手: 消費 %6$s 残り %7$s</string>
     <string name="hand_confirm_end">「%1$s」で対局を終えます。取り消せません。</string>

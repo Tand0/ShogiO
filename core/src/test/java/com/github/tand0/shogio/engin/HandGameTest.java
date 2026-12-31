@@ -306,4 +306,14 @@ public class HandGameTest {
             assertTrue(sfen, moves.stream().allMatch(move -> move.matches("\\+[0-9]{4}[A-Z]{2}")));
         }
     }
+
+    /** AI から読めない行が来ても、例外を出さずに無視すること */
+    @Test
+    public void brokenLineTest() {
+        final HandGame game = game(0, HandStart.hirate());
+        for (String line : List.of(",", ",,", "", ",T1")) {
+            assertTrue(line, game.aiLine(line).isEmpty());
+        }
+        assertFalse(game.isFinished());
+    }
 }

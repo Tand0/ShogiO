@@ -41,25 +41,25 @@ import java.util.List;
 public class AndCanvasView extends View {
 
     /** 盤の色 */
-    private static final int COLOR_BOARD = 0xFFE8C078;
+    private final int colorBoard = getContext().getColor(R.color.board);
 
     /** 盤の線の色 */
-    private static final int COLOR_LINE = 0xFF4A3420;
+    private final int colorLine = getContext().getColor(R.color.board_line);
 
     /** 筋と段の数字、手番などの文字の色 */
-    private static final int COLOR_LABEL = 0xFF5A4632;
+    private final int colorLabel = getContext().getColor(R.color.board_label);
 
     /** 駒の文字の色 */
-    private static final int COLOR_KOMA = 0xFF1A1208;
+    private final int colorKoma = getContext().getColor(R.color.koma);
 
     /** 成った駒の文字の色 */
-    private static final int COLOR_NARI = 0xFFB3201A;
+    private final int colorNari = getContext().getColor(R.color.koma_nari);
 
     /** 移動先 (選んだ駒) の印の色 */
-    private static final int COLOR_MARK_TO = 0x80F07818;
+    private final int colorMarkTo = getContext().getColor(R.color.mark_to);
 
     /** 移動元の印の色 */
-    private static final int COLOR_MARK_FROM = 0x40F07818;
+    private final int colorMarkFrom = getContext().getColor(R.color.mark_from);
 
     /** 盤の左端の列 (マスの大きさが単位。以下も同じ) */
     private static final int BOARD_LEFT = 2;
@@ -97,7 +97,7 @@ public class AndCanvasView extends View {
     /** 筋と段の数字の大きさ */
     private static final float LABEL_SIZE = 0.45f;
 
-    /** 手番、成るかどうか、表示モードの文字の大きさ */
+    /** 手番、成るかどうかの文字の大きさ */
     private static final float STATE_SIZE = 0.7f;
 
     /** グラフの背景の色 (グラフの色は、ダークモードでは values-night の色になる) */
@@ -139,8 +139,14 @@ public class AndCanvasView extends View {
     /** 画面の大きさの最大値：y軸 */
     private float yMax;
 
+    /** 盤と駒台を合わせた幅 (マスの大きさが単位) */
+    private static final float BOARD_WIDTH = 14f;
+
+    /** 盤の右にグラフを描くときの、全体の幅 */
+    private static final float BOARD_AND_GRAPH_WIDTH = 18f;
+
     /** X 軸の最大値 */
-    private static float xRMax = 14f;
+    private float xRMax = BOARD_WIDTH;
 
     /** Y 軸の最大値 */
     private static final float yRMax = 10f;
@@ -205,23 +211,11 @@ public class AndCanvasView extends View {
     }
 
     /**
-     * 表示モードの取得 (画面回転でも保持するため ViewModel に持たせる)
-     * @return 表示モード (0:通常, 1:評価表示)
+     * 評価値のグラフを出すか。評価の結果があれば、いつも出す
+     * @return true: グラフを出す
      */
-    private int getDisplayMode() {
-        MainViewModel viewModel = getViewModel();
-        return (viewModel == null) ? 0 : viewModel.getCanvasDisplayMode();
-    }
-
-    /**
-     * 表示モードの設定
-     * @param displayMode 表示モード (0:通常, 1:評価表示)
-     */
-    private void setDisplayMode(int displayMode) {
-        MainViewModel viewModel = getViewModel();
-        if (viewModel != null) {
-            viewModel.setCanvasDisplayMode(displayMode);
-        }
+    private boolean hasGraph() {
+        return (this.displayResponse != null) && !this.displayResponse.isEmpty();
     }
 
     /**
@@ -246,7 +240,7 @@ public class AndCanvasView extends View {
 
     /**
      * 描画
-     * 盤面を描き、評価表示モードの場合はグラフも描く
+     * 盤面を描き、評価の結果があればグラフも描く
      * @param canvas 描画先のキャンバス
      */
     @Override
@@ -255,8 +249,7 @@ public class AndCanvasView extends View {
         //
         xMax = (float)getWidth();
         yMax = (float)getHeight();
-        int displayMode = getDisplayMode();
-        xRMax = (displayMode != 1) ? 14.0f : 18.0f;
+        xRMax = (hasGraph() && !isGraphBelow()) ? BOARD_AND_GRAPH_WIDTH : BOARD_WIDTH;
         if (xMax / xRMax < yMax / yRMax) {
             yMax = xMax * yRMax / xRMax;
         } else {
@@ -265,8 +258,7 @@ public class AndCanvasView extends View {
         //
         this.onDrawTable(canvas);
         //
-        if ((displayMode == 1)
-                && (this.displayResponse != null)) {
+        if (hasGraph()) {
             this.onDrawGraph(canvas);
         }
     }
@@ -280,19 +272,19 @@ public class AndCanvasView extends View {
         //
         // 盤を塗る
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(COLOR_BOARD);
+        paint.setColor(colorBoard);
         canvas.drawRect(BOARD_LEFT * cell, BOARD_TOP * cell,
                 (BOARD_LEFT + B_MAX) * cell, (BOARD_TOP + B_MAX) * cell, paint);
         //
         // 移動元と移動先に印を付ける (移動元を選んでいる途中は、選んだ駒に濃い方の印が付く)
-        onDrawMark(canvas, oldX, oldY, COLOR_MARK_FROM, cell);
-        onDrawMark(canvas, newX, newY, COLOR_MARK_TO, cell);
+        onDrawMark(canvas, oldX, oldY, colorMarkFrom, cell);
+        onDrawMark(canvas, newX, newY, colorMarkTo, cell);
         //
         onDrawGrid(canvas, cell);
         //
         // 筋と段の数字
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(COLOR_LABEL);
+        paint.setColor(colorLabel);
         String[] num = {"９", "８", "７", "６", "５", "４", "３", "２", "１"};
         for (int x = 0 ; x < num.length ; x++) {
             // 盤のすぐ上に寄せる
@@ -305,9 +297,8 @@ public class AndCanvasView extends View {
                     (BOARD_LEFT + B_MAX + 0.35f) * cell, (BOARD_TOP + y + 0.5f) * cell, LABEL_SIZE * cell);
         }
         //
-        // 成るかどうかと、表示モード (触ると切り替わる)
+        // 成るかどうか (触ると切り替わる)
         drawTextCenter(canvas, isPromoteFlag ? "成" : "不", 0.5f * cell, 9.5f * cell, STATE_SIZE * cell);
-        drawTextCenter(canvas, "" + getDisplayMode(), 1.5f * cell, 9.5f * cell, STATE_SIZE * cell);
         //
         MainViewModel viewModel = this.getViewModel();
         if (viewModel == null) {
@@ -336,7 +327,7 @@ public class AndCanvasView extends View {
         final float top = BOARD_TOP * cell;
         final float right = left + (B_MAX * cell);
         final float bottom = top + (B_MAX * cell);
-        paint.setColor(COLOR_LINE);
+        paint.setColor(colorLine);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Math.max(1f, cell * 0.02f));
         for (int i = 1 ; i < B_MAX ; i++) {
@@ -395,7 +386,7 @@ public class AndCanvasView extends View {
         final float left = (senGo == 0) ? STAND_LEFT_SENTE : STAND_LEFT_GOTE;
         final float top = (senGo == 0) ? STAND_TOP_SENTE : STAND_TOP_GOTE;
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(COLOR_KOMA);
+        paint.setColor(colorKoma);
         for (byte koma = TableDefine.pP ; koma < TableDefine.pK ; koma++) {
             final int count = table.getTegoma(koma, senGo);
             if (count == 0) {
@@ -431,7 +422,7 @@ public class AndCanvasView extends View {
         while ((pos = AllBitboard.getBitBoardNext(board, pos)) < B_MAX * B_MAX) {
             final byte koma = table.getKoma(pos);
             if ((Table.isSideKoma(koma) == senGo) && (koma != 0)) { // 後手で空白除く
-                paint.setColor(Table.isNariKoma(koma) ? COLOR_NARI : COLOR_KOMA);
+                paint.setColor(Table.isNariKoma(koma) ? colorNari : colorKoma);
                 final int y = pos / TableDefine.B_MAX;
                 final int x = pos % TableDefine.B_MAX;
                 onDrawTableKoma(canvas, Table.getKomaToKanji(koma), senGo, x, y, cell);
@@ -482,39 +473,66 @@ public class AndCanvasView extends View {
         canvas.drawText(text, cx, cy - textBounds.exactCenterY(), paint);
     }
 
+    /** 評価値のグラフを、盤の下に描くか。縦に長いときは下、横に長いときは盤の右に描く
+     * @return true: 盤の下に描く
+     */
+    private boolean isGraphBelow() {
+        return getWidth() < getHeight();
+    }
+
     /**
-     * サブ画面の表示 (評価値のグラフ)
+     * サブ画面の表示 (評価値のグラフ)。
+     * 盤の右に描くときは、手を上から下に並べて、右を先手の勝ちにする。
+     * 盤の下に描くときは、手を左から右に並べて、上を先手の勝ちにする
      * @param canvas 描画先のキャンバス
      */
     protected void onDrawGraph(@NonNull Canvas canvas) {
-        paint.setStrokeWidth(2);
-        paint.setColor(colorGraphBack); // 塗りつぶす色
-        paint.setStyle(Paint.Style.FILL); // 塗りつぶしモードに設定
-        float x0 = xMax * 14 / xRMax;
-        float xMax = (float) getWidth();
-        float y0 = yMax / yRMax;
-        float yMax = (float) getHeight();
+        final boolean below = isGraphBelow();
+        final float cell = xMax / xRMax;
+        final float left = below ? 0f : (BOARD_WIDTH * cell);
+        final float top = below ? (yRMax * cell) : 0f;
+        final float right = getWidth();
+        final float bottom = getHeight();
+        final float y0 = top + cell;  // ボタン部分の下
         //
         // グラフの背景を塗る
-        canvas.drawRect(x0, 0f, xMax, yMax, paint);
+        paint.setColor(colorGraphBack); // 塗りつぶす色
+        paint.setStyle(Paint.Style.FILL); // 塗りつぶしモードに設定
+        canvas.drawRect(left, top, right, bottom, paint);
         //
-        // ボタン部分の線を轢く
+        // 1 手分の棒の太さと、棒の間の隙間
+        final int iMax = this.displayResponse.size();
+        final float start = below ? left : y0;  // 最初の手の位置
+        final float barSize = ((below ? right : bottom) - start) / iMax;
+        final float gap = (barSize >= 3f) ? 1f : 0f;  // 棒が太いときだけ隙間を空けて見分けやすくする
+        //
+        // 現在の pos の位置に、棒と同じ太さの線を引く。
+        // 棒は中央から片側にしか伸びないので、先に描いても反対側に残る
+        final float pos = start + (getEvalTeTablePos() * barSize);
+        paint.setColor(colorGraphPos);
+        if (below) {
+            canvas.drawRect(pos + gap, y0, pos + barSize - gap, bottom, paint);
+        } else {
+            canvas.drawRect(left, pos + gap, right, pos + barSize - gap, paint);
+        }
+        //
+        // ボタン部分の線を引く
+        paint.setStrokeWidth(2);
         paint.setColor(colorGraphLine);
         paint.setStyle(Paint.Style.STROKE);
-        canvas.drawLine(x0, y0, xMax, y0, paint);
+        canvas.drawLine(left, y0, right, y0, paint);
         //
-        // 中央の線を引く
-        float xCenter = ((xMax - x0)/2) + x0;
-        canvas.drawLine(xCenter, 0f, xCenter, yMax, paint);
+        // 中央の線を引く (ボタン部分の中央は、前に戻るボタンと次に進むボタンの境目)
+        final float xCenter = (left + right) / 2;
+        final float yCenter = (y0 + bottom) / 2;
+        canvas.drawLine(xCenter, top, xCenter, below ? y0 : bottom, paint);
+        if (below) {
+            canvas.drawLine(left, top, right, top, paint);  // 盤との境目
+            canvas.drawLine(left, yCenter, right, yCenter, paint);
+        }
         //
-        // 現在の pos の位置 (横線は棒の後に引く)
-        int iMax = this.displayResponse.size();
-        float yPos = (getEvalTeTablePos() * (yMax - y0) / iMax) + y0;
-        //
-        // 評価値を棒グラフで表示する (1 手ごとに、中央の線から評価値まで横向きの棒を描く)
+        // 評価値を棒グラフで表示する (1 手ごとに、中央の線から評価値まで棒を描く)
         paint.setStyle(Paint.Style.FILL);
-        final float barHeight = (yMax - y0) / iMax;
-        final float gap = (barHeight >= 3f) ? 1f : 0f;  // 棒が太いときだけ隙間を空けて見分けやすくする
         float eval = 0.5f;
         for (int i = 0 ; i < iMax; i++) {
             TableInfo addTable = this.displayResponse.get(i);
@@ -524,19 +542,51 @@ public class AndCanvasView extends View {
                 eval = x.eval;
             }
             // 詰みの値 (±10) などが来ても、グラフの外にはみ出さないようにする
-            final float x1 = Math.clamp(eval, 0f, 1f) * (xMax - x0) + x0;
-            final float top = (i * barHeight) + y0;
-            // 先手が良い (中央より右) は青、後手が良い (中央より左) は赤
-            paint.setColor((xCenter <= x1) ? colorGraphSente : colorGraphGote);
-            canvas.drawRect(Math.min(xCenter, x1), top + gap,
-                    Math.max(xCenter, x1), top + barHeight - gap, paint);
+            final float rate = Math.clamp(eval, 0f, 1f);
+            // 先手が良い (中央より右か上) は青、後手が良い (中央より左か下) は赤
+            paint.setColor((0.5f <= rate) ? colorGraphSente : colorGraphGote);
+            final float from = start + (i * barSize) + gap;
+            final float to = start + ((i + 1) * barSize) - gap;
+            if (below) {
+                final float y = bottom - (rate * (bottom - y0));
+                canvas.drawRect(from, Math.min(yCenter, y), to, Math.max(yCenter, y), paint);
+            } else {
+                final float x = left + (rate * (right - left));
+                canvas.drawRect(Math.min(xCenter, x), from, Math.max(xCenter, x), to, paint);
+            }
         }
-        //
-        // 現在の pos の横線を、棒に隠れないように最後にもう一度引く
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(4);
-        paint.setColor(colorGraphPos);
-        canvas.drawLine(x0, yPos, xMax, yPos, paint);
+    }
+
+    /**
+     * グラフに触ったときの、新しい位置を求める
+     * @param x タッチした x (ピクセル)
+     * @param y タッチした y (ピクセル)
+     * @param width view の幅
+     * @param height view の高さ
+     * @param cell マスの大きさ
+     * @param below true: グラフが盤の下にある、false: 盤の右にある
+     * @param now 今の位置
+     * @param max 手の数 (1 以上)
+     * @return 新しい位置 (0 から max - 1)。グラフの外に触ったときは -1
+     */
+    static int touchGraph(float x, float y, float width, float height, float cell, boolean below, int now, int max) {
+        final float left = below ? 0f : (BOARD_WIDTH * cell);
+        final float top = below ? (yRMax * cell) : 0f;
+        final float y0 = top + cell;  // ボタン部分の下
+        if ((x < left) || (y < top)) {
+            return -1;
+        }
+        final int pos;
+        if (y < y0) {
+            // ボタンを押した
+            pos = (x < (left + width) / 2) ? (now - 1) : (now + 1);
+        } else if (below) {
+            // グラフに触った
+            pos = (int) (max * x / width);
+        } else {
+            pos = (int) (max * (y - y0) / (height - y0));
+        }
+        return Math.clamp(pos, 0, max - 1);  // 端より先には進まない
     }
 
     /**
@@ -557,6 +607,16 @@ public class AndCanvasView extends View {
     }
 
     /**
+     * 盤のマスか。盤の周りの余白や駒台の位置をマスの番号に直すと、別のマスや範囲外の番号になる
+     * @param x x 位置
+     * @param y y 位置
+     * @return true: 盤のマス
+     */
+    static boolean isOnBoard(float x, float y) {
+        return (0 <= x) && (x < B_MAX) && (0 <= y) && (y < B_MAX);
+    }
+
+    /**
      * クリック時の処理 (アクセシビリティ対応のために onTouchEvent() から呼ぶ)
      *
      * @return OnClickListener が設定されていて呼び出した場合は true
@@ -568,7 +628,7 @@ public class AndCanvasView extends View {
 
     /**
      * タッチされた時の処理
-     * 評価表示モードの場合はグラフの位置を選び、それ以外は移動元と移動先を選んでコマを指す
+     * グラフに触ったらその局面を表示し、それ以外は移動元と移動先を選んでコマを指す
      *
      * @param event タッチイベント
      * @return 処理した場合は true
@@ -579,25 +639,14 @@ public class AndCanvasView extends View {
             return super.onTouchEvent(event);
         }
         MainViewModel viewModel = this.getViewModel();
-        if (getDisplayMode() == 1) {
-            float xL = ((int) (-event.getX() * xRMax / xMax)) + 2 + 8;
-            float yL = ((int) (event.getY() * yRMax / yMax)) - 1;
-            //
-            if ((xL <= -4.0f)
-                    && (this.displayResponse != null)
-                    && (!this.displayResponse.isEmpty())) {
-                int max = this.displayResponse.size();
-                int evalTeTablePos = getEvalTeTablePos();
-                if (yL <= -1.0f) {
-                    // ボタンを押した
-                    evalTeTablePos += (-5.0f <= xL) ? -1 : 1;
-                } else {
-                    // テーブル線に手を入れた
-                    evalTeTablePos = (int)
-                            (max * (event.getY() - (yMax / yRMax))
-                                    / (getHeight() - (yMax / yRMax)));
-                }
-                evalTeTablePos = Math.clamp(evalTeTablePos, 0, max - 1);  // 端より先には進まない
+        if (viewModel == null) {
+            return super.onTouchEvent(event); // view モデルが無いので処理できない
+        }
+        if (hasGraph()) {
+            final int max = this.displayResponse.size();
+            final int evalTeTablePos = touchGraph(event.getX(), event.getY(), getWidth(), getHeight(),
+                    xMax / xRMax, isGraphBelow(), getEvalTeTablePos(), max);
+            if (0 <= evalTeTablePos) {
                 viewModel.appendLog("pos=" + evalTeTablePos + " max=" + max);
                 setEvalTeTablePos(evalTeTablePos);
                 TableInfo newTable = this.displayResponse.get(evalTeTablePos);
@@ -654,10 +703,6 @@ public class AndCanvasView extends View {
             if ((newX == 10) && (newY == 8)) {
                 isPromoteFlag = !isPromoteFlag;
                 clearXY(); // クリアする
-            } else if ((newX == 9) && (newY == 8)) {
-                // 表示モードを替える
-                setDisplayMode((getDisplayMode() + 1) % 2);
-                clearXY(); // クリアする
             } else if (((oldX == newX) && (oldY == newY))
                     || (newX == -1)
                     || (newX == -3)
@@ -680,6 +725,8 @@ public class AndCanvasView extends View {
                         newX = -200.0f;
                         newY = -200.0f;
                     }
+                } else if (!isOnBoard(newX, newY)) {
+                    clearXY(); // 盤の外に触った
                 } else {
                     // 局面上から選択する
                     byte piece = oldNewTable.newTable().getKoma(newPos);
@@ -692,7 +739,7 @@ public class AndCanvasView extends View {
                 }
             } else {
                 // x0, x1 とも設定されているとき
-                if ((0 <= newX) && (newX < 9) && (0 <= newY) && (newY <= 9)) {
+                if (isOnBoard(newX, newY)) {
                     // 局面上から選択する
                     int mySide = oldNewTable.newTable().getSide();
                     byte piece = oldNewTable.newTable().getKoma(newPos);
@@ -880,6 +927,9 @@ public class AndCanvasView extends View {
             }
             newY = Table.changeTeToNewY(te);
             newX = Table.changeTeToNewX(te);
+            if (!isOnBoard(newX, newY)) {
+                clearXY(); // 続いていない局面に飛んだときは、移動先が見つからないことがある
+            }
         }
         //
         // GUIを更新する
@@ -891,8 +941,8 @@ public class AndCanvasView extends View {
      * @param displayResponse 評価表示用の手テーブルの応答
      */
     public void updateDisplayResponse(List<? extends TableInfo> displayResponse) {
-        // 表示モードと位置の初期化は MainViewModel.updateDisplayMessage() で行う
-        // (ここで行うと、画面回転時の再通知でも評価表示モードに戻ってしまう)
+        // 位置の初期化は MainViewModel.updateDisplayMessage() で行う
+        // (ここで行うと、画面回転時の再通知でも先頭に戻ってしまう)
         this.displayResponse = displayResponse;
         //
         // GUIを更新する
