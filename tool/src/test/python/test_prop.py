@@ -1,6 +1,6 @@
 """A001_create.py の、config.properties を読む部分とパスを変換する部分のテスト。
 
-対象: get_prop、to_wsl_path、to_bin_pass、to_dataset_pass、to_base_pass、input_bytes
+対象: get_prop、to_wsl_path、to_bin_pass、to_dataset_pass、to_base_pass
 
 実行: wsl -e .venv/bin/pytest tool/src/test/python/test_prop.py
 """
@@ -127,25 +127,6 @@ def test_to_bin_pass(config, name, expected):
 def test_to_dataset_pass(config, name, expected):
     """同じフォルダの「dataset_ + 拡張子を除いた名前」を返す。"""
     assert A001_create.to_dataset_pass(name) == expected
-
-
-# ---------------------------------------------------------------- input_bytes
-
-@pytest.mark.parametrize("channel_max, expected", [
-    (1, 162),      # 9 x 9 x 1 x 2 バイト
-    (3, 486),
-    (44, 7128),    # 今の app.channel.max
-])
-def test_input_bytes(channel_max, expected):
-    """入力 (9 x 9 x channel_max の float16) のバイト数を返す。"""
-    assert A001_create.input_bytes(channel_max) == expected
-
-
-def test_input_bytes_dtype():
-    """1 つの値の大きさは、入力の型 (float16) の大きさと同じ。"""
-    import numpy as np
-    assert A001_create.INPUT_VALUE_BYTES == np.dtype(A001_create.INPUT_DTYPE).itemsize
-    assert A001_create.input_bytes(1) == 9 * 9 * np.dtype(A001_create.INPUT_DTYPE).itemsize
 
 
 # ---------------------------------------------------------------- 学習した model の置き場 (app.model.dir)

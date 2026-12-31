@@ -1,16 +1,26 @@
 package com.github.tand0.shogio.tool;
 
+import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
+import com.github.tand0.shogio.util.TableInfo;
+import com.github.tand0.shogio.util.TableKey;
 
 import org.junit.Assert;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
 import java.util.Set;
 
 /** A003DBDivide の、1 局だけの局面 (REMAIN) と 2 局以上の局面 (TOTAL) の振り分けのテスト */
@@ -97,5 +107,126 @@ public class A003DBDivideTest {
         }
         Assert.assertEquals(all / 16.0, picked, all / 16.0 * 0.05);
         Assert.assertEquals(0.05, validation / (double) picked, 0.01);
+    }
+
+    /** 一時フォルダ */
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
+    /** 対局の途中の局面を集めた DB を作る。左右反転した局面も入れて、先手番にそろえたときに合算されるようにする
+     * @param file 作る DB
+     */
+    private static void createAll(File file) throws SQLException {
+        final Random random = new Random(3);
+        final Set<TableKey> keys = new HashSet<>();
+        for (int game = 0; game < 40; game++) {
+            Table table = new Table(null, 0);
+            for (int turn = 0; turn < 50; turn++) {
+                keys.add(new TableKey(table));
+                keys.add(new TableKey(table.flippingHorizontal(Table.createNullTable())));
+                final List<TableInfo> children = new ArrayList<>(table.createChild());
+                if (children.isEmpty()) {
+                    break;
+                }
+                table = children.get(random.nextInt(children.size())).table;
+            }
+        }
+        final long[] counts = {0, L, W, 2 * W};
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath())) {
+            conn.setAutoCommit(false);
+            try (Statement st = conn.createStatement()) {
+                st.execute(MyTimer.CREATE_TABLE_SQL);
+                st.execute(MyTimer.CREATE_TURN_TABLE_SQL);
+            }
+            try (PreparedStatement ps1 = conn.prepareStatement(MyTimer.INSERT_SQL);
+                 PreparedStatement ps2 = conn.prepareStatement(MyTimer.INSERT_TURN_SQL)) {
+                for (TableKey key : keys) {
+                    DBBase.setSQL(key.getKey(), ps1, ps2, counts[random.nextInt(4)], counts[random.nextInt(4)],
+                            random.nextInt(60), 100 + random.nextInt(100));
+                }
+                ps1.executeBatch();
+                ps2.executeBatch();
+            }
+            conn.commit();
+        }
+    }
+
+    /** DB の全行を読む
+     * @param file DB
+     * @return 行を文字列にしたもの
+     */
+    private static List<String> rows(File file) throws SQLException {
+        final List<String> result = new ArrayList<>();
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
+             Statement st = conn.createStatement()) {
+            for (String table : List.of("mytable", "turntable")) {
+                try (ResultSet rs = st.executeQuery("SELECT * FROM " + table + " ORDER BY 1, 2, 3, 4")) {
+                    while (rs.next()) {
+                        final StringBuilder sb = new StringBuilder(table);
+                        for (int c = 1; c <= 6; c++) {
+                            sb.append(' ').append(rs.getLong(c));
+                        }
+                        result.add(sb.toString());
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 1 つずつ作る (これまでの作り方)
+     * @param from 読み込む DB
+     * @param to 作る DB
+     * @param where 選ぶ条件
+     * @param middleDivide 中盤の局面を間引く割合の分母 (0 なら中盤ではない)
+     */
+    private static void runOne(File from, File to, String where, int middleDivide) throws Exception {
+        final A003DBDivide db = new A003DBDivide();
+        db.middleDivide = middleDivide;
+        db.setLoadDB(new String[] {from.getPath()});
+        db.setSaveDB(to.getPath());
+        db.setSelectSql(MyTimer.SELECT_ALL_TABLE + where);
+        db.setCountSql(MyTimer.COUNT_TABLE + where);
+        db.run();
+    }
+
+    /** 1 回の読み込みでまとめて作った DB は、1 つずつ作った DB と同じ中身になる */
+    @Test
+    public void divideTest() throws Exception {
+        // 設定ファイルを読まないようにする (設定に無いキーはそのまま返るので、パスをそのまま渡せる)
+        final java.lang.reflect.Field props = MyPropertiesAccess.class.getDeclaredField("properties");
+        props.setAccessible(true);
+        final Object before = props.get(null);
+        props.set(null, new java.util.Properties());
+        try {
+            final File all = new File(tmp.getRoot(), "all.db");
+            createAll(all);
+            final File oneRemain = new File(tmp.getRoot(), "one_remain.db");
+            final File oneTotal = new File(tmp.getRoot(), "one_total.db");
+            final File oneMiddle = new File(tmp.getRoot(), "one_middle.db");
+            runOne(all, oneRemain, A003DBDivide.remainWhere(), 0);
+            runOne(all, oneTotal, A003DBDivide.totalWhere(), 0);
+            runOne(oneRemain, oneMiddle, A003DBDivide.middleWhere(20, 40), 3);
+            //
+            final File remain = new File(tmp.getRoot(), "remain.db");
+            final File total = new File(tmp.getRoot(), "total.db");
+            final File middle = new File(tmp.getRoot(), "middle.db");
+            Assert.assertTrue(middle.createNewFile());  // 古い DB があれば置き換える
+            new A003DBDivide().divide(all, remain, total, middle, 3, 20, 40);
+            Assert.assertEquals(rows(oneRemain), rows(remain));
+            Assert.assertEquals(rows(oneTotal), rows(total));
+            Assert.assertEquals(rows(oneMiddle), rows(middle));
+            //
+            // 確かめたいことがデータに入っている (合算された局面と、選ばれた中盤の局面)
+            Assert.assertTrue(rows(remain).size() + rows(total).size() < rows(all).size());
+            Assert.assertTrue(100 < rows(middle).size());
+            // 続きの処理が「作り直さなくてよい」とみなす
+            Assert.assertTrue(MyTimer.isUpToDate(remain, List.of(all)));
+            Assert.assertTrue(MyTimer.isUpToDate(total, List.of(all)));
+            Assert.assertTrue(MyTimer.isUpToDate(middle, List.of(remain)));
+            Assert.assertFalse(MyTimer.tempDbOf(middle).exists());
+        } finally {
+            props.set(null, before);
+        }
     }
 }

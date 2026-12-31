@@ -21,7 +21,9 @@ import board_sections
 
 WORK_DIR = "/mnt/e/assets/compare_20261221"
 RESULT_DIR = "/mnt/e/assets/result"
-RECORD, INPUT = 7136, 7128
+RECORD, INPUT = 265, 257  # A006DBWrite の 1 レコードと、その中の入力の大きさ (バイト)
+FULL_INPUT = 9 * 9 * 44 * 2  # 戻した入力 (float16) の大きさ (バイト)
+HAND_MAX = [18, 4, 4, 4, 4, 2, 2] * 2  # 持ち駒の最大枚数 (InputGen が割っている数)
 VAL_FILES = {"total": 1, "remain": 4}  # 使う検証用ファイルの数 (中の順番はばらばらなので、先頭のファイルだけで偏らない)
 # 区分の名前と手数の範囲 (opening=序盤、middle=中盤、endgame=終盤)
 PHASES = [("opening", 0, 40), ("middle", 41, 100), ("endgame", 101, 9999)]
@@ -34,9 +36,28 @@ def val_files(name):
     return sorted(glob.glob(f"{RESULT_DIR}/bin_mytable_{name}/val_*.gz"))[:VAL_FILES[name]]
 
 
+def expand(raw):
+    """A006DBWrite の詰めた入力を、InputGen と同じ形に戻す (A001_create.make_parse_batch() と同じ値)。
+
+    Args:
+        raw: レコード (局面数, INPUT 以上) の uint8。
+
+    Returns:
+        (局面数, 9, 9, 44) の float16。
+    """
+    n = len(raw)
+    x = np.zeros((n, 81, 44), dtype="<f2")
+    koma = raw[:, :81]
+    i, p = np.nonzero(koma)
+    x[i, p, koma[i, p] - 1] = 1
+    x[:, :, 28:42] = (raw[:, 81:95].astype(np.float32) / np.array(HAND_MAX, np.float32))[:, None, :]
+    x[:, :, 42:] = raw[:, 95:INPUT].reshape(n, 81, 2).astype(np.float32) * np.float32(0.1)
+    return x.reshape(n, 9, 9, 44)
+
+
 def _multipliers():
     s, out = 1, []
-    for _ in range(INPUT // 8):
+    for _ in range(FULL_INPUT // 8):
         s = (s * 6364136223846793005 + 1442695040888963407) & (2 ** 64 - 1)
         out.append(s | 1)
     return np.array(out, dtype=np.uint64)
@@ -48,11 +69,11 @@ def _scan(path):
     with gzip.open(path) as f:
         while data := f.read(RECORD * 2048):
             raw = np.frombuffer(data, np.uint8).reshape(-1, RECORD)
-            body = raw[:, :INPUT].tobytes()
-            w = np.frombuffer(body, "<u8").reshape(len(raw), -1)
+            x = expand(raw)
+            w = np.frombuffer(x.tobytes(), "<u8").reshape(len(raw), -1)
             h = ((w ^ (w >> np.uint64(29))) * mul).sum(axis=1, dtype=np.uint64)
             tail = np.frombuffer(raw[:, INPUT:].tobytes(), "<f4").reshape(-1, 2)
-            mine, theirs, bad = board_sections.exchange_gains(np.frombuffer(body, "<f2").reshape(-1, 9, 9, 44))
+            mine, theirs, bad = board_sections.exchange_gains(x)
             parts.append((h, tail[:, 0], tail[:, 1], mine, theirs, np.full(len(raw), bad / len(raw))))
     return [np.concatenate(p) for p in zip(*parts)]
 

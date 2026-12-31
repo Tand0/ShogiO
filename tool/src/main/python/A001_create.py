@@ -27,6 +27,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import tensorflow as tf
 from ai_edge_litert.interpreter import Interpreter
 from jproperties import Properties
@@ -137,21 +138,29 @@ def to_base_pass(property_name):
 #   train_0000000.gz ... : 学習用の局面
 #   val_0000000.gz ...   : 推定用 (検証用) の局面 (Java 側で局面のキーのハッシュ値で約 5% を選んである)
 #   count.json           : レコードの大きさ、チャネル数、件数
-# 1 レコード (1 局面) は little endian で、入力 (float16、9 x 9 x channel_max)、教師信号 (float32)、学習の重み (float32) の順
-#   入力を float16 にすると、gzip の展開が速くなり、ファイルも小さくなる (入力の誤差は 0.0003 未満)
+# 1 レコード (1 局面) は little endian で、入力 (uint8 が INPUT_BYTES 個)、教師信号 (float32)、学習の重み (float32) の順
+#   入力は、駒の番号 (81 個)、持ち駒の枚数 (14 個)、利きの数 (81 x 2 個) に詰めてある (A006DBWrite のクラスの説明を参照)。
+#   make_parse_batch() で model の入力 (9 x 9 x 44) に戻す
 SPLIT_TRAINING = "train"  # 学習用
 SPLIT_VALIDATION = "val"  # 推定用 (検証用)
 SPLIT_ALL = "all"         # 両方
 COUNT_FILE = "count.json"
 
-# レコードの入力の型 (A006DBWrite.INPUT_DTYPE と同じ) と、1 つの値の大きさ (バイト)
-INPUT_DTYPE = "float16"
-INPUT_VALUE_BYTES = 2
+# レコードの入力の型 (A006DBWrite.INPUT_DTYPE と同じ)
+INPUT_DTYPE = "uint8"
 
+# 駒の種類の数 (先手と後手。0 は駒なしで、これとは別)
+KOMA_KINDS = 28
 
-def input_bytes(channel_max: int) -> int:
-    """1 レコードのうち、入力 (9 x 9 x channel_max の float16) の大きさ (バイト) を返す。"""
-    return 9 * 9 * channel_max * INPUT_VALUE_BYTES
+# 持ち駒の最大枚数 (歩、香、桂、銀、金、角、飛。先手と後手。InputGen が割っている数)
+HAND_MAX = [18, 4, 4, 4, 4, 2, 2] * 2
+
+# 1 つのマスに効く駒の数の上限 (これより大きい値は無い)
+DANGER_MAX = 18
+
+# 入力の大きさ (バイト。A006DBWrite.INPUT_BYTES と同じ) と、戻した後のチャネル数 (InputGen.MAX_CHANNEL と同じ)
+INPUT_BYTES = 81 + len(HAND_MAX) + 81 * 2
+INPUT_CHANNELS = KOMA_KINDS + len(HAND_MAX) + 2
 
 # FixedLengthRecordDataset の読み込みバッファ (バイト)
 RECORD_READ_BUFFER = 1024 * 1024
@@ -188,7 +197,7 @@ def load_count(app_name: str, channel_max: int) -> dict:
         count = json.load(f)
     if count["channel_max"] != channel_max:
         raise ValueError(f"Channel count mismatch: {count_name}={count['channel_max']}, app.channel.max={channel_max}")
-    expected = input_bytes(channel_max) + 4 + 4
+    expected = INPUT_BYTES + 4 + 4
     if count["record_bytes"] != expected or count.get("input_dtype") != INPUT_DTYPE:
         raise ValueError(
             f"Record format mismatch: {count_name} has record_bytes={count['record_bytes']}, "
@@ -261,15 +270,31 @@ def make_parse_batch(channel_max: int) -> ParseBatch:
     Returns:
         バイト列 (形状 (バッチ,)) を受け取り、
         入力 (バッチ, 9, 9, channel_max)、教師信号 (バッチ, 1)、重み (バッチ,) の float32 を返す関数。
+
+    Raises:
+        ValueError: チャネル数が、詰めた形を戻した後のチャネル数と違う場合。
     """
-    size = input_bytes(channel_max)
+    if channel_max != INPUT_CHANNELS:
+        raise ValueError(f"Channel count mismatch: expected {INPUT_CHANNELS}, got {channel_max}")
+    # 枚数と数から、入力の値への変換表。Java で float16 に丸めて書いていたときと同じ値にする
+    hand_max = np.array(HAND_MAX, dtype=np.float32)
+    counts = np.arange(max(HAND_MAX) + 1, dtype=np.float32)
+    hand_table = (counts[None, :] / hand_max[:, None]).astype(np.float16).astype(np.float32).reshape(-1)
+    hand_base = np.arange(len(HAND_MAX), dtype=np.int32) * len(counts)
+    danger_table = (np.arange(DANGER_MAX + 1, dtype=np.float32) * np.float32(0.1)).astype(np.float16).astype(np.float32)
 
     def parse_batch(raw: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor, tf.Tensor]:
-        # 入力 (float16) を float32 にする (mixed_float16 の場合は、model の中で float16 に戻る)
-        x = tf.io.decode_raw(tf.strings.substr(raw, 0, size), tf.float16, little_endian=True)
-        x = tf.reshape(tf.cast(x, tf.float32), (-1, 9, 9, channel_max))  # 添字の順は [x, y, チャネル]
+        data = tf.cast(tf.io.decode_raw(tf.strings.substr(raw, 0, INPUT_BYTES), tf.uint8), tf.int32)
+        data = tf.ensure_shape(data, (None, INPUT_BYTES))
+        koma, hand, danger = tf.split(data, [81, len(HAND_MAX), 81 * 2], axis=1)
+        koma = tf.one_hot(koma - 1, KOMA_KINDS)  # 駒なし (-1) は全部 0 になる
+        hand = tf.gather(hand_table, hand + hand_base)
+        hand = tf.tile(hand[:, None, :], [1, 81, 1])  # 全てのマスに同じ値を入れる
+        danger = tf.reshape(tf.gather(danger_table, danger), (-1, 81, 2))
+        # 添字の順は [x, y, チャネル]
+        x = tf.reshape(tf.concat([koma, hand, danger], axis=2), (-1, 9, 9, INPUT_CHANNELS))
         # 教師信号と重み (float32)
-        tail = tf.io.decode_raw(tf.strings.substr(raw, size, 8), tf.float32, little_endian=True)  # (バッチ, 2)
+        tail = tf.io.decode_raw(tf.strings.substr(raw, INPUT_BYTES, 8), tf.float32, little_endian=True)  # (バッチ, 2)
         y = tail[:, 0:1]
         w = tail[:, 1]
         return x, y, w

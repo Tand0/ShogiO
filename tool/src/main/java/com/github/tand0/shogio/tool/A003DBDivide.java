@@ -6,9 +6,17 @@ import com.github.tand0.shogio.util.Table;
 import com.github.tand0.shogio.util.TableDefine;
 import com.github.tand0.shogio.util.TableKey;
 
+import org.sqlite.SQLiteConfig;
+
+import java.io.File;
 import java.io.IOException;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
 
 /** 学習したテーブルを合算する。
  * 重複したテーブルがある場合はここで消す。
@@ -73,7 +81,7 @@ public class A003DBDivide extends DBBase {
     }
 
     /** 中盤の局面を間引く割合の分母 (0 は、中盤の局面を選ぶ処理ではない) */
-    private int middleDivide = 0;
+    int middleDivide = 0;
 
     /**
      * メイン処理
@@ -83,6 +91,9 @@ public class A003DBDivide extends DBBase {
      */
     public static void main(String[] ignoredArg) throws SQLException, IOException {
         String where;
+        //
+        // REMAIN と TOTAL を両方作る場合は、1 回の読み込みで中盤の局面と一緒に作る (下の処理は「skip」になる)
+        divideTogether();
         //
         A003DBDivide db = new A003DBDivide();
         //
@@ -125,6 +136,194 @@ public class A003DBDivide extends DBBase {
         db.setSaveDB(PropertyDefine.APP_DB_ESTIMATE);
         db.run();
     }
+
+    /**
+     * REMAIN と TOTAL が両方とも無いか古ければ、元の DB を 1 回だけ読んで、中盤の局面の DB と一緒に作る。
+     * 片方だけ作り直す場合は何もしない (main() の続きの処理が 1 つずつ作る)
+     * @throws SQLException SQL Exception
+     * @throws IOException IO Exception
+     */
+    private static void divideTogether() throws SQLException, IOException {
+        final File all = new File(MyPropertiesAccess.getString(PropertyDefine.APP_DB_ALL));
+        final File remain = new File(MyPropertiesAccess.getString(PropertyDefine.APP_DB_REMAIN));
+        final File total = new File(MyPropertiesAccess.getString(PropertyDefine.APP_DB_TOTAL));
+        if (isUpToDate(remain, List.of(all)) || isUpToDate(total, List.of(all))) {
+            return;
+        }
+        if (isMiddleEnabled()) {
+            new A003DBDivide().divide(all, remain, total,
+                    new File(MyPropertiesAccess.getString(PropertyDefine.APP_DB_MIDDLE)),
+                    Math.max(1, MyPropertiesAccess.getInt(PropertyDefine.APP_DB_MIDDLE_DIVIDE)),
+                    MyPropertiesAccess.getInt(PropertyDefine.APP_DB_MIDDLE_TURN_MIN),
+                    MyPropertiesAccess.getInt(PropertyDefine.APP_DB_MIDDLE_TURN_MAX));
+        } else {
+            new A003DBDivide().divide(all, remain, total, null, 1, 0, 0);
+        }
+    }
+
+    /** 1 回の読み込みで作る DB の 1 つ分。作りかけの名前で書き、finish() で本来の名前に変える */
+    private static class Output implements AutoCloseable {
+        /** 本来の DB のファイル */
+        private final File file;
+        /** 作りかけの DB のファイル */
+        private final File temp;
+        /** 接続 */
+        private final Connection conn;
+        /** 作業用の表 (mytable) に入れる */
+        private final PreparedStatement ps1;
+        /** 作業用の表 (turntable) に入れる */
+        private final PreparedStatement ps2;
+
+        /** コンストラクタ
+         * @param file 本来の DB のファイル
+         * @param timer 表を作るのに使う
+         * @throws SQLException SQL Exception
+         * @throws IOException 前回の作りかけの DB を消せない場合
+         */
+        Output(File file, MyTimer timer) throws SQLException, IOException {
+            this.file = file;
+            this.temp = tempDbOf(file);
+            deleteTempDb(temp);
+            conn = DriverManager.getConnection("jdbc:sqlite:" + temp.getAbsolutePath(), bulkWriteConfig().toProperties());
+            try {
+                conn.setAutoCommit(false);
+                try (Statement stmt = conn.createStatement()) {
+                    timer.createSQL(stmt);
+                    createStageTables(stmt);
+                }
+                ps1 = conn.prepareStatement(STAGE_INSERT_SQL);
+                ps2 = conn.prepareStatement(STAGE_TURN_INSERT_SQL);
+            } catch (SQLException e) {
+                conn.close();
+                throw e;
+            }
+        }
+
+        /** 作業用の表に 1 行を入れる */
+        void add(long[] key, long win, long los, long turn, long max) throws SQLException {
+            setSQL(key, ps1, ps2, win, los, turn, max);
+        }
+
+        /** 主キーの順に並べ替えて書き込み、接続を閉じて、本来の名前に変える
+         * @param timer 時刻の表示と書き込みに使う
+         * @param middle 中盤の局面だけを残す条件 (null なら全部残す)
+         */
+        void finish(MyTimer timer, String middle) throws SQLException, IOException {
+            timer.commit(conn, ps1, ps2);
+            ps1.close();
+            ps2.close();
+            System.out.println("write f=" + file);
+            writeSorted(conn, timer);
+            if (middle != null) {
+                keepOnly(middle);
+            }
+            conn.close();
+            if (file.exists()) {
+                deleteOldDb(file);
+            }
+            commitTempDb(temp, file);
+        }
+
+        /** 条件に合う局面だけを残す
+         * @param where SELECT_ALL_TABLE に続ける where 句
+         */
+        private void keepOnly(String where) throws SQLException {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("CREATE TEMP TABLE keep AS " + SELECT_ALL_TABLE + where);
+                stmt.executeUpdate("DELETE FROM main.mytable;");
+                stmt.executeUpdate("DELETE FROM main.turntable;");
+                stmt.executeUpdate("INSERT INTO main.mytable SELECT key1, key2, key3, key4, win, los FROM temp.keep"
+                        + " ORDER BY key1, key2, key3, key4;");
+                stmt.executeUpdate("INSERT INTO main.turntable SELECT key1, key2, key3, key4, turn, max FROM temp.keep"
+                        + " ORDER BY key1, key2, key3, key4;");
+            }
+            conn.commit();
+            conn.setAutoCommit(true);
+            // 前の文が残っていると VACUUM できないので、閉じてから新しく作る
+            try (Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("VACUUM main;");  // 消した局面の分だけファイルを小さくする
+            }
+        }
+
+        /** 接続を閉じる (finish() の後なら何もしない) */
+        @Override
+        public void close() throws SQLException {
+            conn.close();
+        }
+    }
+
+    /**
+     * 元の DB を 1 回だけ読んで、REMAIN、TOTAL、中盤の局面の DB を作る。
+     * 1 つずつ作る場合 (main() の続きの処理) と同じ中身になる
+     * @param all 元の DB
+     * @param remain 1 局だけの局面の DB
+     * @param total 2 局以上に出てきた局面の DB
+     * @param middle 中盤の局面の DB (作らない場合は null)
+     * @param divide 中盤の局面を間引く割合の分母
+     * @param turnMin 中盤の手数の下限
+     * @param turnMax 中盤の手数の上限
+     * @throws SQLException SQL Exception
+     * @throws IOException IO Exception
+     */
+    void divide(File all, File remain, File total, File middle, int divide, int turnMin, int turnMax)
+            throws SQLException, IOException {
+        System.out.println("divide start! load=" + all);
+        final SQLiteConfig config = readOnlyConfig();
+        config.setTempStore(SQLiteConfig.TempStore.MEMORY);
+        try (Output remainOut = new Output(remain, this);
+             Output totalOut = new Output(total, this);
+             Output middleOut = (middle == null) ? null : new Output(middle, this)) {
+            try (Connection conn = DriverManager.getConnection(toReadOnlyUrl(all.getPath()), config.toProperties());
+                 Statement stmt = conn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+                // 途中経過の表示に使うだけなので、時間のかかる COUNT(*) ではなく、最後の行の番号を使う
+                try (ResultSet rs = stmt.executeQuery("SELECT MAX(rowid) FROM mytable;")) {
+                    setCountMax(rs.next() ? rs.getLong(1) : 0);
+                }
+                long countNow = 0;
+                try (ResultSet rs = stmt.executeQuery(SELECT_ALL_TABLE + ";")) {
+                    while (rs.next()) {
+                        countNow++;
+                        final TableKey tableKey = new TableKey(new long[] {
+                                rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4)});
+                        final long[] key = inputGen.createInputGenKey(tableKey).getKey();
+                        // 後手番の局面は、先手番にそろえるときに先後が入れ替わるので、勝ちと負けも入れ替える
+                        final boolean sente = (tableKey.getSide() == 0);
+                        final long win = rs.getLong(sente ? 5 : 6);
+                        final long los = rs.getLong(sente ? 6 : 5);
+                        final long turn = rs.getLong(7);
+                        final long max = rs.getLong(8);
+                        // MULTI_GAME_CONDITION と同じ条件
+                        if (TableDefine.ONE_WIN + TableDefine.ONE_LOS < win + los) {
+                            totalOut.add(key, win, los, turn, max);
+                        } else {
+                            remainOut.add(key, win, los, turn, max);
+                            // 手数と勝敗の条件は、同じ局面を合算した後の値で見るので、ここでは間引くだけにする
+                            if ((middleOut != null) && isPicked(key, divide)) {
+                                middleOut.add(key, win, los, turn, max);
+                            }
+                        }
+                        if ((countNow % COMMIT_ROWS) == 0) {
+                            commit(remainOut.conn, remainOut.ps1, remainOut.ps2);
+                            commit(totalOut.conn, totalOut.ps1, totalOut.ps2);
+                            if (middleOut != null) {
+                                commit(middleOut.conn, middleOut.ps1, middleOut.ps2);
+                            }
+                        }
+                        printTimer(countNow, null, null, null, "divide");
+                    }
+                }
+            }
+            remainOut.finish(this, null);
+            totalOut.finish(this, null);
+            // 中盤の局面は REMAIN より新しくないと、作り直しになるので、最後に書く
+            if (middleOut != null) {
+                middleOut.finish(this, middleWhere(turnMin, turnMax));
+            }
+        }
+    }
+
+    /** 何行読むたびにコミットするか (たまりすぎるとメモリが足りなくなる) */
+    private static final int COMMIT_ROWS = 400_000;
 
     /**
      * 中盤の局面の DB (app.db.middle) を作る。設定に app.db.middle が無ければ何もしない

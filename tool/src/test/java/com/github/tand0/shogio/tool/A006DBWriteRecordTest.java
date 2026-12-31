@@ -1,6 +1,8 @@
 package com.github.tand0.shogio.tool;
 
 import com.github.tand0.shogio.util.InputGen;
+import com.github.tand0.shogio.util.Table;
+import com.github.tand0.shogio.util.TableInfo;
 
 import org.junit.Assert;
 import org.junit.Rule;
@@ -14,6 +16,8 @@ import java.nio.ByteOrder;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.zip.GZIPInputStream;
 
@@ -38,7 +42,7 @@ public class A006DBWriteRecordTest {
     /** レコードの大きさは 入力 + 教師信号 + 重み */
     @Test
     public void recordBytesTest() {
-        Assert.assertEquals(9 * 9 * InputGen.MAX_CHANNEL * 2, A006DBWrite.INPUT_BYTES);  // float16
+        Assert.assertEquals(81 + 14 + 81 * 2, A006DBWrite.INPUT_BYTES);  // 駒の番号、持ち駒、利き
         Assert.assertEquals(A006DBWrite.INPUT_BYTES + 8, A006DBWrite.RECORD_BYTES);
     }
 
@@ -97,7 +101,7 @@ public class A006DBWriteRecordTest {
     /** count.json の中身 */
     @Test
     public void countJsonTest() {
-        Assert.assertEquals("{\"record_bytes\": " + A006DBWrite.RECORD_BYTES + ", \"input_dtype\": \"float16\""
+        Assert.assertEquals("{\"record_bytes\": " + A006DBWrite.RECORD_BYTES + ", \"input_dtype\": \"uint8\""
                         + ", \"channel_max\": " + InputGen.MAX_CHANNEL + ", \"train\": 10, \"val\": 2}\n",
                 A006DBWrite.toCountJson(10, 2));
     }
@@ -170,5 +174,59 @@ public class A006DBWriteRecordTest {
         Assert.assertEquals(java.util.zip.Deflater.BEST_SPEED, A006DBWrite.GZIP_LEVEL);
         Assert.assertTrue("level1=" + sizes[0] + " level6=" + sizes[1], sizes[1] < sizes[0]);
         Assert.assertTrue("level1=" + sizes[0], sizes[0] < data.length / 2);
+    }
+
+    /** 詰めた入力を戻すと、InputGen の入力と同じになる (float16 で比べる。学習で使う精度) */
+    @Test
+    public void putInputTest() {
+        final int[] handMax = {18, 4, 4, 4, 4, 2, 2};
+        final Random random = new Random(5);
+        final InputGen inputGen = new InputGen();
+        final ByteBuffer row = ByteBuffer.allocate(A006DBWrite.RECORD_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        int hands = 0;
+        for (int game = 0; game < 20; game++) {
+            Table table = new Table(null, 0);
+            for (int turn = 0; turn < 150; turn++) {
+                inputGen.updateTable(table);
+                final float[] input = inputGen.getInput();
+                row.clear();
+                A006DBWrite.putInput(row, input);
+                Assert.assertEquals(A006DBWrite.INPUT_BYTES, row.position());
+                for (int p = 0; p < 81; p++) {
+                    for (int c = 0; c < InputGen.MAX_CHANNEL; c++) {
+                        final float value;
+                        if (c < InputGen.TEGOMA_CHANNEL) {
+                            value = (row.get(p) == c + 1) ? 1f : 0f;
+                        } else if (c < InputGen.DANGER_CHANNEL) {
+                            final int i = c - InputGen.TEGOMA_CHANNEL;
+                            value = (float) row.get(81 + i) / handMax[i % 7];
+                            hands += row.get(81 + i);
+                        } else {
+                            value = row.get(81 + 14 + p * 2 + c - InputGen.DANGER_CHANNEL) * 0.1f;
+                        }
+                        Assert.assertEquals(Float.floatToFloat16(input[p * InputGen.MAX_CHANNEL + c]),
+                                Float.floatToFloat16(value));
+                    }
+                }
+                final List<TableInfo> children = new ArrayList<>(table.createChild());
+                if (children.isEmpty()) {
+                    break;
+                }
+                table = children.get(random.nextInt(children.size())).table;
+            }
+        }
+        Assert.assertTrue(0 < hands);
+    }
+
+    /** レコードの形が違う学習データは作り直す */
+    @Test
+    public void isOtherFormatTest() throws IOException {
+        final Path dir = tmp.newFolder("bin_format").toPath();
+        Assert.assertFalse(A006DBWrite.isOtherFormat(dir));  // 無ければ、どのみち作る
+        final Path count = dir.resolve(A006DBWrite.COUNT_FILE);
+        Files.writeString(count, A006DBWrite.toCountJson(10, 2));
+        Assert.assertFalse(A006DBWrite.isOtherFormat(dir));
+        Files.writeString(count, "{\"record_bytes\": 7136, \"input_dtype\": \"float16\", \"channel_max\": 44, \"train\": 10, \"val\": 2}\n");
+        Assert.assertTrue(A006DBWrite.isOtherFormat(dir));
     }
 }

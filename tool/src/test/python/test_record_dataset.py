@@ -13,23 +13,38 @@ import pytest
 PYTHON_DIR = pathlib.Path(__file__).resolve().parents[2] / "main" / "python"
 sys.path.insert(0, str(PYTHON_DIR))
 import A001_create  # noqa: E402  (main/python を sys.path に足してから読み込む)
+import eval_sections  # noqa: E402
 
-CHANNEL = 3
-RECORD_BYTES = 9 * 9 * CHANNEL * 2 + 8
+CHANNEL = 44
+RECORD_BYTES = 81 + 14 + 81 * 2 + 8
+HAND_MAX = [18, 4, 4, 4, 4, 2, 2] * 2
 
 
 def make_records(start: int, n: int):
-    """テスト用のレコードを作る (Java と同じ little endian。入力は float16、教師信号と重みは float32)。
+    """テスト用のレコードを作る (Java と同じ little endian。入力は詰めた形、教師信号と重みは float32)。
 
-    入力は float16 で正確に表せる値 (2048 未満の整数) にする。教師信号は float32 でしか正確に表せない値にする。
+    入力は、make_parse_batch() とは別のやり方で、詰めた形と戻した形の両方を作る。
+    教師信号は float32 でしか正確に表せない値にする。
     """
-    x = ((np.arange(start, start + n)[:, None] * 9 * 9 * CHANNEL + np.arange(9 * 9 * CHANNEL)[None, :]) % 2048) \
-        .astype(np.float32).reshape(n, 9, 9, CHANNEL)
+    x = np.zeros((n, 9, 9, CHANNEL), dtype=np.float32)
     y = (np.arange(start, start + n, dtype=np.float32) / 100.0 + 1e-5)[:, None]
     w = np.full(n, 0.5, dtype=np.float32)
-    raw = b"".join(
-        x[i].reshape(-1).astype("<f2").tobytes() + np.array([y[i, 0], w[i]], dtype="<f4").tobytes()
-        for i in range(n))
+    raw = b""
+    for i in range(n):
+        random = np.random.default_rng(start + i)
+        koma = random.integers(0, 29, 81)
+        hand = [int(random.integers(0, m + 1)) for m in HAND_MAX]
+        danger = random.integers(0, 19, (81, 2))
+        for p in range(81):
+            square = x[i, p // 9, p % 9]
+            if koma[p] != 0:
+                square[koma[p] - 1] = 1.0
+            for c, (count, limit) in enumerate(zip(hand, HAND_MAX)):
+                square[28 + c] = np.float16(np.float32(count) / np.float32(limit))
+            for side in range(2):
+                square[42 + side] = np.float16(np.float32(danger[p, side]) * np.float32(0.1))
+        raw += koma.astype("u1").tobytes() + bytes(hand) + danger.astype("u1").tobytes()
+        raw += np.array([y[i, 0], w[i]], dtype="<f4").tobytes()
     return x, y, w, raw
 
 
@@ -44,7 +59,7 @@ def bin_dir(tmp_path, monkeypatch):
 
 def test_load_count(bin_dir):
     (bin_dir / "count.json").write_text(json.dumps(
-        {"record_bytes": RECORD_BYTES, "input_dtype": "float16", "channel_max": CHANNEL, "train": 5, "val": 2}))
+        {"record_bytes": RECORD_BYTES, "input_dtype": "uint8", "channel_max": CHANNEL, "train": 5, "val": 2}))
     assert A001_create.load_count("app.db.test", CHANNEL)["train"] == 5
     with pytest.raises(ValueError):
         A001_create.load_count("app.db.test", CHANNEL + 1)
@@ -56,6 +71,18 @@ def test_load_count_old_format(bin_dir):
         {"record_bytes": 9 * 9 * CHANNEL * 4 + 8, "channel_max": CHANNEL, "train": 5, "val": 2}))
     with pytest.raises(ValueError, match="A006DBWrite"):
         A001_create.load_count("app.db.test", CHANNEL)
+
+
+def test_parse_batch_channel():
+    """詰めた形を戻した後のチャネル数と違えば例外にする。"""
+    with pytest.raises(ValueError, match="Channel count"):
+        A001_create.make_parse_batch(CHANNEL + 1)
+
+
+def test_input_bytes():
+    """入力の大きさは、A006DBWrite.INPUT_BYTES と同じ。"""
+    assert A001_create.INPUT_BYTES == RECORD_BYTES - 8
+    assert A001_create.INPUT_CHANNELS == CHANNEL
 
 
 def test_load_count_missing(bin_dir):
@@ -111,7 +138,7 @@ def test_record_dataset_chunk(bin_dir):
 
 def write_count(bin_dir, **override):
     """count.json を書く。override で一部の値を変えられる。"""
-    count = {"record_bytes": RECORD_BYTES, "input_dtype": "float16", "channel_max": CHANNEL, "train": 5, "val": 2}
+    count = {"record_bytes": RECORD_BYTES, "input_dtype": "uint8", "channel_max": CHANNEL, "train": 5, "val": 2}
     count.update(override)
     (bin_dir / "count.json").write_text(json.dumps(count))
     return count
@@ -299,3 +326,11 @@ def test_load_count_optional(bin_dir, monkeypatch):
     count = write_count(bin_dir, train=9)
     assert A001_create.load_count_optional("app.db.test", CHANNEL) == count
     assert A001_create.load_count_optional("app.db.nothing", CHANNEL)["train"] == 0
+
+
+def test_eval_sections_expand():
+    """分析用の、詰めた入力を戻す処理も、同じ値になる。"""
+    x, _, _, raw = make_records(0, 20)
+    records = np.frombuffer(raw, np.uint8).reshape(-1, eval_sections.RECORD)
+    assert eval_sections.INPUT == A001_create.INPUT_BYTES
+    np.testing.assert_array_equal(eval_sections.expand(records), x)

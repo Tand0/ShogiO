@@ -37,8 +37,7 @@ def _collect(path):
     with gzip.open(path) as f, gzip.open(out + ".tmp", "wb", compresslevel=1) as g:
         while data := f.read(RECORD * 2048):
             raw = np.frombuffer(data, np.uint8).reshape(-1, RECORD)
-            x = np.frombuffer(raw[:, :ev.INPUT].tobytes(), "<f2").reshape(-1, 9, 9, 44)
-            keep = raw[board_sections.is_contested(x)]
+            keep = raw[board_sections.is_contested(ev.expand(raw))]
             g.write(keep.tobytes())
             n += len(keep)
     os.replace(out + ".tmp", out)
