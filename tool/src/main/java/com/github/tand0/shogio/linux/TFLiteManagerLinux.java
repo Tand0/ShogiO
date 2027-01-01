@@ -126,7 +126,11 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
         try {
             for (int size : paddedSizes(maxBatch)) {
                 for (int i = 0; i < WARM_UP_REPEAT; i++) {
-                    runCompiledModelBatch(Collections.nCopies(size, table));
+                    if (hasPolicy()) {
+                        inferPolicyBatch(Collections.nCopies(size, table), List.of());
+                    } else {
+                        runCompiledModelBatch(Collections.nCopies(size, table));
+                    }
                 }
             }
         } catch (RuntimeException e) {
@@ -192,6 +196,7 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
         if (modelDir == null) {
             return;
         }
+        waitInferenceAtShutdown();
         try {
             load(modelDir);
         } catch (RuntimeException e) {
@@ -374,8 +379,21 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
         return gpu ? POLICY_ROWS : DEFAULT_LEAVES;
     }
 
+    /** 推論の速さをタブレットに合わせる係 (合わせない場合は null) */
+    private final TabletSpeed tabletSpeed = Boolean.getBoolean(TabletSpeed.PROPERTY) ? new TabletSpeed() : null;
+
     @Override
     public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
+        return (tabletSpeed == null) ? inferPolicyBatch(policyTables, tables)
+                : tabletSpeed.run(policyTables.size(), tables.size(), () -> inferPolicyBatch(policyTables, tables));
+    }
+
+    /** Policy 付きの推論をする
+     * @param policyTables Policy も求める局面
+     * @param tables 勝率だけを求める局面
+     * @return 推論の結果 (policyTables、tables の順)
+     */
+    private List<Out> inferPolicyBatch(List<Table> policyTables, List<Table> tables) {
         final List<Item> items = new ArrayList<>(policyTables.size() + tables.size());
         for (Table t : policyTables) {
             items.add(new Item(t, true));
@@ -420,6 +438,18 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
             return false;
         }
     }
+
+    /** 対局プログラムから止められたとき (SIGTERM) も、推論が終わるのを待ってから終わるようにする */
+    private void waitInferenceAtShutdown() {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (!exitLock.isWriteLocked()) {  // stopForExit() を呼んだ後なら、待たなくてよい
+                stopForExit(SHUTDOWN_WAIT_SECONDS);
+            }
+        }));
+    }
+
+    /** 止められたときに、推論が終わるのを待つ時間の上限 (秒) */
+    private static final int SHUTDOWN_WAIT_SECONDS = 3;
 
     /** 複数の局面を、ほかのスレッドとまとめずに推論する。
      * モデルは先頭の policyRows 局面だけ Policy を計算するので、Policy を頼まれた局面を先頭に集める

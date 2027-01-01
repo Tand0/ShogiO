@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /**
  * ShogiO と相手 (やねうら王などの USI エンジン、または前の版の ShogiO) を、PC の中の将棋サーバで続けて対局させる。
@@ -56,6 +57,9 @@ import java.util.concurrent.TimeUnit;
  *     nodes=やねうら王の読む局面数の上限 (既定 0 は弱くしない)</li>
  * <li>port=将棋サーバのポート (既定 4091)、out=記録を置くフォルダ (既定 {@value FightArgs#DEFAULT_OUT})</li>
  * <li>heap=ShogiO の Java のメモリの上限 (既定 1500m。PC のメモリが少ないと対局が止められることがある)</li>
+ * <li>tune=自分の側だけに渡す探索の設定 (puct=1.4,best=0.9 のように、カンマで区切る。{@link #TUNE_KEYS})。
+ *     opponent={@value #SAME} にすると、設定を変えない今の版と比べられる ({@link TuneMatch})</li>
+ * <li>tablet=true にすると、ShogiO の推論を Pixel Tablet と同じ時間にする (既定 false)</li>
  * <li>bad=悪手を残すフォルダ (既定は空で、残さない)。渡すと、ShogiO は対局の後に見つけた悪手を
  *     bad_shogio.txt などに残し、次の局の始めに読み込む (1 局ごとに起動し直しても、同じ悪手を指さない)。
  *     前の版の ShogiO (opponent=フォルダ) には使わない</li>
@@ -76,6 +80,9 @@ public final class FightMatch {
 
     /** 相手を、model の種類だけ替えた今の版の ShogiO にするときの opponent の前置き (model:resnet など) */
     static final String MODEL_PREFIX = "model:";
+
+    /** 相手を、設定を変えない今の版の ShogiO にするときの opponent の値 (tune= で変えた設定を比べるときに使う) */
+    public static final String SAME = "same";
 
     /** 詰み確認係を止める Java のシステムプロパティ (EngineExplorerPuct.NO_MATE_PROVER と同じ) */
     static final String NO_PROVER_PROPERTY = "-Dshogio.noMateProver=true";
@@ -134,6 +141,9 @@ public final class FightMatch {
     /** 将棋サーバ (動かしていないときは null) */
     private CsaServer server;
 
+    /** 1 局終わるたびに調べる、残りの局をやめる条件 */
+    private BooleanSupplier stop = () -> false;
+
     /** 1 局終わるたびに呼ぶ処理 (結果の行を出した後) */
     private Runnable onGameEnd = () -> { };
 
@@ -149,7 +159,8 @@ public final class FightMatch {
                 Map.entry("threads", "4"), Map.entry("hash", "256"),
                 Map.entry("level", "0"), Map.entry("nodes", "0"),
                 Map.entry("port", "4091"),
-                Map.entry("out", FightArgs.DEFAULT_OUT), Map.entry("heap", "1500m"), Map.entry("bad", "")));
+                Map.entry("out", FightArgs.DEFAULT_OUT), Map.entry("heap", "1500m"), Map.entry("bad", ""),
+                Map.entry("tune", ""), Map.entry("tablet", "false")));
         out = args.file("out").toPath();
     }
 
@@ -233,6 +244,9 @@ public final class FightMatch {
                 Files.writeString(out.resolve("result.txt"), line + "\n",
                         StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 onGameEnd.run();
+                if (stop.getAsBoolean()) {
+                    break;
+                }
             }
         } finally {
             stopAll();
@@ -253,9 +267,11 @@ public final class FightMatch {
         final UsiRival rival = UsiRival.of(args.text("opponent"));
         final boolean noProver = args.text("opponent").equals(NO_PROVER);
         final String kind = modelKindOf(args.text("opponent"));
-        final String opponent = (rival != null) ? rival.id : noProver ? NO_PROVER : (kind != null) ? kind : OLD;
+        final boolean same = args.text("opponent").equals(SAME);
+        final String opponent = (rival != null) ? rival.id : noProver ? NO_PROVER : same ? SAME
+                : (kind != null) ? kind : OLD;
         final File root = new File("").getAbsoluteFile();
-        final Process p1 = start(shogiOCommand("", List.of(), SHOGIO, name, sente), root,
+        final Process p1 = start(shogiOCommand("", tuneProperties(args.text("tune")), SHOGIO, name, sente), root,
                 "g" + game + "." + SHOGIO + ".log", true);
         final Process p2;
         if (rival != null) {
@@ -263,6 +279,8 @@ public final class FightMatch {
         } else if (noProver) {
             p2 = start(shogiOCommand("", List.of(NO_PROVER_PROPERTY), NO_PROVER, name, !sente), root,
                     "g" + game + "." + NO_PROVER + ".log", true);
+        } else if (same) {
+            p2 = start(shogiOCommand("", List.of(), SAME, name, !sente), root, "g" + game + "." + SAME + ".log", true);
         } else if (kind != null) {
             p2 = start(shogiOCommand("", List.of("-D" + TFLiteManagerLinux.MODEL_KIND_PROPERTY + "=" + kind), kind, name,
                     !sente), root, "g" + game + "." + kind + ".log", true);
@@ -306,6 +324,12 @@ public final class FightMatch {
         }
     }
 
+    /** 結果の行に書く、ShogiO の勝ち */
+    static final String SHOGIO_WIN = "ShogiO の勝ち";
+
+    /** 結果の行に書く、ShogiO の負け */
+    static final String SHOGIO_LOSE = "ShogiO の負け";
+
     /** 結果の行を作る
      * @param game 局の番号
      * @param sente true: ShogiO が先手
@@ -316,8 +340,8 @@ public final class FightMatch {
     static String resultLine(int game, boolean sente, String opponent, String csa) {
         final String summary = csa.lines().filter(l -> l.startsWith("'summary:")).findFirst().orElse("");
         final long moves = csa.lines().filter(l -> l.matches("^[+-]\\d{4}[A-Z]{2}.*")).count();
-        final String result = summary.contains(SHOGIO + " win") ? "ShogiO の勝ち"
-                : summary.contains(SHOGIO + " lose") ? "ShogiO の負け" : "引き分けなど";
+        final String result = summary.contains(SHOGIO + " win") ? SHOGIO_WIN
+                : summary.contains(SHOGIO + " lose") ? SHOGIO_LOSE : "引き分けなど";
         return game + " 局目 開始局面 " + (opening(game) + 1) + " ShogiO=" + (sente ? "先手" : "後手")
                 + " 相手=" + opponent + " " + moves + " 手 " + result + " " + summary;
     }
@@ -361,6 +385,30 @@ public final class FightMatch {
         }
     }
 
+    /** tune= で使える名前と、探索の設定を変える Java のシステムプロパティ (EngineExplorerPuct が読む) */
+    static final Map<String, String> TUNE_KEYS = Map.of(
+            "puct", "shogio.tune.puct", "best", "shogio.tune.best",
+            "moves", "shogio.policy.moves", "mate", "shogio.tune.mate");
+
+    /** tune= の値を、自分の側の ShogiO だけに渡すシステムプロパティにする
+     * @param tune 「名前=値」をカンマで区切ったもの (空なら変えない)
+     * @return システムプロパティ ({@code -D名前=値})
+     */
+    static List<String> tuneProperties(String tune) {
+        final List<String> list = new ArrayList<>();
+        for (String t : tune.split(",")) {
+            if (t.isBlank()) {
+                continue;
+            }
+            final String[] pair = t.trim().split("=", 2);
+            if ((pair.length != 2) || !TUNE_KEYS.containsKey(pair[0])) {
+                throw new IllegalArgumentException("知らない設定です: " + t + " (使えるもの: " + TUNE_KEYS.keySet() + ")");
+            }
+            list.add("-D" + TUNE_KEYS.get(pair[0]) + "=" + pair[1]);
+        }
+        return list;
+    }
+
     /** ShogiO を動かすコマンド
      * @param prefix クラスパスの先頭に足すもの (前の版のクラス。無ければ空)
      * @param properties Java に渡すシステムプロパティ ({@code -D名前=値})
@@ -375,6 +423,9 @@ public final class FightMatch {
                 "--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow",
                 "-Xmx" + args.text("heap")));
         list.addAll(properties);
+        if (Boolean.parseBoolean(args.text("tablet"))) {
+            list.add("-Dshogio.tablet.speed=true");
+        }
         if (nvidiaDir() != null) {
             list.add("-Dorg.bytedeco.javacpp.platform.extension=-gpu");
         }
@@ -534,5 +585,13 @@ public final class FightMatch {
      */
     public void setOnGameEnd(Runnable onGameEnd) {
         this.onGameEnd = onGameEnd;
+    }
+
+    /**
+     * 残りの局をやめる条件を決める
+     * @param stop 1 局終わるたびに調べる条件 (true ならやめる)
+     */
+    public void setStop(BooleanSupplier stop) {
+        this.stop = stop;
     }
 }

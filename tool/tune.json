@@ -1,0 +1,9 @@
+[
+  { "name": "mate",    "games": 20, "time": 300, "inc": 5, "tune": { "mate": true } },
+  { "name": "puct14",  "games": 20, "time": 300, "inc": 3, "tune": { "puct": 1.4 } },
+  { "name": "puct07",  "games": 20, "time": 300, "inc": 3, "tune": { "puct": 0.7 } },
+  { "name": "best09",  "games": 20, "time": 300, "inc": 3, "tune": { "best": 0.9 } },
+  { "name": "best07",  "games": 20, "time": 300, "inc": 3, "tune": { "best": 0.7 } },
+  { "name": "moves30", "games": 20, "time": 300, "inc": 3, "tune": { "moves": 30 } },
+  { "name": "moves12", "games": 20, "time": 300, "inc": 3, "tune": { "moves": 12 } }
+]

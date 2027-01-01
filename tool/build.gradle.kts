@@ -57,6 +57,8 @@ dependencies {
     runtimeOnly(variantOf(libs.tensorflow.core.native) { classifier("linux-x86_64-gpu") })
     // Source: https://mvnrepository.com/artifact/org.xerial/sqlite-jdbc
     implementation(libs.sqlite.jdbc)
+    // 対局の条件の一覧 (tool/tune.json) を読む
+    implementation(libs.gson)
     testImplementation(libs.junit)
 
 

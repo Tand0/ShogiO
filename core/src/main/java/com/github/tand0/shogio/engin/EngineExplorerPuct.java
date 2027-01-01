@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class EngineExplorerPuct extends EngineExplorerMinMax {
 
     /** PUCT の探索の広さ (大きいほど、あまり読んでいない手も読む) */
-    static final double C_PUCT = 1.0;
+    static final double C_PUCT = Double.parseDouble(System.getProperty("shogio.tune.puct", "1.0"));
 
     /** 事前確率の温度 (小さいほど、静的評価値の良い手に集中する) */
     static final double PRIOR_TEMPERATURE = 0.05;
@@ -93,7 +93,8 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     static final int MATE_DEEP_BUDGET = 50_000;
 
     /** 節の値に、最善の応手の値を混ぜる割合 (残りは読んだ値の平均。平均だけだと、1 手だけある厳しい応手の値が薄まる) */
-    static final double BEST_REPLY_RATE = 0.8;
+    static final double BEST_REPLY_RATE =
+            Double.parseDouble(System.getProperty("shogio.tune.best", "0.8"));
 
     /** 最善の応手とみなすのに要る、読んだ回数の割合 (親の回数に対する %) */
     static final int BEST_REPLY_PERCENT = 10;
@@ -272,6 +273,25 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     /** 探索木の節の数 (GUI への表示のため、ほかのスレッドからも読む) */
     private final AtomicInteger nodes = new AtomicInteger();
 
+    /** true: 相手の詰みの確認に取っておく時間を、延長できるときは短くする (対局で比べるための設定。標準は false) */
+    private static final boolean SHORT_MATE_KEEP = Boolean.getBoolean("shogio.tune.mate");
+
+    /** 相手の詰みの確認に取っておく時間の上限 (ミリ秒)。確認が長引いても延長できるときに使う */
+    static final long SHORT_MATE_KEEP_MS = 500;
+
+    /**
+     * 読みを終える時刻。確認はふつうすぐ終わるので、長引いたときに今までと同じ長さまで延ばせるなら、
+     * 取っておく時間を短くして、そのぶん読む
+     * @param target 思考を終える時刻
+     * @param extendedTarget 延長してよい時刻
+     * @param keep 今まで取っておいた時間 (ミリ秒)
+     * @return 読みを終える時刻
+     */
+    static long shortKeepTarget(long target, long extendedTarget, long keep) {
+        final long shortKeep = Math.min(keep, SHORT_MATE_KEEP_MS);
+        return (target + keep - shortKeep <= extendedTarget) ? (target - shortKeep) : (target - keep);
+    }
+
     /** 詰み確認係 (探索木の中の局面の詰みを、別のスレッドで調べる。最初に読むときにスレッドを立てる) */
     private final MateProver mateProver = new MateProver();
 
@@ -432,6 +452,11 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         }
         // 最後に「相手の詰みを見逃さない確認」をする時間を残しておく
         this.targetTime((0 < limit) ? searchTarget(limit) : 0);
+        // 相手の詰みの確認に使ってよい時間 (読みを長くしても、確認の長さは変えない)
+        mateKeep = (0 < limit) ? (limit - this.targetTime()) : 0;
+        if (SHORT_MATE_KEEP && isMatch) {
+            this.targetTime(shortKeepTarget(limit, r.extendedTargetTime(), mateKeep));
+        }
         bestMove = null;
         //
         setHistory(Repetition.tables(r.addTableList()), r.maxMoves());
@@ -459,6 +484,9 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             notifyMate(r, mateProver.checked() - checkedBefore, mateProver.found() - foundBefore);
         }
     }
+
+    /** 相手の詰みの確認に使ってよい時間 (ミリ秒。search() で決める) */
+    private long mateKeep = 0;
 
     /** 先読みした局面 (相手の手番)。先読みの後に自分の手番が来たら null に戻す */
     private Table pondered = null;
@@ -629,6 +657,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 isExtended = true;
                 realTarget = r.extendedTargetTime();
                 this.targetTime(searchTarget(realTarget));
+                mateKeep = realTarget - this.targetTime();
                 notifyExtend(r, lastEval);
             }
             final long start = EngineClock.now();
@@ -651,7 +680,9 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         if ((0 < realTarget) && this.queueIsEmpty() && (best.proof == 0)) {
             // 読みの時間が短くても、延長してよい時刻までなら MATE_CHECK_MIN_MS は確かめる
             this.targetTime(isMatch
-                    ? mateCheckTarget(realTarget, r.extendedTargetTime(), EngineClock.now()) : realTarget);
+                    ? Math.max(mateCheckTarget(realTarget, r.extendedTargetTime(), EngineClock.now()),
+                            SHORT_MATE_KEEP ? Math.min(EngineClock.now() + mateKeep, r.extendedTargetTime()) : 0)
+                    : realTarget);
             avoidMated(r, root, displayList);
         }
         //

@@ -24,6 +24,19 @@ import static org.junit.Assert.*;
  */
 public class EngineExplorerPuctTest {
 
+    /** 延長できるときだけ、相手の詰みの確認に取っておく時間を短くする */
+    @Test
+    public void shortKeepTargetTest() {
+        final long end = 1_000_000L;
+        // 延長できる: 0.5 秒だけ取っておく (長引いたら、3 秒まで延ばせる)
+        assertEquals(end - 500, EngineExplorerPuct.shortKeepTarget(end, end + 2500, 3000));
+        // 延長しても 3 秒に足りない、または延長できない: 今まで通り
+        assertEquals(end - 3000, EngineExplorerPuct.shortKeepTarget(end, end + 2499, 3000));
+        assertEquals(end - 1400, EngineExplorerPuct.shortKeepTarget(end, end, 1400));
+        // もともと短いときは変えない
+        assertEquals(end - 300, EngineExplorerPuct.shortKeepTarget(end, end, 300));
+    }
+
     /** 先手の手番。▲5二金 で詰む (▲5三歩 が支える) */
     private static final String MATE_IN_1_SFEN = "sfen 4k4/9/4P4/9/9/9/9/9/4K4 b G 1";
 
