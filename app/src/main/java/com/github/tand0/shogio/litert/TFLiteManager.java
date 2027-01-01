@@ -5,7 +5,6 @@ import android.util.Log;
 
 import com.github.tand0.shogio.util.TableInfo;
 import com.github.tand0.shogio.util.InputGen;
-import com.github.tand0.shogio.util.MoveLabel;
 import com.github.tand0.shogio.util.PolicyTenso;
 import com.github.tand0.shogio.util.Table;
 
@@ -265,7 +264,7 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
      * @return モデル (無い場合や使えない場合は null)
      */
     private Runner createPolicy(AssetManager am, String path, Accelerator target) {
-        if (!hasModel(am, path)) {
+        if (isModelMissing(am, path)) {
             return null;
         }
         Runner runner = null;
@@ -301,7 +300,7 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
      * @return 作れた場合は true
      */
     private boolean tryCreateBatch(AssetManager am, Accelerator target) {
-        if (!hasModel(am, BATCH_MODEL_PATH)) {
+        if (isModelMissing(am, BATCH_MODEL_PATH)) {
             return false;  // まとめて推論するモデルは無くても良い
         }
         try {
@@ -346,17 +345,17 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         }
     }
 
-    /** assets にモデルがあるか
+    /** assets にモデルが無いか
      * @param am Asset Manager
      * @param path モデルのパス
-     * @return あれば true
+     * @return 無ければ true (一覧を読めない場合も true)
      */
-    private static boolean hasModel(AssetManager am, String path) {
+    private static boolean isModelMissing(AssetManager am, String path) {
         try {
             final String[] list = am.list("");
-            return (list != null) && Arrays.asList(list).contains(path);
+            return (list == null) || !Arrays.asList(list).contains(path);
         } catch (IOException e) {
-            return false;
+            return true;
         }
     }
 
