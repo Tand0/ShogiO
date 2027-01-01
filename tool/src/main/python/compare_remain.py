@@ -81,7 +81,7 @@ def make_dataset(arm):
     weights /= weights.sum()
     print(arm, [(len(f), round(w, 3)) for (f, _), w in zip(sources, weights)])
     ds = tf.data.Dataset.sample_from_datasets(sets, weights=list(weights), stop_on_empty_dataset=False)
-    parse = base.make_parse_batch(44)
+    parse = base.make_parse_batch(46)
 
     def parse_all(raw):
         x, y, w = parse(raw)
@@ -145,7 +145,7 @@ def main():
     tf.keras.utils.set_random_seed(args.seed)
     tf.keras.mixed_precision.set_global_policy("mixed_float16")
     policy = args.arm == "pol"
-    model = (build_policy_model if policy else resnet.build_resnet_regression)((9, 9, 44), 1)
+    model = (build_policy_model if policy else resnet.build_resnet_regression)((9, 9, 46), 1)
     schedule = tf.keras.optimizers.schedules.CosineDecay(1e-3, decay_steps=args.steps, alpha=1e-3)
     opt = tf.keras.optimizers.AdamW(learning_rate=schedule, weight_decay=1e-3)
     opt.exclude_from_weight_decay(var_names=["gamma", "beta", "bias"])

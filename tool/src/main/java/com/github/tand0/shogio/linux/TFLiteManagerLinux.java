@@ -295,6 +295,11 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
             throw new IllegalStateException("入出力の数が合いません: " + signature);
         }
         this.inputName = signature.inputNames().iterator().next();
+        this.modelChannels = (int) signature.getInputs().get(inputName).shape.get(3);
+        if ((modelChannels != InputGen.MAX_CHANNEL) && (modelChannels != OLD_CHANNELS)) {
+            throw new IllegalStateException("モデルの入力のチャネル数が合いません: model=" + modelChannels
+                    + " InputGen=" + InputGen.MAX_CHANNEL);
+        }
         final boolean two = signature.outputNames().size() == 2;
         this.outputName = two ? "value" : signature.outputNames().iterator().next();
         this.policyName = two ? "policy" : null;
@@ -522,8 +527,38 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
     /** 局面数ごとの、使い回す入力の Tensor (GPU 版だけ使う。close() で解放する) */
     private final Map<Integer, CachedInput> inputCache = new HashMap<>();
 
+    /** 王手のチャネルを足す前の model の、入力のチャネル数 */
+    private static final int OLD_CHANNELS = InputGen.MAX_CHANNEL - (InputGen.DANGER_CHANNEL - InputGen.CHECK_CHANNEL);
+
+    /** 読み込んだモデルの入力のチャネル数 (InputGen.MAX_CHANNEL か OLD_CHANNELS) */
+    private int modelChannels = InputGen.MAX_CHANNEL;
+
     /** 1 局面分の 0 (入力の余りを 0 に戻すのに使う) */
     private static final float[] ZERO_INPUT = new float[InputGen.INPUT_SIZE];
+
+    /** 1 局面分の入力の大きさ
+     * @return 大きさ (float の数)
+     */
+    private int inputSize() {
+        return TableDefine.B_MAX * TableDefine.B_MAX * modelChannels;
+    }
+
+    /** 王手のチャネルを足す前の model に渡すために、入力から王手のチャネルを抜く
+     * @param input InputGen の入力
+     * @return 王手のチャネルが無い入力
+     */
+    static float[] removeCheck(float[] input) {
+        final int squares = TableDefine.B_MAX * TableDefine.B_MAX;
+        final float[] result = new float[squares * OLD_CHANNELS];
+        for (int p = 0; p < squares; p++) {
+            final int from = p * InputGen.MAX_CHANNEL;
+            final int to = p * OLD_CHANNELS;
+            System.arraycopy(input, from, result, to, InputGen.CHECK_CHANNEL);
+            System.arraycopy(input, from + InputGen.DANGER_CHANNEL, result, to + InputGen.CHECK_CHANNEL,
+                    InputGen.MAX_CHANNEL - InputGen.DANGER_CHANNEL);
+        }
+        return result;
+    }
 
     /** 入力の Tensor を作り、全部 0 にする
      * (以前は Java の配列に入力を作ってから Tensor にコピーしていたが、配列の確保とコピーに時間がかかるので、
@@ -531,12 +566,12 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
      * @param padded 局面数
      * @return 入力の Tensor
      */
-    private static TFloat32 newInputTensor(int padded) {
+    private TFloat32 newInputTensor(int padded) {
         final TFloat32 tensor = TFloat32.tensorOf(
-                Shape.of(padded, TableDefine.B_MAX, TableDefine.B_MAX, InputGen.MAX_CHANNEL));
+                Shape.of(padded, TableDefine.B_MAX, TableDefine.B_MAX, modelChannels));
         final FloatDataBuffer data = tensor.asRawTensor().data().asFloats();
         for (int j = 0; j < padded; j++) {
-            data.offset((long) j * InputGen.INPUT_SIZE).write(ZERO_INPUT);
+            data.offset((long) j * inputSize()).write(ZERO_INPUT, 0, inputSize());
         }
         return tensor;
     }
@@ -554,10 +589,11 @@ public class TFLiteManagerLinux implements AutoCloseable, PolicyTenso {
         final FloatDataBuffer data = tensor.asRawTensor().data().asFloats();
         for (int j = 0; j < count; j++) {
             gen.updateTable(tables.get(start + j));
-            data.offset((long) j * InputGen.INPUT_SIZE).write(gen.getInput());
+            data.offset((long) j * inputSize()).write(
+                    (modelChannels == InputGen.MAX_CHANNEL) ? gen.getInput() : removeCheck(gen.getInput()));
         }
         for (int j = count; j < Math.min(dirty, padded); j++) {
-            data.offset((long) j * InputGen.INPUT_SIZE).write(ZERO_INPUT);
+            data.offset((long) j * inputSize()).write(ZERO_INPUT, 0, inputSize());
         }
     }
 

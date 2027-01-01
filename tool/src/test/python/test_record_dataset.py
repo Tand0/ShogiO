@@ -15,8 +15,8 @@ sys.path.insert(0, str(PYTHON_DIR))
 import A001_create  # noqa: E402  (main/python を sys.path に足してから読み込む)
 import eval_sections  # noqa: E402
 
-CHANNEL = 44
-RECORD_BYTES = 81 + 14 + 81 * 2 + 8
+CHANNEL = 46
+RECORD_BYTES = 81 + 14 + 2 + 81 * 2 + 8
 HAND_MAX = [18, 4, 4, 4, 4, 2, 2] * 2
 
 
@@ -34,6 +34,8 @@ def make_records(start: int, n: int):
         random = np.random.default_rng(start + i)
         koma = random.integers(0, 29, 81)
         hand = [int(random.integers(0, m + 1)) for m in HAND_MAX]
+        check = [int(c) for c in random.integers(0, 3, 2)]
+        pin = random.integers(0, 2, 81) * (koma != 0)
         danger = random.integers(0, 19, (81, 2))
         for p in range(81):
             square = x[i, p // 9, p % 9]
@@ -42,8 +44,11 @@ def make_records(start: int, n: int):
             for c, (count, limit) in enumerate(zip(hand, HAND_MAX)):
                 square[28 + c] = np.float16(np.float32(count) / np.float32(limit))
             for side in range(2):
-                square[42 + side] = np.float16(np.float32(danger[p, side]) * np.float32(0.1))
-        raw += koma.astype("u1").tobytes() + bytes(hand) + danger.astype("u1").tobytes()
+                square[42 + side] = check[side] * 0.5
+                if pin[p] and (koma[p] > 14) == (side == 1):
+                    square[42 + side] += 0.25
+                square[44 + side] = np.float16(np.float32(danger[p, side]) * np.float32(0.1))
+        raw += (koma + pin * 32).astype("u1").tobytes() + bytes(hand) + bytes(check) + danger.astype("u1").tobytes()
         raw += np.array([y[i, 0], w[i]], dtype="<f4").tobytes()
     return x, y, w, raw
 

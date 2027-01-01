@@ -42,7 +42,7 @@ public class A006DBWriteRecordTest {
     /** レコードの大きさは 入力 + 教師信号 + 重み */
     @Test
     public void recordBytesTest() {
-        Assert.assertEquals(81 + 14 + 81 * 2, A006DBWrite.INPUT_BYTES);  // 駒の番号、持ち駒、利き
+        Assert.assertEquals(81 + 14 + 2 + 81 * 2, A006DBWrite.INPUT_BYTES);  // 駒の番号、持ち駒、王手、利き
         Assert.assertEquals(A006DBWrite.INPUT_BYTES + 8, A006DBWrite.RECORD_BYTES);
     }
 
@@ -178,7 +178,7 @@ public class A006DBWriteRecordTest {
 
     /** 詰めた入力を戻すと、InputGen の入力と同じになる (float16 で比べる。学習で使う精度) */
     @Test
-    public void putInputTest() {
+    public void packTest() {
         final int[] handMax = {18, 4, 4, 4, 4, 2, 2};
         final Random random = new Random(5);
         final InputGen inputGen = new InputGen();
@@ -190,19 +190,25 @@ public class A006DBWriteRecordTest {
                 inputGen.updateTable(table);
                 final float[] input = inputGen.getInput();
                 row.clear();
-                A006DBWrite.putInput(row, input);
+                inputGen.pack(table, row.array());  // 前の局面の中身が残っていても、消して書く
+                row.position(A006DBWrite.INPUT_BYTES);
                 Assert.assertEquals(A006DBWrite.INPUT_BYTES, row.position());
                 for (int p = 0; p < 81; p++) {
                     for (int c = 0; c < InputGen.MAX_CHANNEL; c++) {
                         final float value;
                         if (c < InputGen.TEGOMA_CHANNEL) {
-                            value = (row.get(p) == c + 1) ? 1f : 0f;
-                        } else if (c < InputGen.DANGER_CHANNEL) {
+                            value = (row.get(p) % InputGen.PACKED_PIN == c + 1) ? 1f : 0f;
+                        } else if (c < InputGen.CHECK_CHANNEL) {
                             final int i = c - InputGen.TEGOMA_CHANNEL;
                             value = (float) row.get(81 + i) / handMax[i % 7];
                             hands += row.get(81 + i);
+                        } else if (c < InputGen.DANGER_CHANNEL) {
+                            final int side = c - InputGen.CHECK_CHANNEL;
+                            final boolean pin = (InputGen.PACKED_PIN <= row.get(p))
+                                    && ((14 < row.get(p) % InputGen.PACKED_PIN) == (side == 1));
+                            value = row.get(81 + 14 + side) * 0.5f + (pin ? 0.25f : 0f);
                         } else {
-                            value = row.get(81 + 14 + p * 2 + c - InputGen.DANGER_CHANNEL) * 0.1f;
+                            value = row.get(81 + 14 + 2 + p * 2 + c - InputGen.DANGER_CHANNEL) * 0.1f;
                         }
                         Assert.assertEquals(Float.floatToFloat16(input[p * InputGen.MAX_CHANNEL + c]),
                                 Float.floatToFloat16(value));

@@ -145,4 +145,20 @@ public class TFLiteManagerLinuxModelDirTest {
     public void paddedSizesTest() {
         org.junit.Assert.assertEquals(java.util.List.of(16, 32, 64, 128, 256, 384, 512), TFLiteManagerLinux.paddedSizes(512));
     }
+
+    /** 王手のチャネルを足す前の model に渡す入力は、王手のチャネルだけが抜けている */
+    @Test
+    public void removeCheckTest() {
+        final float[] input = new float[com.github.tand0.shogio.util.InputGen.INPUT_SIZE];
+        for (int i = 0; i < input.length; i++) {
+            input[i] = i;
+        }
+        final float[] old = TFLiteManagerLinux.removeCheck(input);
+        Assert.assertEquals(81 * 44, old.length);
+        for (int p = 0; p < 81; p++) {
+            for (int c = 0; c < 44; c++) {
+                Assert.assertEquals(p * 46 + ((c < 42) ? c : c + 2), old[p * 44 + c], 0f);
+            }
+        }
+    }
 }

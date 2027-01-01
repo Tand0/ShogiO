@@ -19,7 +19,7 @@ import A001_create as base  # noqa: E402  (main/python を sys.path に足して
 import A003_create_resnet_se_attn as se_attn  # noqa: E402
 import A004_create_policy as policy  # noqa: E402
 
-CHANNELS = 44
+CHANNELS = 46
 
 
 def build_small(input_shape, num_classes):
@@ -41,6 +41,7 @@ def records(count: int) -> np.ndarray:
     data = np.zeros(count, policy.TRAIN_DTYPE)
     data["koma"] = rng.integers(0, 29, (count, 81))
     data["hand"] = rng.integers(0, 3, (count, 14))
+    data["check"] = rng.integers(0, 3, (count, 2))
     data["danger"] = rng.integers(0, 19, (count, 162))
     data["move"] = data["koma"][:, 0] % 2
     return data
@@ -48,13 +49,13 @@ def records(count: int) -> np.ndarray:
 
 def test_record_size():
     """1 局面の大きさは A008PolicyWrite と同じ。"""
-    assert policy.TRAIN_DTYPE.itemsize == base.INPUT_BYTES + 4 == 261
-    assert policy.VAL_DTYPE.itemsize == 261 + 2 + 1200
+    assert policy.TRAIN_DTYPE.itemsize == base.INPUT_BYTES + 4 == 263
+    assert policy.VAL_DTYPE.itemsize == 263 + 2 + 1200
 
 
 def test_check_format(tmp_path):
     """形の印が無いか違えば、読まずに止める。印の中身は A008PolicyWrite.format() と同じ。"""
-    assert policy.FORMAT_TEXT == "input=uint8 train=261 val=1463"
+    assert policy.FORMAT_TEXT == "input=uint8 train=263 val=1465"
     with pytest.raises(ValueError):
         policy.check_format(str(tmp_path))
     path = tmp_path / policy.FORMAT_NAME
@@ -68,7 +69,7 @@ def test_check_format(tmp_path):
 def test_decode():
     """駒は 1 マスに 1 つ、持ち駒は最大の枚数で割って全部のマスに入る。"""
     data = records(2)
-    x = policy.decode(data["koma"], data["hand"], data["danger"]).numpy()
+    x = policy.decode(data["koma"], data["hand"], data["check"], data["danger"]).numpy()
     assert x.shape == (2, 9, 9, CHANNELS)
     flat = x.reshape(2, 81, CHANNELS)
     for p in range(81):
@@ -77,9 +78,19 @@ def test_decode():
         if koma > 0:
             assert flat[1, p, koma - 1] == 1
     assert np.allclose(flat[1, :, 28:42], data["hand"][1] / np.array(base.HAND_MAX))
+    # 王手は全部のマスに 数 x 0.5、ピンの印がある駒のマスには 0.25 を足す
+    koma = data["koma"][1].copy()
+    pinned = int(np.nonzero((0 < koma) & (koma <= 14))[0][0])  # 先手の駒
+    koma[pinned] += base.PACKED_PIN
+    pins = policy.decode(koma[None], data["hand"][1:], data["check"][1:], data["danger"][1:]).numpy().reshape(81, CHANNELS)
+    assert np.array_equal(pins[:, :42], flat[1, :, :42])  # 駒の番号は変わらない
+    expected = np.tile(data["check"][1] * 0.5, (81, 1))
+    assert np.array_equal(flat[1, :, 42:44], expected)
+    expected[pinned, 0] += 0.25
+    assert np.array_equal(pins[:, 42:44], expected)
     # 前の形 (0.1 倍を float16 で書いていた) と、ビット単位で同じ値になる
     old = (data["danger"][1].astype(np.float32) * np.float32(0.1)).astype(np.float16).astype(np.float32)
-    assert np.array_equal(flat[1, :, 42:], old.reshape(81, 2))
+    assert np.array_equal(flat[1, :, 44:], old.reshape(81, 2))
 
 
 def test_legal_rank():
@@ -103,7 +114,7 @@ def test_train_keeps_value(parts):
     data = records(512)
 
     def loss():
-        logits = head(lower(policy.decode(data["koma"], data["hand"], data["danger"]), training=False)[1], training=False)
+        logits = head(lower(policy.decode(data["koma"], data["hand"], data["check"], data["danger"]), training=False)[1], training=False)
         return float(tf.reduce_mean(tf.nn.sparse_softmax_cross_entropy_with_logits(data["move"].astype(np.int32), logits)))
     first = loss()
     policy.train(lower, head, data, epochs=30, batch_size=64)
@@ -118,7 +129,7 @@ def test_export(parts, tmp_path):
     """SavedModel と tflite は、Keras の model と同じ値を返す (GPU は計算の順番などで 0.0001 くらいずれる)。"""
     value_model, lower, head = parts
     data = records(policy.POLICY_ROWS + 6)
-    x = policy.decode(data["koma"], data["hand"], data["danger"])
+    x = policy.decode(data["koma"], data["hand"], data["check"], data["danger"])
     value, feature = lower(x, training=False)
     logits = head(feature, training=False).numpy()
     path = str(tmp_path / policy.SAVED_MODEL_NAME)

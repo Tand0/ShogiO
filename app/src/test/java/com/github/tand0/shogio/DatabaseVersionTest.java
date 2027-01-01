@@ -15,10 +15,10 @@ import static org.junit.Assert.assertEquals;
 public class DatabaseVersionTest {
 
     /** 下の SHA256 の定跡を入れたときの DATABASE_VERSION */
-    private static final int VERSION = 24;
+    private static final int VERSION = 25;
 
     /** VERSION のときの定跡 (assets の zip) の SHA-256 */
-    private static final String SHA256 = "8d6e0394ff820573c4bd6fc85233599778f19ae9c83ae61ffaa817f7f06533cc";
+    private static final String SHA256 = "0cc036f1195994ddced747b404ba9dbb6509e43ba94b556e4638f58de83c27b1";
 
     /** 定跡とバージョンの組が、ここに書いたものと同じこと
      * @throws Exception 例外

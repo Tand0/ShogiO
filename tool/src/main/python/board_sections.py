@@ -1,6 +1,6 @@
 """検証用の局面を「駒を取り合っている・いない」に分ける (numpy だけで計算する)。
 
-レコードの入力 (N, 9, 9, 44) は手番側にそろえてあり、添字は [局面, x, y, チャネル]。自分の駒は y が減る向きに進む。
+レコードの入力 (N, 9, 9, 46) は手番側にそろえてあり、添字は [局面, x, y, チャネル]。自分の駒は y が減る向きに進む。
 駒の種類ごとの利きから、一番価値の低い駒で取る 1 回の交換の得を近似で求める (取り返しの続きは読まない):
   得 = 取る駒の価値 - (取り返される場合は、取る側の一番安い駒の価値)
 この得が CONTESTED_GAIN 以上の取りが、手番側か相手側のどちらかにあれば「取り合い」とする
@@ -76,7 +76,7 @@ def exchange_gains(x):
     """手番側の取りの得と、相手側の取りの得 (手番側が受けなければ取られる) を求める。
 
     Args:
-        x: 入力 (N, 9, 9, 44)。
+        x: 入力 (N, 9, 9, 46)。
     Returns:
         (手番側の得, 相手側の得, 利きの数の検算が合わなかった局面数)。
     """
@@ -85,8 +85,8 @@ def exchange_gains(x):
     empty = ~(own.any(axis=3) | opp.any(axis=3)) | kings
     own_n, own_c = attacks(own, empty, 1)
     opp_n, opp_c = attacks(opp, empty, -1)
-    bad = ((np.rint(x[..., 42].astype(np.float32) * 10) != own_n)
-           | (np.rint(x[..., 43].astype(np.float32) * 10) != opp_n)).any(axis=(1, 2))
+    bad = ((np.rint(x[..., 44].astype(np.float32) * 10) != own_n)
+           | (np.rint(x[..., 45].astype(np.float32) * 10) != opp_n)).any(axis=(1, 2))
     mine = _best_gain(opp.astype(np.int16) @ VALUE, own_n, own_c, opp_n)
     theirs = _best_gain(own.astype(np.int16) @ VALUE, opp_n, opp_c, own_n)
     return mine, theirs, int(bad.sum())

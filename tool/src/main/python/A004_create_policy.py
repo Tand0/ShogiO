@@ -73,7 +73,8 @@ WEIGHT_DECAY = 1e-4
 MIN_TOP1 = 35.0
 
 # 1 局面の形 (A008PolicyWrite のクラスの説明を参照)
-INPUT_FIELDS = [("koma", "u1", (81,)), ("hand", "u1", (14,)), ("danger", "u1", (162,)), ("move", "<i2"), ("turn", "<i2")]
+INPUT_FIELDS = [("koma", "u1", (81,)), ("hand", "u1", (14,)), ("check", "u1", (2,)),
+                ("danger", "u1", (162,)), ("move", "<i2"), ("turn", "<i2")]
 TRAIN_DTYPE = np.dtype(INPUT_FIELDS)
 VAL_DTYPE = np.dtype(INPUT_FIELDS + [("legal_count", "<i2"), ("legal", "<i2", (600,))])
 
@@ -83,23 +84,25 @@ FORMAT_TEXT = f"input=uint8 train={TRAIN_DTYPE.itemsize} val={VAL_DTYPE.itemsize
 
 
 @tf.function
-def decode(koma, hand, danger):
+def decode(koma, hand, check, danger):
     """詰めて書いた局面を、model の入力 (InputGen と同じ形) に戻す。
 
     Args:
-        koma: マスごとの駒の番号 (バッチ, 81)。0 は駒なし。
+        koma: マスごとの駒の番号 (バッチ, 81)。0 は駒なし。ピンされた駒は PACKED_PIN を足してある。
         hand: 持ち駒の枚数 (バッチ, 14)。
+        check: 王手をかけている駒の数 (バッチ, 2)。
         danger: 利きの数 (バッチ, 162)。
 
     Returns:
-        (バッチ, 9, 9, 44) の入力。
+        (バッチ, 9, 9, 46) の入力。
     """
     size = tf.shape(koma)[0]
-    x = tf.one_hot(tf.cast(koma, tf.int32), base.KOMA_KINDS + 1)[:, :, 1:]
+    koma, checks = base.check_planes(tf.cast(koma, tf.int32), check)
+    x = tf.one_hot(koma, base.KOMA_KINDS + 1)[:, :, 1:]
     hands = tf.cast(hand, tf.float32) / tf.constant(base.HAND_MAX, tf.float32)
     hands = tf.tile(hands[:, None, :], [1, 81, 1])
     dangers = tf.reshape(tf.gather(base.DANGER_TABLE, tf.cast(danger, tf.int32)), [size, 81, 2])
-    return tf.reshape(tf.concat([x, hands, dangers], -1), [size, 9, 9, base.INPUT_CHANNELS])
+    return tf.reshape(tf.concat([x, hands, checks, dangers], -1), [size, 9, 9, base.INPUT_CHANNELS])
 
 
 def check_format(bin_dir: str) -> None:
@@ -204,7 +207,7 @@ def evaluate(lower: models.Model, head: models.Model, val: np.ndarray) -> dict:
     ranks = []
     for i in range(0, len(val), 2048):
         rows = val[i:i + 2048]
-        logits = head(lower(decode(rows["koma"], rows["hand"], rows["danger"]), training=False)[1], training=False)
+        logits = head(lower(decode(rows["koma"], rows["hand"], rows["check"], rows["danger"]), training=False)[1], training=False)
         ranks.append(legal_rank(logits.numpy(), rows["move"], rows["legal"]))
     rank = np.concatenate(ranks)
     middle = rank[(30 <= val["turn"]) & (val["turn"] < 60)]
@@ -237,8 +240,8 @@ def train(lower: models.Model, head: models.Model, data: np.ndarray, epochs: flo
     rate = tf.Variable(0.0, trainable=False)
 
     @tf.function(jit_compile=True)
-    def update(koma, hand, danger, move):
-        feature = lower(decode(koma, hand, danger), training=False)[1]
+    def update(koma, hand, check, danger, move):
+        feature = lower(decode(koma, hand, check, danger), training=False)[1]
         with tf.GradientTape() as tape:
             logits = head(feature, training=True)
             loss = tf.reduce_mean(tf.nn.sparse_softmax_cross_entropy_with_logits(tf.cast(move, tf.int32), logits))
@@ -259,7 +262,7 @@ def train(lower: models.Model, head: models.Model, data: np.ndarray, epochs: flo
         rows = data[order[offset:offset + batch_size]]
         offset += batch_size
         rate.assign(learning_rate(step, steps))
-        losses.append(update(rows["koma"], rows["hand"], rows["danger"], rows["move"]))
+        losses.append(update(rows["koma"], rows["hand"], rows["check"], rows["danger"], rows["move"]))
         if step % 500 == 0 or step == steps:
             print(f"policy {step}/{steps} loss={float(np.mean([v.numpy() for v in losses])):.4f} "
                   f"{time.time() - started:.0f}s", flush=True)

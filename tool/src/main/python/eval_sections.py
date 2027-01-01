@@ -21,8 +21,8 @@ import board_sections
 
 WORK_DIR = "/mnt/e/assets/compare_20261221"
 RESULT_DIR = "/mnt/e/assets/result"
-RECORD, INPUT = 265, 257  # A006DBWrite の 1 レコードと、その中の入力の大きさ (バイト)
-FULL_INPUT = 9 * 9 * 44 * 2  # 戻した入力 (float16) の大きさ (バイト)
+RECORD, INPUT = 267, 259  # A006DBWrite の 1 レコードと、その中の入力の大きさ (バイト)
+FULL_INPUT = 9 * 9 * 46 * 2  # 戻した入力 (float16) の大きさ (バイト)
 HAND_MAX = [18, 4, 4, 4, 4, 2, 2] * 2  # 持ち駒の最大枚数 (InputGen が割っている数)
 VAL_FILES = {"total": 1, "remain": 4}  # 使う検証用ファイルの数 (中の順番はばらばらなので、先頭のファイルだけで偏らない)
 # 区分の名前と手数の範囲 (opening=序盤、middle=中盤、endgame=終盤)
@@ -43,16 +43,20 @@ def expand(raw):
         raw: レコード (局面数, INPUT 以上) の uint8。
 
     Returns:
-        (局面数, 9, 9, 44) の float16。
+        (局面数, 9, 9, 46) の float16。
     """
     n = len(raw)
-    x = np.zeros((n, 81, 44), dtype="<f2")
-    koma = raw[:, :81]
+    x = np.zeros((n, 81, 46), dtype="<f2")
+    koma = raw[:, :81] % 32
+    pin = raw[:, :81] // 32  # ピンされた駒
     i, p = np.nonzero(koma)
     x[i, p, koma[i, p] - 1] = 1
     x[:, :, 28:42] = (raw[:, 81:95].astype(np.float32) / np.array(HAND_MAX, np.float32))[:, None, :]
-    x[:, :, 42:] = raw[:, 95:INPUT].reshape(n, 81, 2).astype(np.float32) * np.float32(0.1)
-    return x.reshape(n, 9, 9, 44)
+    x[:, :, 42:44] = raw[:, None, 95:97] * 0.5
+    x[:, :, 42] += pin * (koma <= 14) * 0.25
+    x[:, :, 43] += pin * (koma > 14) * 0.25
+    x[:, :, 44:] = raw[:, 97:INPUT].reshape(n, 81, 2).astype(np.float32) * np.float32(0.1)
+    return x.reshape(n, 9, 9, 46)
 
 
 def _multipliers():
@@ -110,7 +114,7 @@ def predict(model, name, batch=4096):
     import tensorflow as tf
 
     import A001_create as base
-    parse = base.make_parse_batch(44)
+    parse = base.make_parse_batch(46)
     ds = tf.data.FixedLengthRecordDataset(val_files(name), RECORD, compression_type="GZIP", buffer_size=1 << 20)
     ds = ds.batch(batch).map(parse, num_parallel_calls=4).prefetch(4)
 

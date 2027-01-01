@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 引数は「名前=値」の形で指定する (省略した場合は標準値)。
  * <ul>
  * <li>db=読み込む DB (プロパティ名かパス。標準: app.db.total と、中盤の局面の app.db.middle の両方)</li>
- * <li>limit=新しく読む局面数の上限 (DB ごとの数。0 は全部。標準: 1000000)</li>
+ * <li>limit=新しく読む局面数の上限 (DB ごとの数。0 は全部。標準: 2000000)</li>
  * <li>depth=読みの深さ (標準: 1。この先は静止探索で駒の取り合いだけ読む。
  *     CPU 16 スレッドで 深さ 1 は約 6 局面/秒、深さ 2 は約 0.9 局面/秒)</li>
  * <li>son=静かな手 (駒を取らない・王手でない手) を読む数 (標準: 10)</li>
@@ -128,7 +128,7 @@ public class A004DBSearch extends MyTimer {
 
     /** 探索値の DB に入れる局面数の上限 (0 は全部)。
      * 作りかけの DB の続きから探索する場合は、保存済みの局面も含めた数 */
-    private long limit = 1000000;
+    private long limit = 2000000;
 
     /** 読みの深さ */
     private int depth = 1;

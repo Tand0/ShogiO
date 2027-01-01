@@ -21,7 +21,7 @@ public class MainDatabaseHelper extends SQLiteOpenHelper implements MainDatabase
 
     /** バージョンの定義。定跡 (assets の zip) を差し替えたら、必ず 1 つ上げる。
      * 上げないと、アプリを更新した端末で古い定跡のままになる (DatabaseVersionTest で確かめている) */
-    static final int DATABASE_VERSION = 24;
+    static final int DATABASE_VERSION = 25;
 
     /** ファイルの解凍を別スレッドで実施するためのクラス */
     private final ExecutorService executor = Executors.newSingleThreadExecutor();

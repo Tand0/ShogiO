@@ -74,13 +74,13 @@ public class A008PolicyWriteTest {
         for (int p = 0; p < 81; p++) {
             final int at = p * InputGen.MAX_CHANNEL;
             for (int c = 0; c < 28; c++) {
-                Assert.assertEquals(expected[at + c], (row.get(p) == c + 1) ? 1f : 0f, 0f);
+                Assert.assertEquals(expected[at + c], (row.get(p) % InputGen.PACKED_PIN == c + 1) ? 1f : 0f, 0f);
             }
             for (int c = 0; c < 14; c++) {
                 Assert.assertEquals(expected[at + 28 + c], row.get(81 + c) / (float) max[c % 7], 1e-6f);
             }
             for (int d = 0; d < 2; d++) {
-                Assert.assertEquals(expected[at + 42 + d], row.get(95 + p * 2 + d) * 0.1f, 1e-6f);
+                Assert.assertEquals(expected[at + 44 + d], row.get(97 + p * 2 + d) * 0.1f, 1e-6f);
             }
         }
         final int answer = new MoveLabel(table).toIndex(te);
@@ -187,7 +187,7 @@ public class A008PolicyWriteTest {
     @Test
     public void isOtherFormatTest() throws IOException {
         // A004_create_policy.py の FORMAT_TEXT と同じ (違うと、Python 側が学習を止める)
-        Assert.assertEquals("input=uint8 train=261 val=1463", A008PolicyWrite.format());
+        Assert.assertEquals("input=uint8 train=263 val=1465", A008PolicyWrite.format());
         final Path dir = folder.newFolder("format").toPath();
         Assert.assertTrue(A008PolicyWrite.isOtherFormat(dir));
         final Path file = dir.resolve(A008PolicyWrite.FORMAT_FILE);

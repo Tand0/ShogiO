@@ -2128,14 +2128,12 @@ public class Table implements Comparable<Table> {
         }
         //
         // 変化点があるところを抽出する
-        long[] board = new long[2];
-        this.getBitboard(board, this.getSide());  // 現在のbit
-        long[] work = new long[2];
-        newTable.getBitboard(work, this.getSide());
-        AllBitboard.xorBit(board, work); // 反転
-        this.getBitboard(work, this.getSide());
-        AllBitboard.andBit(board, work); // 移動元の差分を残す
+        final long[] before = new long[2];
+        this.getBitboard(before, this.getSide());  // 指す前の、動かした側のコマ
+        final long[] after = new long[2];
+        newTable.getBitboard(after, this.getSide());  // 指した後
         //
+        final long[] board = {before[0] & ~after[0], before[1] & ~after[1]};  // 移動元の差分
         int pos = AllBitboard.getBitBoardNext(board, -1); // 空白を探す
         int oldY;
         int oldX;
@@ -2147,10 +2145,8 @@ public class Table implements Comparable<Table> {
             oldX = pos % B_MAX;
         }
         //
-        this.getBitboard(board, this.getSide());  // 現在のbit
-        newTable.getBitboard(work, this.getSide());
-        AllBitboard.xorBit(board, work); // 反転
-        AllBitboard.andBit(board, work); // 移動先の差分を残す
+        board[0] = after[0] & ~before[0];  // 移動先の差分
+        board[1] = after[1] & ~before[1];
         pos = AllBitboard.getBitBoardNext(board, -1); // 空白を探す
         byte koma = newTable.getKoma(pos);
         int newY = pos / B_MAX;

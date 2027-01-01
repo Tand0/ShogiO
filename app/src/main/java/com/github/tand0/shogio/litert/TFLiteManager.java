@@ -76,6 +76,12 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
      */
     public static final String LARGE_POLICY_MODEL_PATH = "model_policy_large.tflite";
 
+    /** GPU の使い方の候補 (前から順に試し、モデルを作れたものを使う。null は LiteRT の標準)。
+     * Pixel Tablet (Tensor G2、Mali) で測ると、OpenGL は標準 (OpenCL と同じ速さ) より、
+     * 64 局面の推論が約 67 → 45 ミリ秒、8 局面の推論が約 29 → 14 ミリ秒と速く、値の正しさは変わらない */
+    private static final CompiledModel.GpuOptions.Backend[] GPU_BACKENDS = {
+            CompiledModel.GpuOptions.Backend.OPENGL, null};
+
     /** GPU で計算する精度の標準値。FP16 は FP32 より速く、評価値の差は小さい */
     public static final CompiledModel.GpuOptions.Precision DEFAULT_GPU_PRECISION =
             CompiledModel.GpuOptions.Precision.FP16;
@@ -208,6 +214,31 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         }
     }
 
+    /** モデルを作る。GPU では GPU_BACKENDS の順に試す
+     * @param am アセットマネージャ
+     * @param path モデルのアセットのパス
+     * @param target 使うアクセラレータ
+     * @return 作ったモデル
+     * @throws LiteRtException どの使い方でもモデルが作れない場合
+     */
+    private Runner newRunner(AssetManager am, String path, Accelerator target) throws LiteRtException {
+        if (target != Accelerator.GPU) {
+            return new Runner(am, path, target, gpuPrecision, null);
+        }
+        for (int i = 0; ; i++) {
+            try {
+                final Runner runner = new Runner(am, path, target, gpuPrecision, GPU_BACKENDS[i]);
+                Log.i(TAG, path + " の GPU の使い方: " + ((GPU_BACKENDS[i] == null) ? "標準" : GPU_BACKENDS[i]));
+                return runner;
+            } catch (LiteRtException | RuntimeException e) {
+                if (GPU_BACKENDS.length <= i + 1) {
+                    throw e;
+                }
+                Log.w(TAG, path + " を " + GPU_BACKENDS[i] + " で作れないので、次の使い方を試します: " + e.getMessage());
+            }
+        }
+    }
+
     /** 指定したアクセラレータでモデルを作り、1回推論して動くか確かめる
      * @param am Asset Manager
      * @param target 1 局面ずつのモデルのアクセラレータ
@@ -216,7 +247,7 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
      */
     private boolean tryCreate(AssetManager am, Accelerator target, Accelerator batchTarget) {
         try {
-            this.single = new Runner(am, MODEL_PATH, target, gpuPrecision);
+            this.single = newRunner(am, MODEL_PATH, target);
             this.accelerator = target;
             //
             // GPU は作成できても初回の推論で失敗することがあるので、ここで確かめる
@@ -269,7 +300,7 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
         }
         Runner runner = null;
         try {
-            runner = new Runner(am, path, target, gpuPrecision);
+            runner = newRunner(am, path, target);
             // 勝率は、1 局面ずつのモデルと同じ結果になるか確かめる (違う学習結果を組み合わせていないか)
             final List<Table> init = List.of(new Table(null, 0));
             final PolicyRows.Row row = policyRows.split(runner.runAll(inputGen, init, List.of(0), 0, 1), 1, runner.batchSize)[0];
@@ -304,7 +335,7 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
             return false;  // まとめて推論するモデルは無くても良い
         }
         try {
-            final Runner runner = new Runner(am, BATCH_MODEL_PATH, target, gpuPrecision);
+            final Runner runner = newRunner(am, BATCH_MODEL_PATH, target);
             if (runner.batchSize <= this.single.batchSize) {
                 Log.w(TAG, BATCH_MODEL_PATH + " のバッチが小さいので使いません: " + runner.batchSize);
                 runner.close();
@@ -833,16 +864,18 @@ public class TFLiteManager implements AutoCloseable, PolicyTenso {
          * @param path モデルのパス
          * @param target アクセラレータ
          * @param gpuPrecision GPU で計算する精度 (target が GPU のときだけ使う)
+         * @param gpuBackend GPU の使い方 (target が GPU のときだけ使う。null は LiteRT の標準)
          * @throws LiteRtException モデルが作れない場合
          */
         Runner(AssetManager am, String path, Accelerator target,
-               CompiledModel.GpuOptions.Precision gpuPrecision) throws LiteRtException {
+               CompiledModel.GpuOptions.Precision gpuPrecision,
+               CompiledModel.GpuOptions.Backend gpuBackend) throws LiteRtException {
             final CompiledModel.Options options = new CompiledModel.Options(target);
             if (target == Accelerator.GPU) {
-                // 精度だけを指定し、ほかは null (LiteRT の標準値) のままにする
+                // 精度と使い方だけを指定し、ほかは null (LiteRT の標準値) のままにする
                 options.setGpuOptions(new CompiledModel.GpuOptions(
                         null, null, null, gpuPrecision, null, null, null, null,
-                        null, null, null, null, null, null, null));
+                        null, null, null, null, gpuBackend, null, null));
             }
             this.compiledModel = CompiledModel.create(am, path, options);
             List<TensorBuffer> in = null;

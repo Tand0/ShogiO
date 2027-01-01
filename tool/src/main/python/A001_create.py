@@ -139,8 +139,8 @@ def to_base_pass(property_name):
 #   val_0000000.gz ...   : 推定用 (検証用) の局面 (Java 側で局面のキーのハッシュ値で約 5% を選んである)
 #   count.json           : レコードの大きさ、チャネル数、件数
 # 1 レコード (1 局面) は little endian で、入力 (uint8 が INPUT_BYTES 個)、教師信号 (float32)、学習の重み (float32) の順
-#   入力は、駒の番号 (81 個)、持ち駒の枚数 (14 個)、利きの数 (81 x 2 個) に詰めてある (A006DBWrite のクラスの説明を参照)。
-#   make_parse_batch() で model の入力 (9 x 9 x 44) に戻す
+#   入力は、駒の番号 (81 個)、持ち駒の枚数 (14 個)、王手の数 (2 個)、利きの数 (81 x 2 個) に詰めてある (A006DBWrite のクラスの説明を参照)。
+#   make_parse_batch() で model の入力 (9 x 9 x 46) に戻す
 SPLIT_TRAINING = "train"  # 学習用
 SPLIT_VALIDATION = "val"  # 推定用 (検証用)
 SPLIT_ALL = "all"         # 両方
@@ -162,8 +162,29 @@ DANGER_MAX = 18
 DANGER_TABLE = (np.arange(DANGER_MAX + 1, dtype=np.float32) * np.float32(0.1)).astype(np.float16).astype(np.float32)
 
 # 入力の大きさ (バイト。A006DBWrite.INPUT_BYTES と同じ) と、戻した後のチャネル数 (InputGen.MAX_CHANNEL と同じ)
-INPUT_BYTES = 81 + len(HAND_MAX) + 81 * 2
-INPUT_CHANNELS = KOMA_KINDS + len(HAND_MAX) + 2
+INPUT_BYTES = 81 + len(HAND_MAX) + 2 + 81 * 2
+INPUT_CHANNELS = KOMA_KINDS + len(HAND_MAX) + 2 + 2
+
+# ピンされた駒の番号に足してある値 (InputGen.PACKED_PIN と同じ)
+PACKED_PIN = 32
+
+
+def check_planes(koma: tf.Tensor, check: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor]:
+    """駒の番号からピンの印を外し、王手の 2 チャネルを作る。
+
+    Args:
+        koma: ピンの印の付いた駒の番号 (バッチ, 81)。int32。
+        check: 王手をかけている駒の数 (バッチ, 2)。先手の玉、後手の玉の順。int32。
+
+    Returns:
+        (印を外した駒の番号 (バッチ, 81), 王手のチャネル (バッチ, 81, 2) の float32)。
+        王手のチャネルは、全てのマスに 数 x 0.5 を入れ、ピンされた駒のマスには 0.25 を足す。
+    """
+    pin = tf.cast(koma // PACKED_PIN, tf.float32)
+    koma = koma % PACKED_PIN
+    sente = tf.cast(koma <= KOMA_KINDS // 2, tf.float32)  # 駒なしのマスは pin が 0 なので、どちらでもよい
+    pins = tf.stack([pin * sente, pin * (1.0 - sente)], axis=2) * 0.25
+    return koma, tf.cast(check, tf.float32)[:, None, :] * 0.5 + pins
 
 # FixedLengthRecordDataset の読み込みバッファ (バイト)
 RECORD_READ_BUFFER = 1024 * 1024
@@ -288,13 +309,14 @@ def make_parse_batch(channel_max: int) -> ParseBatch:
     def parse_batch(raw: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor, tf.Tensor]:
         data = tf.cast(tf.io.decode_raw(tf.strings.substr(raw, 0, INPUT_BYTES), tf.uint8), tf.int32)
         data = tf.ensure_shape(data, (None, INPUT_BYTES))
-        koma, hand, danger = tf.split(data, [81, len(HAND_MAX), 81 * 2], axis=1)
+        koma, hand, check, danger = tf.split(data, [81, len(HAND_MAX), 2, 81 * 2], axis=1)
+        koma, check = check_planes(koma, check)
         koma = tf.one_hot(koma - 1, KOMA_KINDS)  # 駒なし (-1) は全部 0 になる
         hand = tf.gather(hand_table, hand + hand_base)
         hand = tf.tile(hand[:, None, :], [1, 81, 1])  # 全てのマスに同じ値を入れる
         danger = tf.reshape(tf.gather(DANGER_TABLE, danger), (-1, 81, 2))
         # 添字の順は [x, y, チャネル]
-        x = tf.reshape(tf.concat([koma, hand, danger], axis=2), (-1, 9, 9, INPUT_CHANNELS))
+        x = tf.reshape(tf.concat([koma, hand, check, danger], axis=2), (-1, 9, 9, INPUT_CHANNELS))
         # 教師信号と重み (float32)
         tail = tf.io.decode_raw(tf.strings.substr(raw, INPUT_BYTES, 8), tf.float32, little_endian=True)  # (バッチ, 2)
         y = tail[:, 0:1]

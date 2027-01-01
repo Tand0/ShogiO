@@ -18,7 +18,10 @@ import java.util.Locale;
  *   <li>28面目～34面目は自分 (先手) の持ちコマ。
  *       歩、香、桂、銀、金、角、飛 の順 (全てのマスに 持っている枚数 / 最大枚数)</li>
  *   <li>35面目～41面目は相手 (後手) の持ちコマ。並びは自分と同じ</li>
- *   <li>42面目は自分 (先手) の効き、43面目は相手 (後手) の効き (効いているコマの数 × 0.1)</li>
+ *   <li>42面目は自分 (先手) の玉、43面目は相手 (後手) の玉への王手。
+ *       全てのマスに 王手をかけているコマの数 × 0.5 (0:王手なし、0.5:王手、1:両王手)。
+ *       さらに、その玉の手番のコマのうち、動くと玉が取られるコマ (ピンされたコマ) のマスに 0.25 を足す</li>
+ *   <li>44面目は自分 (先手) の効き、45面目は相手 (後手) の効き (効いているコマの数 × 0.1)</li>
  * </ul>
  */
 public class InputGen {
@@ -34,8 +37,11 @@ public class InputGen {
     /** 持ちコマのチャネルの先頭 (先手は TEGOMA_CHANNEL から、後手は TEGOMA_CHANNEL + TEGOMA_TYPE_NUM から) */
     public static final int TEGOMA_CHANNEL = KOMA_CHANNEL + KOMA_TYPE_NUM * 2;
 
+    /** 王手のチャネルの位置 (先手の玉は CHECK_CHANNEL、後手の玉は CHECK_CHANNEL + 1) */
+    public static final int CHECK_CHANNEL = TEGOMA_CHANNEL + TEGOMA_TYPE_NUM * 2;
+
     /** 利きコマチャネルの位置 (先手は DANGER_CHANNEL、後手は DANGER_CHANNEL + 1) */
-    public static final int DANGER_CHANNEL = TEGOMA_CHANNEL + TEGOMA_TYPE_NUM * 2;
+    public static final int DANGER_CHANNEL = CHECK_CHANNEL + 2;
 
     /** 全チャネル数 */
     public static final int MAX_CHANNEL = DANGER_CHANNEL + 2;
@@ -46,8 +52,20 @@ public class InputGen {
     /** 効き 1 つ分の値 */
     private static final float DANGER_VALUE = 0.1f;
 
+    /** 王手をかけているコマ 1 つ分の値 */
+    private static final float CHECK_VALUE = 0.5f;
+
+    /** ピンされたコマのマスに足す値 (王手の数と混ざらないように CHECK_VALUE の半分) */
+    private static final float PIN_VALUE = 0.25f;
+
     /** 持ちコマの最大枚数 (添字は歩=0 ～ 飛=6) */
     private static final int[] TEGOMA_MAX = {18, 4, 4, 4, 4, 2, 2};
+
+    /** 詰めた入力 (pack()) の大きさ (バイト)。駒の番号 81、持ち駒の枚数 14、王手の数 2、利きの数 81 × 2 */
+    public static final int PACKED_BYTES = B_MAX * B_MAX + TEGOMA_TYPE_NUM * 2 + 2 + B_MAX * B_MAX * 2;
+
+    /** 詰めた入力で、ピンされたコマの番号に足す値 (コマの番号は 28 までなので重ならない) */
+    public static final int PACKED_PIN = 32;
 
     /** 成り情報付きのコマ種別 (コマの下位 4 bit) から、コマのチャネルの位置への変換表。
      * 使わない値 (空白と成金) は -1
@@ -117,8 +135,23 @@ public class InputGen {
     /** written に入っている数 */
     private int writtenNum = 0;
 
-    /** 持ちコマのチャネルに今入っている値 (添字は チャネル - TEGOMA_CHANNEL。値が変わったチャネルだけを書き直す) */
-    private final float[] tegomaValue = new float[TEGOMA_TYPE_NUM * 2];
+    /** 持ちコマと王手のチャネルに今入っている値 (添字は チャネル - TEGOMA_CHANNEL。値が変わったチャネルだけを書き直す) */
+    private final float[] tegomaValue = new float[DANGER_CHANNEL - TEGOMA_CHANNEL];
+
+    /** ピンされたコマの盤面の位置 (玉 1 つに 8 方向まで) */
+    private final int[] pinPos = new int[8 * 2];
+
+    /** pinPos のコマのチャネル (CHECK_CHANNEL か CHECK_CHANNEL + 1) */
+    private final int[] pinChannel = new int[8 * 2];
+
+    /** pinPos に入っている数 */
+    private int pinNum = 0;
+
+    /** result に PIN_VALUE を足した数 (次の updateTable() で戻す) */
+    private int pinWritten = 0;
+
+    /** result に PIN_VALUE を足した位置 */
+    private final int[] pinIndex = new int[8 * 2];
 
     /** コンストラクタ */
     public InputGen() {
@@ -207,18 +240,11 @@ public class InputGen {
         //
         // 先手番にそろえて、左右の向きを選ぶ
         final Table table = normalize(paramTable, workVertical, workHorizontal);
+        clearEffect(table);
         //
         // コマがあるマス (AllBitboard を作らずに局面テーブルから直接求める)
         final long occLo = table.occupiedLo();
         final long occHi = table.occupiedHi();
-        space[0] = ~occLo;
-        space[1] = ~occHi & 0x1FFFFL;  // 81ビット枠より先をクリアする
-        AllBitboard.setBit(space, table.getMyOu(0));  // 玉は効きを通過させる
-        AllBitboard.setBit(space, table.getMyOu(1));  // 玉は効きを通過させる
-        //
-        // 効いているコマの数 (手番ごと、ビットごとの桁) を 0 にする
-        Arrays.fill(countLo, 0L);
-        Arrays.fill(countHi, 0L);
         //
         // コマ数分のループ
         long lo = occLo;
@@ -244,12 +270,7 @@ public class InputGen {
             put(SQUARE_BASE[pos] + channel, 1.0f);
             //
             // ここから利きの指定 (効いているコマの数を数える)
-            final int side = Table.isSideKoma(koma);
-            AllBitboard.createKomaBitboardEffect(effect, space, side, koma, pos);
-            // 効きのあるマスの数を、マスごとではなく 81 マスまとめて 1 を足す (ビットごとの足し算)
-            final int base = side * COUNT_BITS;
-            addCount(countLo, base, effect[0]);
-            addCount(countHi, base, effect[1] & 0x1FFFFL);
+            addEffect(koma, pos);
         }
         // 利きの場所に 効いているコマの数 × DANGER_VALUE を設定する (効きのあるマスだけを処理する)
         putDanger(0, DANGER_CHANNEL);
@@ -263,15 +284,189 @@ public class InputGen {
                 final int sum = none ? 0 : table.getTegoma(koma, side);
                 final float value = (sum == 0) ? 0f : (float) sum / TEGOMA_MAX[koma - TableDefine.pP];
                 final int channel = getTegomaChannel(koma, side);
-                if (tegomaValue[channel - TEGOMA_CHANNEL] == value) {
-                    continue;  // 前と同じ値が入っている
+                fill(channel, value);
+            }
+        }
+        //
+        // 王手とピン
+        pinNum = 0;
+        fill(CHECK_CHANNEL, countCheck(table, 0) * CHECK_VALUE);
+        fill(CHECK_CHANNEL + 1, countCheck(table, 1) * CHECK_VALUE);
+        for (int i = 0; i < pinNum; i++) {
+            final int index = SQUARE_BASE[pinPos[i]] + pinChannel[i];
+            result[index] += PIN_VALUE;
+            pinIndex[i] = index;
+        }
+        pinWritten = pinNum;
+    }
+
+    /** 全てのマスに同じ値を入れる (前の局面と同じ値なら何もしない)
+     * @param channel チャネルの位置 (持ちコマか王手)
+     * @param value 値
+     */
+    private void fill(int channel, float value) {
+        if (tegomaValue[channel - TEGOMA_CHANNEL] == value) {
+            return;  // 前と同じ値が入っている
+        }
+        tegomaValue[channel - TEGOMA_CHANNEL] = value;
+        for (int i = channel; i < INPUT_SIZE; i += MAX_CHANNEL) {
+            result[i] = value;
+        }
+    }
+
+    /**
+     * 玉に王手をかけているコマを数え、ピンされたコマを pinPos に足す。
+     * 効きの数のチャネルは玉を通過させて数えているので使わず、玉から 8 方向と桂馬の位置だけを調べる
+     * @param table 局面テーブル
+     * @param side 玉の手番 (0:先手, 1:後手)
+     * @return 王手をかけているコマの数 (玉が無い場合は 0)
+     */
+    private int countCheck(Table table, int side) {
+        final int king = table.getMyOu(side);
+        if ((king < 0) || (B_MAX * B_MAX <= king)) {
+            return 0;
+        }
+        final int enemy = 1 - side;
+        int count = 0;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if ((dx == 0) && (dy == 0)) {
+                    continue;
                 }
-                tegomaValue[channel - TEGOMA_CHANNEL] = value;
-                for (int i = channel; i < INPUT_SIZE; i += MAX_CHANNEL) {
-                    result[i] = value;
+                final int first = AllBitboard.firstOccupied(table, king, dx, dy);
+                if (first < 0) {
+                    continue;
+                }
+                final byte koma = table.getKoma(first);
+                if (Table.isSideKoma(koma) == enemy) {
+                    if (AllBitboard.mayAttack(koma, enemy, first, king)) {
+                        count++;
+                    }
+                    continue;
+                }
+                // 自分のコマの向こうに、玉まで走れる相手のコマがあればピン
+                final int second = AllBitboard.firstOccupied(table, first, dx, dy);
+                if (second < 0) {
+                    continue;
+                }
+                final byte slider = table.getKoma(second);
+                if ((Table.isSideKoma(slider) == enemy) && AllBitboard.mayAttack(slider, enemy, second, king)) {
+                    pinPos[pinNum] = first;
+                    pinChannel[pinNum++] = CHECK_CHANNEL + side;
                 }
             }
         }
+        // 桂馬 (先手の玉には上から、後手の玉には下から)
+        final int x = king % B_MAX;
+        final int y = king / B_MAX + ((side == 0) ? -2 : 2);
+        if ((0 <= y) && (y < B_MAX)) {
+            final byte knight = Table.addSideKoma(TableDefine.pN, enemy);
+            if ((0 < x) && (table.getKoma(x - 1 + y * B_MAX) == knight)) {
+                count++;
+            }
+            if ((x < B_MAX - 1) && (table.getKoma(x + 1 + y * B_MAX) == knight)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 学習データに書く、詰めた入力を作る。updateTable() の入力と同じ内容を、float を作らずに直接詰める
+     * (getInput() の中身は変わらない)。マスの順は x × 9 + y
+     * <ul>
+     * <li>駒の番号 (81 個): 0 は駒なし、それ以外は駒のチャネル + 1。ピンされた駒は、さらに PACKED_PIN を足す</li>
+     * <li>持ち駒の枚数 (14 個): 持ち駒のチャネルの順 (最大枚数で割る前の枚数)</li>
+     * <li>王手をかけている駒の数 (2 個): 先手の玉、後手の玉の順 (0.5 を掛ける前の数)</li>
+     * <li>利きの数 (81 × 2 個): マスごとに先手、後手の順 (0.1 を掛ける前の数)</li>
+     * </ul>
+     * @param paramTable 局面テーブル
+     * @param out 書き込む先 (先頭から PACKED_BYTES 個を使う。前の中身は消す)
+     */
+    public synchronized void pack(Table paramTable, byte[] out) {
+        Arrays.fill(out, 0, PACKED_BYTES, (byte) 0);
+        final Table table = normalize(paramTable, workVertical, workHorizontal);
+        clearEffect(table);
+        //
+        long lo = table.occupiedLo();
+        long hi = table.occupiedHi();
+        while ((lo | hi) != 0) {
+            final int pos;
+            if (lo != 0) {
+                pos = Long.numberOfTrailingZeros(lo);
+                lo &= lo - 1;  // 最下位ビットを落とす
+            } else {
+                pos = 64 + Long.numberOfTrailingZeros(hi);
+                hi &= hi - 1;
+            }
+            final byte koma = table.getKoma(pos);
+            final int channel = getKomaChannel(koma);
+            if (channel < 0) {
+                continue;
+            }
+            out[SQUARE_BASE[pos] / MAX_CHANNEL] = (byte) (channel - KOMA_CHANNEL + 1);
+            addEffect(koma, pos);
+        }
+        //
+        final int hand = B_MAX * B_MAX;
+        for (int side = 0; side <= 1; side++) {
+            for (byte koma = TableDefine.pP; koma <= TableDefine.pR; koma++) {
+                out[hand + getTegomaChannel(koma, side) - TEGOMA_CHANNEL] = (byte) table.getTegoma(koma, side);
+            }
+            // 効いているコマの数は、桁ごとに立っているビットのマスに足す
+            final int danger = hand + TEGOMA_TYPE_NUM * 2 + 2 + side;
+            for (int k = 0; k < COUNT_BITS; k++) {
+                packCount(out, danger, countLo[side * COUNT_BITS + k], 0, 1 << k);
+                packCount(out, danger, countHi[side * COUNT_BITS + k], 64, 1 << k);
+            }
+        }
+        //
+        pinNum = 0;
+        out[hand + TEGOMA_TYPE_NUM * 2] = (byte) countCheck(table, 0);
+        out[hand + TEGOMA_TYPE_NUM * 2 + 1] = (byte) countCheck(table, 1);
+        for (int i = 0; i < pinNum; i++) {
+            out[SQUARE_BASE[pinPos[i]] / MAX_CHANNEL] += PACKED_PIN;
+        }
+    }
+
+    /** 立っているビットのマスの、効いているコマの数に足す
+     * @param out 詰めた入力
+     * @param danger この手番の、先頭のマスの位置
+     * @param bits 足すマス
+     * @param first bits の最下位ビットのマスの、盤面の位置
+     * @param add 足す数
+     */
+    private static void packCount(byte[] out, int danger, long bits, int first, int add) {
+        for (long b = bits; b != 0; b &= b - 1) {
+            out[danger + SQUARE_BASE[first + Long.numberOfTrailingZeros(b)] / MAX_CHANNEL * 2] += (byte) add;
+        }
+    }
+
+    /** 効いているコマの数を 0 にし、コマが無いマスを調べる (addEffect() の前に呼ぶ)
+     * @param table 局面テーブル
+     */
+    private void clearEffect(Table table) {
+        space[0] = ~table.occupiedLo();
+        space[1] = ~table.occupiedHi() & 0x1FFFFL;  // 81ビット枠より先をクリアする
+        AllBitboard.setBit(space, table.getMyOu(0));  // 玉は効きを通過させる
+        AllBitboard.setBit(space, table.getMyOu(1));  // 玉は効きを通過させる
+        //
+        // 効いているコマの数 (手番ごと、ビットごとの桁) を 0 にする
+        Arrays.fill(countLo, 0L);
+        Arrays.fill(countHi, 0L);
+    }
+
+    /** コマ 1 つの効きを、効いているコマの数に加える
+     * @param koma コマ
+     * @param pos 盤面の位置
+     */
+    private void addEffect(byte koma, int pos) {
+        final int side = Table.isSideKoma(koma);
+        AllBitboard.createKomaBitboardEffect(effect, space, side, koma, pos);
+        // 効きのあるマスの数を、マスごとではなく 81 マスまとめて 1 を足す (ビットごとの足し算)
+        final int base = side * COUNT_BITS;
+        addCount(countLo, base, effect[0]);
+        addCount(countHi, base, effect[1] & 0x1FFFFL);
     }
 
     /** 効いているコマの数に 1 を足す (81 マス分をまとめて足す。桁ごとに繰り上がりを計算する)
@@ -344,6 +539,11 @@ public class InputGen {
             result[written[i]] = 0f;
         }
         writtenNum = 0;
+        // ピンの分を足したマスを、王手の値だけに戻す
+        for (int i = 0; i < pinWritten; i++) {
+            result[pinIndex[i]] = tegomaValue[pinIndex[i] % MAX_CHANNEL - TEGOMA_CHANNEL];
+        }
+        pinWritten = 0;
     }
     /** レイヤ―をテーブルにもどす
      * @return 局面テーブル (必ず先手番)

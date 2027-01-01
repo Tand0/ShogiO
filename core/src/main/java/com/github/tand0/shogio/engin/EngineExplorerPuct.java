@@ -16,10 +16,17 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -63,6 +70,10 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     static final double UNREAD_REDUCTION =
             Double.parseDouble(System.getProperty("shogio.policy.unread", "0.05"));
 
+    /** 推論の計算中に、次に展開する局面を選ぶかを決める Java のシステムプロパティ (標準は true。false で切る)。
+     * 1 回に多くの局面をまとめる推論 (GPU) で、勝率を後回しにするときだけ効く */
+    public static final String ASYNC_INFER = "shogio.policy.async";
+
     /** 1 回にまとめて展開する局面の数 */
     static final int LEAVES = PolicyTenso.DEFAULT_LEAVES;
 
@@ -104,6 +115,8 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         double policyBias;
         /** 往復の罰点 (ルートの手だけ) */
         float penalty;
+        /** 駒を取る手か王手なら 1、そうでなければ -1、まだ調べていなければ 0 */
+        private byte tactical;
         /** 子の節 (まだ展開していなければ null) */
         Node[] children;
         /** 子の有望さを付けるときの温度 (Policy を混ぜる節では変える) */
@@ -136,6 +149,17 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         Node(Table table, float staticEval) {
             this.table = table;
             this.staticEval = staticEval;
+        }
+
+        /** この節になる手が、駒を取る手か王手か (同じ判定を 2 回しないように覚えておく)
+         * @param parent 指す前の局面
+         * @return true: 駒を取る手か王手
+         */
+        boolean isTactical(Table parent) {
+            if (tactical == 0) {
+                tactical = (byte) (EngineExplorerMinMax.isTactical(parent, table) ? 1 : -1);
+            }
+            return tactical == 1;
         }
 
         /** 手番側から見た勝ちの印
@@ -202,6 +226,43 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     /** 引き分け (千日手と最大手数) の値 (先手の勝率)。大会では引き分けは 0.5 勝なので 0.5 */
     static final float DRAW_RATE = 0.5f;
 
+    /** 前に求めた Policy の結果。モデルの出力 (MoveLabel.SIZE 個) のままでは大きいので、合法手の分だけを残す
+     * @param value 静的評価値 (先手の勝率)
+     * @param bias 有望さへの足し分 (Table.createChild() の順)
+     */
+    private record KnownPolicy(float value, float[] bias) {
+    }
+
+    /** 推論の結果 (maxEvalCache()) のこの数分の 1 だけ、Policy の結果も残す (標準で 2 万局面、約 7 MB) */
+    static final int KNOWN_POLICY_DIVISOR = 10;
+
+    /** 前に求めた Policy の結果。手順が違っても同じ局面なら、推論し直さずに使う (展開を後回しにする探索だけ)。
+     * 古く使われていないものから消す (LRU)。エンジンのスレッドだけが使う */
+    private final LinkedHashMap<Table, KnownPolicy> knownPolicies = new LinkedHashMap<>(1024, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Table, KnownPolicy> eldest) {
+            return maxKnownPolicies() < size();
+        }
+    };
+
+    /** 残しておく Policy の結果の数の上限
+     * @return 上限 (0 は残さない)
+     */
+    private int maxKnownPolicies() {
+        return maxEvalCache() / KNOWN_POLICY_DIVISOR;
+    }
+
+    /** 残してある推論と Policy の結果を、今の上限まで古い順に捨てる */
+    @Override
+    void trimEvalCache() {
+        super.trimEvalCache();
+        final Iterator<Table> i = knownPolicies.keySet().iterator();
+        for (int over = knownPolicies.size() - maxKnownPolicies(); 0 < over; over--) {
+            i.next();
+            i.remove();
+        }
+    }
+
     /** 最大手数。達したら引き分け (無ければ MaxMoves.NONE) */
     private int maxMoves = MaxMoves.NONE;
 
@@ -232,6 +293,29 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     public void lazyValue(boolean lazy) {
         this.lazyValue = lazy;
     }
+
+    /** true: 推論の計算中に、次に展開する局面を選ぶ */
+    private volatile boolean asyncInfer = Boolean.parseBoolean(System.getProperty(ASYNC_INFER, "true"));
+
+    /** 推論の計算中に、次に展開する局面を選ぶかを設定する
+     * @param async true: 選ぶ (1 回に多くの局面をまとめない推論では、今まで通り終わるのを待つ)
+     */
+    public void asyncInfer(boolean async) {
+        this.asyncInfer = async;
+    }
+
+    /** 今の推論で、計算中に次の局面を選ぶか。1 回にまとめる数が少ない推論 (CPU) では、計算を取り合うので選ばない
+     * @return true: 選ぶ
+     */
+    private boolean isAsync() {
+        return asyncInfer && (LEAVES < leaves());
+    }
+
+    /** 推論を頼むスレッド (初めて使うときに作る)。探索木と控えには触らず、推論の結果を返すだけにする */
+    private ExecutorService inferThread;
+
+    /** 推論を頼んで、まだ結果を探索木に入れていないまとまり (無ければ null。エンジンのスレッドだけが使う) */
+    private Batch inFlight = null;
 
     /** 今の推論で、勝率を後回しにできるか
      * @return true: できる
@@ -267,6 +351,13 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             }
         }
         return -1;
+    }
+
+    /** 探索木のルート (テストで確かめるため)
+     * @return ルートの節
+     */
+    Node root() {
+        return tree;
     }
 
     /** 詰み確認係 (テストで結果を確かめるため)
@@ -450,9 +541,11 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     @Override
     protected void onFailure(Throwable e) {
         tree = null;
+        inFlight = null;  // 結果を入れる木を捨てた
         nodes.set(0);
         if (e instanceof OutOfMemoryError) {
             evalCache.clear();
+            knownPolicies.clear();
             mateProver.clear();
             reduceMemory();
         }
@@ -470,6 +563,10 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
     @Override
     protected void onQuit() {
         mateProver.stop();
+        if (inferThread != null) {
+            inferThread.shutdown();
+            inferThread = null;
+        }
     }
 
     /**
@@ -516,7 +613,12 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             if ((best.proof != 0) || !this.queueIsEmpty()) {
                 break;
             }
-            if ((maxTableFactory() <= nodes.get()) && !(isMatch && shrink(root))) {
+            final boolean isFull = maxTableFactory() <= nodes.get();
+            if ((inFlight != null) && (isFull || this.isInterruptOrTimeout())) {
+                finishInFlight(root);  // 頼んである推論の結果を入れてから、もう一度最善手を選ぶ
+                continue;
+            }
+            if (isFull && !(isMatch && shrink(root))) {
                 break;
             }
             if (this.isInterruptOrTimeout()) {
@@ -531,10 +633,19 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             }
             final long start = EngineClock.now();
             final int leaves = leaves();
-            final int size = batchSize(this.targetTime() - start, cost, leaves);
-            simulate(root, size);
-            cost = (EngineClock.now() - start) * leaves / size;
+            // 頼んである推論があれば、その結果を待つ時間も要る
+            final long wait = (inFlight == null) ? 0 : cost;
+            if ((0 < wait) && (0 < this.targetTime()) && (this.targetTime() - start <= wait)) {
+                finishInFlight(root);  // 次を頼んでも間に合わない
+                continue;
+            }
+            final int size = batchSize(this.targetTime() - start - wait, cost, leaves);
+            final int inferred = simulate(root, size);
+            if (0 < inferred) {
+                cost = (EngineClock.now() - start) * leaves / inferred;
+            }
         }
+        finishInFlight(root);  // 途中でやめたときも、次の探索のために、選んだ末端を元に戻しておく
         //
         // 選んだ手を指すと相手に詰みがあるなら、詰まされない手に替える
         if ((0 < realTarget) && this.queueIsEmpty() && (best.proof == 0)) {
@@ -796,14 +907,156 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         }
     }
 
-    /** 末端を size 個まで選び、まとめて展開して、値を根まで戻す
+    /** 推論をまとめて頼む、末端の節の集まり */
+    private static final class Batch {
+        /** 値を足す節 (それぞれ、ルートから末端まで) */
+        final List<List<Node>> paths = new ArrayList<>();
+        /** 展開する節 */
+        final List<Node> leaves = new ArrayList<>();
+        /** 展開する節ごとの、子の節 */
+        final List<List<Node>> children = new ArrayList<>();
+        /** Policy を求める節の、leaves の添字 */
+        final List<Integer> policyAt = new ArrayList<>();
+        /** Policy を求める局面 */
+        final List<Table> policyTables = new ArrayList<>();
+        /** 勝率を別に求める節 */
+        final List<Node> values = new ArrayList<>();
+        /** 推論の結果 (頼んでいなければ null) */
+        Future<List<PolicyTenso.Out>> future;
+
+        /** 推論する局面が無いか
+         * @return true: 無い
+         */
+        boolean isNothingToInfer() {
+            return policyTables.isEmpty() && values.isEmpty();
+        }
+    }
+
+    /**
+     * 末端を size 個まで選んで展開し、末端の値を、ルートまでの節に足す。
+     * 推論の計算中に次を選ぶときは、選んだ末端の推論を頼むだけにして、1 つ前に頼んだ末端の結果を入れる
      * @param root ルートの節
-     * @param size 選ぶ数の上限
+     * @param size 選ぶ末端の数
+     * @return 時間を測るのに使う、結果を入れた末端の数 (前に頼んだものが無くて、待たなかったら 0)
      */
-    private void simulate(Node root, int size) {
-        final List<List<Node>> leaves = new ArrayList<>(size);  // 展開する末端までの節
+    private int simulate(Node root, int size) {
+        if (!isLazy()) {
+            final List<List<Node>> leaves = new ArrayList<>(size);  // 展開する末端までの節
+            final List<List<Node>> paths = selectLeaves(root, size, leaves);
+            if (!leaves.isEmpty()) {
+                expand(leaves);
+            }
+            for (List<Node> path : paths) {
+                backup(path, root);
+            }
+            return size;
+        }
+        final List<List<Node>> leaves = new ArrayList<>(size);
+        final Batch next = new Batch();
+        next.paths.addAll(selectLeaves(root, size, leaves));
+        for (List<Node> path : leaves) {
+            addLeaf(next, path);
+        }
+        if (!isAsync()) {
+            finishInFlight(root);  // 途中で設定が変わったとき
+            finish(next, inferBatch(next), root);
+            return size;
+        }
+        final Batch before = inFlight;
+        inFlight = null;
+        final List<PolicyTenso.Out> outs = (before == null) ? null : waitFor(before);
+        if (next.isNothingToInfer()) {
+            finish(next, List.of(), root);
+        } else {
+            startInfer(next);  // 前の結果を木に入れる間も、推論を休ませない
+            inFlight = next;
+        }
+        if (before == null) {
+            return 0;
+        }
+        finish(before, outs, root);
+        return before.leaves.size();
+    }
+
+    /** 頼んである推論があれば、結果を待って探索木に入れる
+     * @param root ルートの節
+     */
+    private void finishInFlight(Node root) {
+        final Batch before = inFlight;
+        if (before != null) {
+            inFlight = null;
+            finish(before, waitFor(before), root);
+        }
+    }
+
+    /** 推論の結果を探索木に入れて、末端の値を、ルートまでの節に足す
+     * @param batch 推論した末端
+     * @param outs 推論の結果
+     * @param root ルートの節
+     */
+    private void finish(Batch batch, List<PolicyTenso.Out> outs, Node root) {
+        applyBatch(batch, outs);
+        for (List<Node> path : batch.paths) {
+            backup(path, root);
+        }
+    }
+
+    /** 別のスレッドで推論を始める
+     * @param batch 推論する末端
+     */
+    private void startInfer(Batch batch) {
+        // ハッシュ値は初めて使うときに計算して局面に覚えるので、2 つのスレッドで同時に計算しないように、先に計算しておく
+        batch.policyTables.forEach(Table::hashCode);
+        batch.values.forEach(x -> x.table.hashCode());
+        if (inferThread == null) {
+            inferThread = Executors.newSingleThreadExecutor(r -> {
+                final Thread thread = new Thread(r, getEngineId() + "_infer");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+        batch.future = inferThread.submit(() -> inferBatch(batch));
+    }
+
+    /** 頼んである推論の結果を待つ。割り込まれても、木が途中のままにならないように最後まで待つ (割り込みは後で伝える)
+     * @param batch 推論を頼んである末端
+     * @return 推論の結果
+     */
+    private static List<PolicyTenso.Out> waitFor(Batch batch) {
+        boolean isInterrupted = false;
+        try {
+            while (true) {
+                try {
+                    return batch.future.get();
+                } catch (InterruptedException e) {
+                    isInterrupted = true;
+                }
+            }
+        } catch (ExecutionException e) {
+            // 今まで通り、エンジンのスレッドの失敗として扱う
+            if (e.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw (e.getCause() instanceof RuntimeException cause) ? cause : new IllegalStateException(e.getCause());
+        } catch (CancellationException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            if (isInterrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** 読む末端を選ぶ。前に Policy を求めた局面は、その場で展開して値を足し、別の末端を選ぶ
+     * @param root ルートの節
+     * @param size 選ぶ末端の数
+     * @param leaves 推論して展開する末端の追加先 (それぞれ、ルートから末端まで)
+     * @return 後で値を足す末端 (展開の要らない末端も入る)
+     */
+    private List<List<Node>> selectLeaves(Node root, int size, List<List<Node>> leaves) {
         final List<List<Node>> paths = new ArrayList<>(size);
-        for (int i = 0; i < size; i++) {
+        int known = 0;  // 推論せずに展開した節の数
+        while (paths.size() < size) {
             final List<Node> path = new ArrayList<>();
             Node x = root;
             path.add(x);
@@ -823,29 +1076,100 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
             for (Node y : path) {
                 y.virtualLoss++;
             }
+            if (expandKnown(path)) {
+                backup(path, root);  // 推論を待たずに、続けて次の末端を選ぶ
+                if (size <= ++known) {
+                    break;  // 時間を超えないように、まとめる数までにする
+                }
+                continue;
+            }
             paths.add(path);
             if ((x.proof == 0) && !x.draw) {
                 x.pending = true;
                 leaves.add(path);
             }
         }
-        if (!leaves.isEmpty()) {
-            expand(leaves);
-        }
-        for (List<Node> path : paths) {
-            final Node leaf = path.getLast();
-            leaf.pending = false;
-            final double value = leafValue(leaf);
-            for (Node x : path.reversed()) {
-                x.visits++;
-                x.virtualLoss--;
-                x.valueSum += value;
-                prove(x);
-                x.blend();
-                if (x != root) {
-                    offerMate(x);
-                }
+        return paths;
+    }
+
+    /** 末端の値を、ルートまでの節に足す
+     * @param path ルートから、末端の節まで
+     * @param root ルートの節
+     */
+    private void backup(List<Node> path, Node root) {
+        final Node leaf = path.getLast();
+        leaf.pending = false;
+        final double value = leafValue(leaf);
+        for (Node x : path.reversed()) {
+            x.visits++;
+            x.virtualLoss--;
+            x.valueSum += value;
+            prove(x);
+            x.blend();
+            if (x != root) {
+                offerMate(x);
             }
+        }
+    }
+
+    /** 前に Policy を求めた局面なら、推論せずに展開する。
+     * 子の千日手などは手順で変わるので、子は作り直す
+     * @param path ルートから、展開する節まで
+     * @return true: 展開した。false: Policy を求めていない (展開していない)、または展開の要らない節
+     */
+    private boolean expandKnown(List<Node> path) {
+        final Node x = path.getLast();
+        if ((x.proof != 0) || x.draw || !isLazy()) {
+            return false;
+        }
+        final KnownPolicy known = knownPolicies.get(x.table);
+        if (known == null) {
+            return false;
+        }
+        final List<Node> list = createChildren(path);
+        final int legal = list.size();
+        if (!x.evaluated) {
+            x.evaluated = true;
+            x.staticEval = known.value();
+        }
+        if (legal == known.bias().length) {  // 勝ち負けが決まった節は、子が無い
+            for (int i = 0; i < legal; i++) {
+                list.get(i).policyBias = known.bias()[i];
+            }
+            x.temperature = POLICY_TEMPERATURE;
+            dropByPolicy(x, list);
+        }
+        estimateChildren(x, list);
+        setChildren(x, list, legal);
+        return true;
+    }
+
+    /** 求めた Policy の結果を、次に同じ局面を展開するときのために残す
+     * @param x 展開する節 (setPolicy() と静的評価値の推論を済ませたもの)
+     * @param list 子の節 (絞る前の、合法手の全部)
+     */
+    private void rememberPolicy(Node x, List<Node> list) {
+        final Float value = evalCache.get(x.table);  // 勝率の推論に成功したときだけ入っている
+        if ((value == null) || (x.temperature != POLICY_TEMPERATURE) || (maxKnownPolicies() <= 0)) {
+            return;
+        }
+        final float[] bias = new float[list.size()];
+        for (int i = 0; i < bias.length; i++) {
+            bias[i] = (float) list.get(i).policyBias;
+        }
+        knownPolicies.put(x.table, new KnownPolicy(value, bias));
+    }
+
+    /** 前に推論していない子の勝率を、推論せずに親の値から見積もっておく (その子を読むときに推論する)
+     * @param x 展開する節
+     * @param list 子の節 (捨てる手の控えを引かないように、絞った後に呼ぶ)
+     */
+    private void estimateChildren(Node x, List<Node> list) {
+        x.lazy = true;
+        final List<Node> unknown = new ArrayList<>(list.size());
+        addUnknown(list, unknown);
+        for (Node y : unknown) {
+            y.staticEval = unreadValue(x);
         }
     }
 
@@ -977,16 +1301,23 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
      * @param leaves 展開する節 (それぞれ、ルートからその節まで)
      */
     private void expand(List<List<Node>> leaves) {
-        final boolean lazy = isLazy();
+        if (isLazy()) {
+            final Batch batch = new Batch();
+            for (List<Node> path : leaves) {
+                addLeaf(batch, path);
+            }
+            applyBatch(batch, inferBatch(batch));
+            return;
+        }
         final List<List<Node>> all = new ArrayList<>(leaves.size());
         final List<Node> unknown = new ArrayList<>();
         for (List<Node> path : leaves) {
-            all.add(createChildren(path, unknown));
+            final List<Node> list = createChildren(path);
+            all.add(list);
+            addUnknown(list, unknown);
         }
         final int[] legal = all.stream().mapToInt(List::size).toArray();  // 絞る前の、合法手の数
-        if (lazy) {
-            inferLazy((PolicyTenso) this.tensoInterface, leaves.stream().map(List::getLast).toList(), all);
-        } else if ((0 < POLICY_RATE) && (this.tensoInterface instanceof PolicyTenso p) && p.hasPolicy()) {
+        if ((0 < POLICY_RATE) && (this.tensoInterface instanceof PolicyTenso p) && p.hasPolicy()) {
             inferPolicy(p, leaves.stream().map(List::getLast).toList(), all, unknown);
         } else {
             infer(unknown);
@@ -998,10 +1329,9 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
 
     /** 子の節を作る。勝ち負けが決まっている節は、proof を決めて空のリストを返す
      * @param path ルートから、展開する節まで
-     * @param unknown まだ推論していない子の追加先
-     * @return 子の節
+     * @return 子の節。勝率はまだ入れていない (evaluated が false の子は、addUnknown() で入れる)
      */
-    private List<Node> createChildren(List<Node> path, List<Node> unknown) {
+    private List<Node> createChildren(List<Node> path) {
         final Node x = path.getLast();
         final List<TableInfo> created = x.table.createChild();
         final List<Node> list = new ArrayList<>(created.size());
@@ -1035,17 +1365,30 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
                 y.proof = -x.win();  // ダメな手は、指した側の負けとみなす
                 y.staticEval = (y.proof == 1) ? 1f : 0f;
             } else {
-                final Float cached = evalCache.get(c.table);
-                if (cached != null) {
-                    y.staticEval = cached;
-                } else {
-                    y.evaluated = false;
-                    unknown.add(y);
-                }
+                y.evaluated = false;
             }
             list.add(y);
         }
         return list;
+    }
+
+    /** 前に推論した子に、残してある静的評価値を入れる
+     * @param list 子の節
+     * @param unknown まだ推論していない子の追加先
+     */
+    private void addUnknown(List<Node> list, List<Node> unknown) {
+        for (Node y : list) {
+            if (y.evaluated) {
+                continue;
+            }
+            final Float cached = evalCache.get(y.table);
+            if (cached != null) {
+                y.staticEval = cached;
+                y.evaluated = true;
+            } else {
+                unknown.add(y);
+            }
+        }
     }
 
     /** 展開する節の Policy と、子の静的評価値を推論し、子を Policy の上位の手に絞る。
@@ -1093,57 +1436,67 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         }
     }
 
-    /** 展開する節の Policy と勝率だけを推論し、子を Policy の上位の手に絞る。
-     * 子の勝率は推論せず、親の値から見積もっておく (その子を読むときに推論する)
-     * @param tenso Policy も求められる推論
-     * @param leaves 展開する節
-     * @param all 展開する節ごとの、子の節 (絞った手は取り除く)
+    /** 展開する節を、推論を頼む集まりに加える (勝率を後回しにするとき)。推論するのは、展開する節の Policy と勝率だけ
+     * @param batch 加える先
+     * @param path ルートから、展開する節まで
      */
-    private void inferLazy(PolicyTenso tenso, List<Node> leaves, List<List<Node>> all) {
-        final List<Integer> index = new ArrayList<>(leaves.size());
-        final List<Table> parents = new ArrayList<>(leaves.size());
-        final List<Node> values = new ArrayList<>(leaves.size());  // 勝率を別に求める節
-        for (int i = 0; i < leaves.size(); i++) {
-            final Node x = leaves.get(i);
-            final boolean needPolicy = 1 < all.get(i).size();
-            if (needPolicy) {
-                index.add(i);
-                parents.add(x.table);
+    private void addLeaf(Batch batch, List<Node> path) {
+        final Node x = path.getLast();
+        final List<Node> list = createChildren(path);
+        final boolean needPolicy = 1 < list.size();  // 合法手が 1 つ以下なら、Policy は要らない
+        if (needPolicy) {
+            batch.policyAt.add(batch.leaves.size());
+            batch.policyTables.add(x.table);
+        }
+        // Policy と一緒に勝率も求まる推論なら、別に頼まない
+        if (!x.evaluated && (x.proof == 0)
+                && (!needPolicy || !((PolicyTenso) this.tensoInterface).isValueWithPolicy())) {
+            batch.values.add(x);
+        }
+        batch.leaves.add(x);
+        batch.children.add(list);
+    }
+
+    /** まとめて推論する (推論を頼むスレッドからも呼ぶ。探索木は変えない)
+     * @param batch 推論する末端
+     * @return 推論の結果 (Policy を求める局面、勝率を別に求める節の順)
+     */
+    private List<PolicyTenso.Out> inferBatch(Batch batch) {
+        return batch.isNothingToInfer() ? List.of() : ((PolicyTenso) this.tensoInterface)
+                .runPolicyBatch(batch.policyTables, batch.values.stream().map(x -> x.table).toList());
+    }
+
+    /** 推論の結果を節に入れ、子を Policy の上位の手に絞って展開する。
+     * 子の勝率は推論せず、親の値から見積もっておく (その子を読むときに推論する)
+     * @param batch 推論した末端
+     * @param outs 推論の結果
+     */
+    private void applyBatch(Batch batch, List<PolicyTenso.Out> outs) {
+        final int[] legal = batch.children.stream().mapToInt(List::size).toArray();  // 絞る前の、合法手の数
+        final int policies = batch.policyTables.size();
+        for (int i = 0; i < batch.values.size(); i++) {
+            setStaticEval(batch.values.get(i), outs.get(policies + i).value());
+        }
+        for (int i = 0; i < policies; i++) {
+            final Node x = batch.leaves.get(batch.policyAt.get(i));
+            final List<Node> list = batch.children.get(batch.policyAt.get(i));
+            if (!x.evaluated) {
+                setStaticEval(x, outs.get(i).value());
             }
-            // Policy と一緒に勝率も求まる推論なら、別に頼まない
-            if (!x.evaluated && (x.proof == 0) && (!needPolicy || !tenso.isValueWithPolicy())) {
-                values.add(x);
+            if (outs.get(i).policy() == null) {
+                // Policy が取れなかった: どの手が良いか分からないので、子の勝率を推論する
+                final List<Node> unknown = new ArrayList<>();
+                addUnknown(list, unknown);
+                infer(unknown);
+            } else {
+                setPolicy(x, list, outs.get(i).policy());
+                rememberPolicy(x, list);
+                dropByPolicy(x, list);
             }
         }
-        if (!parents.isEmpty() || !values.isEmpty()) {
-            final List<PolicyTenso.Out> outs =
-                    tenso.runPolicyBatch(parents, values.stream().map(x -> x.table).toList());
-            for (int i = 0; i < values.size(); i++) {
-                setStaticEval(values.get(i), outs.get(parents.size() + i).value());
-            }
-            for (int i = 0; i < parents.size(); i++) {
-                final Node x = leaves.get(index.get(i));
-                final List<Node> children = all.get(index.get(i));
-                if (!x.evaluated) {
-                    setStaticEval(x, outs.get(i).value());
-                }
-                if (outs.get(i).policy() == null) {
-                    // Policy が取れなかった: どの手が良いか分からないので、子の勝率を推論する
-                    infer(children.stream().filter(y -> !y.evaluated).toList());
-                } else {
-                    setPolicy(x, children, outs.get(i).policy());
-                    dropByPolicy(x, children);
-                }
-            }
-        }
-        for (int i = 0; i < leaves.size(); i++) {
-            final Node x = leaves.get(i);
-            x.lazy = true;
-            for (Node y : all.get(i)) {
-                if (!y.evaluated) {
-                    y.staticEval = unreadValue(x);
-                }
-            }
+        for (int i = 0; i < batch.leaves.size(); i++) {
+            estimateChildren(batch.leaves.get(i), batch.children.get(i));
+            setChildren(batch.leaves.get(i), batch.children.get(i), legal[i]);
         }
     }
 
@@ -1160,7 +1513,7 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         list.sort((a, b) -> Double.compare(b.policyBias, a.policyBias));
         final List<Node> dropped = new ArrayList<>();
         for (Node y : list.subList(POLICY_MOVES, list.size())) {
-            if ((y.proof == 0) && !y.draw && !isTactical(x.table, y.table)) {
+            if ((y.proof == 0) && !y.draw && !y.isTactical(x.table)) {
                 dropped.add(y);
             }
         }
@@ -1256,12 +1609,12 @@ public class EngineExplorerPuct extends EngineExplorerMinMax {
         final boolean inCheck = isInCheck(x.table);
         int quiet = 0;
         for (Node y : list) {
-            if (inCheck || isTactical(x.table, y.table) || (++quiet <= maxSon())) {
+            if (inCheck || y.isTactical(x.table) || (++quiet <= maxSon())) {
                 keep.add(y);
             }
         }
         x.full = keep.size() == legal;
-        if (!keep.isEmpty()) {
+        if (!x.lazy && !keep.isEmpty()) {  // 子を推論していない節の値には、事前確率を使わない (leafValue())
             float top = keep.getFirst().staticEval;
             for (Node y : keep) {
                 top = (win == 1) ? Math.max(top, y.staticEval) : Math.min(top, y.staticEval);

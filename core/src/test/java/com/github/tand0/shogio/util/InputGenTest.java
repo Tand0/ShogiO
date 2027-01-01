@@ -164,7 +164,7 @@ public class InputGenTest {
     /** 初期局面のチャネルの中身を確認する */
     @Test
     public void channelLayoutTest() {
-        Assert.assertEquals(44, InputGen.MAX_CHANNEL);
+        Assert.assertEquals(46, InputGen.MAX_CHANNEL);
         InputGen inputGen = new InputGen();
         inputGen.updateTable(new Table(null, 0));
         // 先手の歩は 7 段目 (y=6)、後手の歩は 3 段目 (y=2)
@@ -260,6 +260,65 @@ public class InputGenTest {
         Assert.assertTrue(500 < count);
     }
 
+    /** 王手とピンのチャネルが、全部のコマの効きを 1 つずつ作って数えた結果と同じか、ランダムな対局の局面で確認する */
+    @Test
+    public void checkAndPinTest() {
+        final java.util.Random random = new java.util.Random(77);
+        final InputGen inputGen = new InputGen();
+        final int[] found = new int[3];  // 王手、両王手、ピン
+        for (int game = 0; game < 150; game++) {
+            Table table = new Table(null, 0);
+            for (int turn = 0; turn < 200; turn++) {
+                inputGen.updateTable(table);
+                final Table work = InputGen.normalize(table, Table.createNullTable(), Table.createNullTable());
+                for (int side = 0; side <= 1; side++) {
+                    final int check = countAttacker(work, side, -1);
+                    found[0] += (check == 1) ? 1 : 0;
+                    found[1] += (check == 2) ? 1 : 0;
+                    for (int pos = 0; pos < 81; pos++) {
+                        final byte koma = work.getKoma(pos);
+                        // そのコマが無ければ王手をかけるコマが増えるなら、ピンされている
+                        final boolean pin = (koma != TableDefine.pNull) && (Table.isSideKoma(koma) == side)
+                                && (pos != work.getMyOu(side)) && (check < countAttacker(work, side, pos));
+                        found[2] += pin ? 1 : 0;
+                        Assert.assertEquals(check * 0.5f + (pin ? 0.25f : 0f),
+                                inputGen.get(pos % 9, pos / 9, InputGen.CHECK_CHANNEL + side), 0f);
+                    }
+                }
+                final java.util.List<TableInfo> children = table.createChild();
+                if (children.isEmpty()) {
+                    break;
+                }
+                final Table next = children.get(random.nextInt(children.size())).table;
+                if (next.equals(table)) {
+                    break; // WIN
+                }
+                table = next;
+            }
+        }
+        Assert.assertTrue(java.util.Arrays.toString(found), (100 < found[0]) && (0 < found[1]) && (100 < found[2]));
+    }
+
+    /** 玉に効いている相手のコマを数える (without のコマは無いものとする) */
+    private static int countAttacker(Table table, int side, int without) {
+        final int king = table.getMyOu(side);
+        final long[] space = {~table.occupiedLo(), ~table.occupiedHi() & 0x1FFFFL};
+        if (0 <= without) {
+            AllBitboard.setBit(space, without);
+        }
+        final long[] effect = new long[2];
+        int count = 0;
+        for (int pos = 0; pos < 81; pos++) {
+            final byte koma = table.getKoma(pos);
+            if ((koma == TableDefine.pNull) || (Table.isSideKoma(koma) == side)) {
+                continue;
+            }
+            AllBitboard.createKomaBitboardEffect(effect, space, 1 - side, koma, pos);
+            count += (AllBitboard.getBit(effect, king) != 0) ? 1 : 0;
+        }
+        return count;
+    }
+
     /** toString() のテスト */
     @Test
     public void toStringTest() {
@@ -335,8 +394,13 @@ public class InputGenTest {
             out.writeInt(tables.size());
             for (Table t : tables) {
                 gen.updateTable(t);
-                for (float v : gen.getInput()) {
-                    out.writeInt(Float.floatToIntBits(v));
+                final float[] input = gen.getInput();
+                for (int i = 0; i < input.length; i++) {
+                    final int channel = i % InputGen.MAX_CHANNEL;
+                    // 後から足した王手のチャネルは除く (checkAndPinTest() で確かめる)
+                    if ((channel < InputGen.CHECK_CHANNEL) || (InputGen.DANGER_CHANNEL <= channel)) {
+                        out.writeInt(Float.floatToIntBits(input[i]));
+                    }
                 }
             }
         });

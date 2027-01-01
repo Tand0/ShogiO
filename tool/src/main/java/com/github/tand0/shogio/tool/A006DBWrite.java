@@ -48,13 +48,8 @@ import java.util.zip.GZIPOutputStream;
  * <p>
  * 1 レコード (1 局面) は little endian で、
  * 入力 (1 バイトの整数が INPUT_BYTES 個)、教師信号 (float32、手番側の勝率)、学習の重み (float32) の順に並べる。
- * 入力は、InputGen の入力を詰めたもので、次の順に並べる (マスの順は x × 9 + y)。
+ * 入力は、InputGen の入力を詰めたもの ({@link InputGen#pack})。
  * </p>
- * <ul>
- * <li>駒の番号 (81 個): 0 は駒なし、それ以外は InputGen の駒のチャネル + 1</li>
- * <li>持ち駒の枚数 (14 個): InputGen の持ち駒のチャネルの順 (最大枚数で割る前の枚数)</li>
- * <li>利きの数 (81 × 2 個): マスごとに先手、後手の順 (0.1 を掛ける前の数)</li>
- * </ul>
  * <p>
  * Python の A001_create.py の make_parse_batch() が、model の入力 (9 × 9 × MAX_CHANNEL) に戻す。
  * 入力をそのまま float16 で書くより 27 倍小さいので、書き出しと、学習のときの読み込みと展開が速い。
@@ -74,20 +69,11 @@ public class A006DBWrite extends DBBase {
     /** 入力の型 (count.json に書き、Python 側で確かめる) */
     public static final String INPUT_DTYPE = "uint8";
 
-    /** マスの数 */
-    private static final int SQUARES = TableDefine.B_MAX * TableDefine.B_MAX;
+    /** 入力の大きさ (バイト) */
+    public static final int INPUT_BYTES = InputGen.PACKED_BYTES;
 
-    /** 持ち駒のチャネルの数 (先手と後手) */
-    private static final int HAND_CHANNELS = InputGen.TEGOMA_TYPE_NUM * 2;
-
-    /** 利きのチャネルの数 (先手と後手) */
-    private static final int DANGER_CHANNELS = 2;
-
-    /** 入力の大きさ (バイト)。駒の番号、持ち駒の枚数、利きの数 */
-    public static final int INPUT_BYTES = SQUARES + HAND_CHANNELS + SQUARES * DANGER_CHANNELS;
-
-    /** 持ち駒の最大枚数 (歩、香、桂、銀、金、角、飛。InputGen が割っている数) */
-    private static final int[] HAND_MAX = {18, 4, 4, 4, 4, 2, 2};
+    /** 詰めた入力の作業領域 */
+    private final byte[] packed = new byte[INPUT_BYTES];
 
     /** 1 レコード (入力 + 教師信号 + 学習の重み) の大きさ (バイト) */
     public static final int RECORD_BYTES = INPUT_BYTES + 4 + 4;
@@ -109,33 +95,6 @@ public class A006DBWrite extends DBBase {
 
     /** 件数などを書くファイル (最後に書くので、終わった印にもなる) */
     public static final String COUNT_FILE = "count.json";
-
-    /**
-     * InputGen の入力を詰めて書く (形はクラスの説明を参照)
-     * @param out 書き込む先
-     * @param input InputGen の入力 (INPUT_SIZE 個)
-     */
-    static void putInput(ByteBuffer out, float[] input) {
-        for (int base = 0; base < InputGen.INPUT_SIZE; base += InputGen.MAX_CHANNEL) {
-            int id = 0;
-            for (int c = InputGen.KOMA_CHANNEL; c < InputGen.TEGOMA_CHANNEL; c++) {
-                if (input[base + c] != 0f) {
-                    id = c - InputGen.KOMA_CHANNEL + 1;
-                    break;  // 1 つのマスに駒は 1 つ
-                }
-            }
-            out.put((byte) id);
-        }
-        for (int c = 0; c < HAND_CHANNELS; c++) {
-            // どのマスにも同じ値が入っているので、先頭のマスを見る
-            out.put((byte) Math.round(input[InputGen.TEGOMA_CHANNEL + c] * HAND_MAX[c % HAND_MAX.length]));
-        }
-        for (int base = InputGen.DANGER_CHANNEL; base < InputGen.INPUT_SIZE; base += InputGen.MAX_CHANNEL) {
-            for (int side = 0; side < DANGER_CHANNELS; side++) {
-                out.put((byte) Math.round(input[base + side] * 10f));
-            }
-        }
-    }
 
     /** 1 レコードの生成用バッファ
      * 最初にループの外側で生成することで処理速度を上げる
@@ -1103,14 +1062,11 @@ public class A006DBWrite extends DBBase {
             throws SQLException {
         try {
             final Table table = tableKey.createTable();
-            inputGen.updateTable(table);
-            float[] input = inputGen.getInput();
             //
             // 入力
+            inputGen.pack(table, packed);
             bufferRec.clear();
-            putInput(bufferRec, input);
-            //
-            //inputGen.print(input); // 表示
+            bufferRec.put(packed);
             //
             // 勝敗が分からない局面は、探索値をそのまま教師信号にする (勝敗が無いので、偏りの補正もしない)
             if (searchTargetOnly) {

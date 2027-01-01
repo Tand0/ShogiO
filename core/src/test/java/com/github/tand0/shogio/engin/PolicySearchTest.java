@@ -55,6 +55,8 @@ public class PolicySearchTest {
         private int values = 0;
         /** 1 回に頼むと速い局面の数 */
         private int leaves = DEFAULT_LEAVES;
+        /** Policy を頼まれた局面 (頼まれた順) */
+        private final List<Table> policies = new ArrayList<>();
         /** Policy を 1 回に頼まれた局面の数の最大 */
         private int maxPolicies = 0;
 
@@ -101,6 +103,7 @@ public class PolicySearchTest {
         @Override
         public List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
             maxPolicies = Math.max(maxPolicies, policyTables.size());
+            policies.addAll(policyTables);
             final List<Out> outs = new ArrayList<>();
             for (Table t : policyTables) {
                 final float[] policy = new float[MoveLabel.SIZE];
@@ -263,6 +266,130 @@ public class PolicySearchTest {
             think(tenso, lazy, table, 20000);
             Assert.assertEquals(lazy ? 64 : EngineExplorerPuct.LEAVES, tenso.maxPolicies);
         }
+    }
+
+    /** 手順が違っても同じ局面なら、Policy を推論し直さない。結果を残さない設定なら、推論し直す */
+    @Test
+    public void knownPolicyTest() {
+        final Table table = EngineTestUtil.randomPosition(5, 40);
+        final int[] again = new int[2];
+        for (int i = 0; i < 2; i++) {
+            final FakeTenso tenso = new FakeTenso(true, true);
+            final EngineExplorerPuct engine = new EngineExplorerPuct(tenso, new java.util.HashSet<>());
+            engine.useMateProver(false);
+            engine.maxTableFactory(30000);
+            if (i == 1) {
+                engine.maxEvalCache(0);
+            }
+            final String move = EngineTestUtil.teString(
+                    EngineTestUtil.think(engine, EngineTestUtil.request(table, 40, true)));
+            Assert.assertFalse(move.isEmpty());
+            again[i] = tenso.policies.size() - new java.util.HashSet<>(tenso.policies).size();
+        }
+        // 1 回に頼む 8 局面の中に同じ局面があるときだけは、推論し直しになる
+        Assert.assertTrue(again[0] + " < " + again[1], again[0] * 5 < again[1]);
+    }
+
+    /** 推論に時間がかかり、どのスレッドから呼ばれたかを覚える推論 */
+    private static final class SlowTenso implements PolicyTenso {
+        /** 推論の結果を作るもの */
+        private final FakeTenso fake = new FakeTenso(true, true);
+        /** 推論を呼んだスレッドの名前 */
+        private final java.util.Set<String> threads = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        /** この回数を超えたら失敗する */
+        private int failAfter = Integer.MAX_VALUE;
+        /** 呼ばれた回数 */
+        private int calls = 0;
+
+        @Override
+        public boolean hasPolicy() {
+            return true;
+        }
+
+        @Override
+        public int leaves() {
+            return 64;
+        }
+
+        @Override
+        public Float runCompiledModel(Table table) {
+            return EngineTestUtil.MATERIAL_TENSO.runCompiledModel(table);
+        }
+
+        @Override
+        public synchronized List<Out> runPolicyBatch(List<Table> policyTables, List<Table> tables) {
+            threads.add(Thread.currentThread().getName());
+            if (failAfter < ++calls) {
+                throw new IllegalStateException("test");
+            }
+            final long end = System.nanoTime() + 10_000_000L;
+            while (System.nanoTime() < end) {
+                Thread.onSpinWait();
+            }
+            return fake.runPolicyBatch(policyTables, tables);
+        }
+    }
+
+    /** 対局の要求を作る
+     * @param table 局面
+     * @param millis 考える時間
+     * @return 要求 */
+    private static EngineRequest match(Table table, long millis) {
+        final long end = System.currentTimeMillis() + millis;
+        return new EngineRequest(EngineTestUtil.NOP_LISTENER, 1, List.of(new TableInfo(table)), false, end, end);
+    }
+
+    /** 探索が終わったら、途中の末端が残っていない (仮の負けと、展開待ちの印が全部戻っている)
+     * @param x 調べる節
+     * @return 調べた節の数 */
+    private static int checkSettled(EngineExplorerPuct.Node x) {
+        Assert.assertEquals(0, x.virtualLoss);
+        Assert.assertFalse(x.pending);
+        int count = 1;
+        for (EngineExplorerPuct.Node y : (x.children == null) ? new EngineExplorerPuct.Node[0] : x.children) {
+            count += checkSettled(y);
+        }
+        return count;
+    }
+
+    /** 推論の計算中に次を選んでも、時間を守り、選びかけの末端を残さない。続けて次の局面も読める */
+    @Test(timeout = 30_000)
+    public void asyncInferTest() {
+        final Table table = EngineTestUtil.play("+7776FU", "-3334FU", "+8822UM");
+        for (boolean async : new boolean[]{true, false}) {
+            final SlowTenso tenso = new SlowTenso();
+            final EngineExplorerPuct engine = new EngineExplorerPuct(tenso, new java.util.HashSet<>());
+            engine.useMateProver(false);
+            engine.asyncInfer(async);
+            for (int i = 0; i < 2; i++) {
+                final long start = System.currentTimeMillis();
+                final String move = EngineTestUtil.teString(EngineTestUtil.think(engine, match(table, 1000)));
+                Assert.assertTrue("時間を守る", System.currentTimeMillis() - start < 1500);
+                Assert.assertTrue(move, move.contains("22"));
+                Assert.assertTrue(100 < checkSettled(engine.root()));
+            }
+            Assert.assertEquals(async, tenso.threads.stream().anyMatch(x -> x.endsWith("_infer")));
+            engine.onQuit();
+        }
+    }
+
+    /** 別のスレッドの推論が失敗したら、今まで通りエンジンの失敗になり、その後はまた読める */
+    @Test(timeout = 30_000)
+    public void asyncInferFailureTest() {
+        final Table table = EngineTestUtil.play("+7776FU", "-3334FU", "+8822UM");
+        final SlowTenso tenso = new SlowTenso();
+        tenso.failAfter = 6;
+        final EngineExplorerPuct engine = new EngineExplorerPuct(tenso, new java.util.HashSet<>());
+        engine.useMateProver(false);
+        final IllegalStateException e = Assert.assertThrows(IllegalStateException.class,
+                () -> EngineTestUtil.think(engine, match(table, 1000)));
+        Assert.assertEquals("test", e.getMessage());
+        engine.onFailure(e);
+        tenso.failAfter = Integer.MAX_VALUE;
+        final String move = EngineTestUtil.teString(EngineTestUtil.think(engine, match(table, 1000)));
+        Assert.assertTrue(move, move.contains("22"));
+        checkSettled(engine.root());
+        engine.onQuit();
     }
 
     /** 勝率を後回しにしても、取られた駒は取り返す */

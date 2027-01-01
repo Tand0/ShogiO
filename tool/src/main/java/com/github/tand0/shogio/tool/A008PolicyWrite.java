@@ -45,7 +45,7 @@ import java.util.zip.ZipFile;
  * </p>
  * 1 局面の形 (リトルエンディアン。A004_create_policy.py が同じ形で読む):
  * <ul>
- * <li>InputGen の入力を詰めたもの (駒の番号 81、持ち駒の枚数 14、利きの数 162 バイト。{@link A006DBWrite#putInput} と同じ形)</li>
+ * <li>InputGen の入力を詰めたもの (駒の番号 81、持ち駒の枚数 14、利きの数 162 バイト。{@link InputGen#pack})</li>
  * <li>指し手の番号 short ({@link MoveLabel})、手数 short</li>
  * <li>確認用だけ: 合法手の数 short、合法手の番号 {@value #LEGAL_MAX} × short (余りは -1)</li>
  * </ul>
@@ -77,7 +77,7 @@ public class A008PolicyWrite {
     static final int TRAIN_PERCENT = 50;
 
     /** 学習用の 1 局面の大きさ (バイト) */
-    static final int TRAIN_BYTES = A006DBWrite.INPUT_BYTES + 2 + 2;
+    static final int TRAIN_BYTES = InputGen.PACKED_BYTES + 2 + 2;
 
     /** 確認用に書く合法手の数の上限 (将棋の合法手は最大 593 手) */
     static final int LEGAL_MAX = 600;
@@ -243,8 +243,9 @@ public class A008PolicyWrite {
         }
         final ByteBuffer row = ByteBuffer.allocate((use == Use.VAL) ? VAL_BYTES : TRAIN_BYTES)
                 .order(ByteOrder.LITTLE_ENDIAN);
-        inputGen.updateTable(table);
-        A006DBWrite.putInput(row, inputGen.getInput());
+        final byte[] input = new byte[InputGen.PACKED_BYTES];
+        inputGen.pack(table, input);
+        row.put(input);
         row.putShort((short) answer).putShort((short) turn);
         if (use == Use.VAL) {
             final List<TableInfo> children = table.createChild();
