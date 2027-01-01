@@ -1,207 +1,158 @@
-"""MobileNet 系の model で勝率を学習し、Android 用の tflite に変換する。
+"""今の model (A003 の SE + Transformer) の畳み込みの一部を、MobileNet 風に軽くした model で勝率を学習する (試し)。
 
-学習、保存、tflite への変換、動作確認は A001_create.py の main() を使う。
-このファイルにあるのは model の構造 (Fused-mb_conv と mb_conv (SE 付き)) だけ。
-結果は app.db.eval のフォルダに置く。
+残差ブロックの 2 つ目の 3x3 の畳み込みだけを、Depthwise の 3x3 と 1x1 の畳み込みに替える。
+替えた畳み込みは計算量が約 1/8 になるので、そのぶん残差ブロックを増やす (10 → MOBILE_BLOCKS)。
+それ以外 (チャネル数、SE、Transformer、value head) は今の model と同じ部品を使うので、
+違いは残差ブロックの中身と数だけになる。
+
+model の構造:
+  入力 (9, 9, channel_max)
+  -> 3x3 の畳み込み (RESNET_FILTERS チャネル)、BN、ReLU
+  -> SE 付きの残差ブロック x MOBILE_BLOCKS
+       (3x3 の畳み込み、BN、ReLU、
+        Depthwise の 3x3 の畳み込み、BN、ReLU、1x1 の畳み込み、BN、SE、入力を足す、ReLU)
+  -> Transformer のブロック x ATTN_LAYERS (A003_create_resnet_se_attn.py と同じ)
+  -> value head (A001_create.value_head())
+
+Depthwise は計算量のわりにメモリの読み書きが多いので、GPU では計算量ほど速くならない。
+学習する前に、実機で推論の時間を測って、ブロックの数を決めること。
+
+A000All からは使わない。学習、保存、tflite への変換、動作確認は A001_create.py の main() を使う。
+結果は app.model.dir の横の「名前 + _mobile + ブロックの数」(例: E:/assets/result/resnet_mobile14) に置き、
+app の assets にはコピーしない (アプリの model は変わらない)。
 
 実行方法 (CLAUDE.md を参照):
   cd tool/src/main/python
-  wsl -e ../../../../.venv/bin/python A001_create_mobilenetv5.py
+  wsl -e ../../../../.venv/bin/python A001_create_mobilenetv5.py       # MOBILE_BLOCKS ブロック
+  wsl -e ../../../../.venv/bin/python A001_create_mobilenetv5.py 18    # 18 ブロック
 """
+import functools
+import sys
+
 import tensorflow as tf
 from tensorflow.keras import layers
 from tensorflow.keras import models
 
 import A001_create as base
+import A003_create_resnet_se_attn as se_attn
+
+# 残差ブロックの数 (今の model は 10)
+MOBILE_BLOCKS = 14
 
 
-def se_block(input_tensor, ratio=4):
-    """Squeeze-and-Excitation ブロック。
-
-    今どの駒が勝敗に直結しているかを、チャネルごとに動的に重み付けする。
-
-    Args:
-        input_tensor: 入力のテンソル (形状は (バッチ, 縦, 横, チャネル))。
-        ratio: チャネル数を絞る割合。中間の Dense の大きさは チャネル数 // ratio (最小 1)。
-
-    Returns:
-        チャネルごとに重みを掛けたテンソル (形状は input_tensor と同じ)。
-    """
-    filters = input_tensor.shape[-1]
-    reduced = max(1, filters // ratio)
-    x = layers.GlobalAveragePooling2D()(input_tensor)
-    x = layers.Reshape((1, 1, filters))(x)
-    x = layers.Dense(reduced, activation='relu', kernel_initializer='he_normal')(x)
-    x = layers.Dense(filters, activation='sigmoid', kernel_initializer='he_normal')(x)
-    #
-    return layers.Multiply()([input_tensor, x])
-
-
-def fused_mb_conv(inputs, filters, expansion, kernel_size, strides):
-    """Fused-mb_conv (MobileNetV4 の高速ブロック)。
-
-    Expansion と Depthwise をまとめた通常の畳み込みのあと、1x1 の畳み込みで
-    filters チャネルに戻す。expansion が 1 の場合は、1x1 の畳み込み (Projection)
-    を行わずに畳み込み 1 回だけにする。
+def mobile_residual_block(inputs, filters: int):
+    """A003 の se_residual_block() の、2 つ目の 3x3 の畳み込みを Depthwise と 1x1 に替えたもの。
 
     Args:
-        inputs: 入力のテンソル (形状は (バッチ, 縦, 横, チャネル))。
-        filters: 出力のチャネル数。
-        expansion: チャネルを広げる倍率。1 の場合は広げない。
-        kernel_size: 畳み込みのカーネルの大きさ。
-        strides: 畳み込みのストライド。
+        inputs: 入力のテンソル。チャネル数は filters と同じであること。
+        filters: 畳み込みのチャネル数。
 
     Returns:
-        出力のテンソル。strides が 1 で入力と出力のチャネル数が同じ場合は、
-        expansion に関係なく入力を足した残差接続になる。
+        出力のテンソル (形状は入力と同じ)。
     """
-    in_channels = inputs.shape[-1]
-    x = inputs
-    #
-    # Expansion + Conv
-    if expansion != 1:
-        x = layers.Conv2D(
-            in_channels * expansion,
-            kernel_size,
-            strides=strides,
-            padding='same',
-            use_bias=False,
-            kernel_initializer='he_normal')(x)
-        x = layers.BatchNormalization()(x)
-        x = layers.Activation(tf.keras.activations.hard_swish)(x)
-        #
-        # Projection (広げたチャネルを filters に戻す)
-        x = layers.Conv2D(
-            filters,
-            1,
-            padding='same',
-            use_bias=False,
-            kernel_initializer='he_normal')(x)
-        x = layers.BatchNormalization()(x)
-    else:
-        # 広げないので、畳み込みで直接 filters にする (Projection は不要)
-        x = layers.Conv2D(
-            filters,
-            kernel_size,
-            strides=strides,
-            padding='same',
-            use_bias=False,
-            kernel_initializer='he_normal')(x)
-        x = layers.BatchNormalization()(x)
-        x = layers.Activation(tf.keras.activations.hard_swish)(x)
-    #
-    # Skip (expansion が 1 の場合も、条件を満たせば残差接続を付ける)
-    if strides == 1 and in_channels == filters:
-        x = layers.Add()([inputs, x])
-
-    return x
-
-def mb_conv(inputs, filters, expansion, kernel_size, strides, se_ratio=4):
-    """mb_conv (Inverted Residual) ブロック。
-
-    1x1 の畳み込みでチャネルを広げ、Depthwise 畳み込みと SE ブロックを通したあと、
-    1x1 の畳み込みで filters チャネルに戻す。
-
-    Args:
-        inputs: 入力のテンソル (形状は (バッチ, 縦, 横, チャネル))。
-        filters: 出力のチャネル数。
-        expansion: チャネルを広げる倍率。
-        kernel_size: Depthwise 畳み込みのカーネルの大きさ。
-        strides: Depthwise 畳み込みのストライド。
-        se_ratio: SE ブロックでチャネル数を絞る割合。
-
-    Returns:
-        出力のテンソル。strides が 1 で入力と出力のチャネル数が同じ場合は、
-        入力を足した残差接続になる。
-    """
-    in_channels = inputs.shape[-1]
-    x = inputs
-
-    # Expansion
-    x = layers.Conv2D(in_channels * expansion, 1, padding='same',
-                      use_bias=False, kernel_initializer='he_normal')(x)
+    x = layers.Conv2D(filters, 3, padding='same', use_bias=False,
+                      kernel_initializer='he_normal')(inputs)
     x = layers.BatchNormalization()(x)
-    x = layers.Activation(tf.keras.activations.hard_swish)(x)
-
-    # Depthwise
-    x = layers.DepthwiseConv2D(kernel_size, strides=strides, padding='same',
-                               use_bias=False, depthwise_initializer='he_normal')(x)
+    x = layers.ReLU()(x)
+    # Depthwise (チャネルごとに、周りのマスを見る)
+    x = layers.DepthwiseConv2D(3, padding='same', use_bias=False,
+                               depthwise_initializer='he_normal')(x)
     x = layers.BatchNormalization()(x)
-    x = layers.Activation(tf.keras.activations.hard_swish)(x)
-
-    # SE
-    x = se_block(x, ratio=se_ratio)
-
-    # Projection
-    x = layers.Conv2D(filters, 1, padding='same',
-                      use_bias=False, kernel_initializer='he_normal')(x)
-    x = layers.BatchNormalization()(x)
-
-    # Skip
-    if strides == 1 and in_channels == filters:
-        x = layers.Add()([inputs, x])
-
+    x = layers.ReLU()(x)
+    # 1x1 の畳み込み (マスごとに、チャネルを混ぜる)
+    x = layers.Conv2D(filters, 1, padding='same', use_bias=False,
+                      kernel_initializer='he_normal')(x)
+    # 最初はブロックが何もしない (入力をそのまま通す) ように、gamma を 0 にする (A002 と同じ)
+    x = layers.BatchNormalization(gamma_initializer='zeros')(x)
+    x = se_attn.se_block(x, filters)
+    x = layers.Add()([inputs, x])
+    x = layers.ReLU()(x)
     return x
 
 
 def build_mobile_net_v5_regression(
         input_shape: tuple[int, int, int],
-        num_classes: int) -> models.Model:
-    """(9, 9, channel_max) の入力から勝率を推定する MobileNet 風の model を作る。
-
-    Fused-mb_conv と mb_conv (SE 付き) を重ね、value head (A001_create.value_head()) で
-    0.0～1.0 の値を出力する。
+        num_classes: int,
+        blocks: int | None = None,
+        filters: int | None = None) -> models.Model:
+    """(9, 9, channel_max) の入力から勝率を推定する、畳み込みの一部を軽くした model を作る。
 
     Args:
         input_shape: 入力の形状 (縦, 横, チャネル数)。通常は (9, 9, channel_max)。
         num_classes: 出力の数。勝率だけを出力する場合は 1。
+        blocks: 残差ブロックの数。None の場合は MOBILE_BLOCKS。
+        filters: チャネル数。None の場合は今の model と同じ。
 
     Returns:
         コンパイル前の Keras の model。
     """
-    #
-    # 入力層
+    if blocks is None:
+        blocks = MOBILE_BLOCKS
+    if filters is None:
+        filters = se_attn.RESNET_FILTERS
     inputs = layers.Input(shape=input_shape, dtype=tf.float32)
-    x = inputs
-    #
-    # 初期の並列・特徴抽出層 (Inputが小さいためストライド1)
-    x = layers.Conv2D(32, kernel_size=3, strides=1, padding='same', use_bias=False,
-                      kernel_initializer='he_normal')(x)
+    x = layers.Conv2D(filters, 3, padding='same', use_bias=False,
+                      kernel_initializer='he_normal')(inputs)
     x = layers.BatchNormalization()(x)
-    x = layers.Activation(tf.keras.activations.hard_swish)(x)
+    x = layers.ReLU()(x)
+    for _ in range(blocks):
+        x = mobile_residual_block(x, filters)
     #
-    # Fused-mb_conv
-    x = fused_mb_conv(x, filters=32 , expansion=1, kernel_size=3, strides=1)
-    x = fused_mb_conv(x, filters=64 , expansion=2, kernel_size=3, strides=1)
-    x = fused_mb_conv(x, filters=64 , expansion=2, kernel_size=3, strides=1)
-    #
-    # mb_conv + SE
-    x = mb_conv(     x, filters=96 , expansion=2, kernel_size=3, strides=1, se_ratio=4)
-    x = mb_conv(     x, filters=128, expansion=2, kernel_size=3, strides=1, se_ratio=4)
-    x = mb_conv(     x, filters=128, expansion=2, kernel_size=3, strides=1, se_ratio=4)
-    #
-    # mb_conv deep
-    x = mb_conv(     x, filters=160, expansion=2, kernel_size=3, strides=1, se_ratio=4)
-    x = mb_conv(     x, filters=160, expansion=2, kernel_size=3, strides=1, se_ratio=4)
-    # 学習不足 (学習と推定用の損失の差が小さい) だったので mb_conv を 2 層足した
-    # (入出力が同じ 160 チャネルなので残差接続になる)
-    x = mb_conv(     x, filters=160, expansion=2, kernel_size=3, strides=1, se_ratio=4)
-    x = mb_conv(     x, filters=160, expansion=2, kernel_size=3, strides=1, se_ratio=4)
-    # 精度が低い場合は mb_conv をもう一層足す
+    # Transformer (今の model と同じ)
+    rows, cols = input_shape[0], input_shape[1]
+    tokens = layers.Reshape((rows * cols, filters))(x)
+    tokens = se_attn.PositionEmbedding()(tokens)
+    for _ in range(se_attn.ATTN_LAYERS):
+        tokens = se_attn.transformer_block(tokens, filters)
+    x = layers.Reshape((rows, cols, filters))(tokens)
     #
     # 出力層 (value head)
     x = base.value_head(x, num_classes)
-    #
-    # model の定義
     return models.Model(inputs=inputs, outputs=x)
 
 
-def main():
-    """A001_create.py の main() で、MobileNet 系の model を学習して変換する。
+def parse_blocks(argv: list[str]) -> int:
+    """1 番目の引数から残差ブロックの数を決める。
 
-    結果は app.db.eval のフォルダに置く (model.keras、model.tflite、model_batch.tflite、history など)。
+    Args:
+        argv: sys.argv。
+
+    Returns:
+        残差ブロックの数 (引数が無ければ MOBILE_BLOCKS)。
+
+    Raises:
+        ValueError: 1 以上の整数ではない場合。
     """
-    base.main(build_fn=build_mobile_net_v5_regression)
+    blocks = int(argv[1]) if len(argv) > 1 else MOBILE_BLOCKS
+    if blocks < 1:
+        raise ValueError(f"blocks must be 1 or more: {blocks}")
+    return blocks
+
+
+def result_dir_of(model_dir: str, blocks: int) -> str:
+    """結果のフォルダ。構造の違う model.keras の続きから学習しないように、ブロックの数ごとに分ける。
+
+    Args:
+        model_dir: 今の ResNet の結果のフォルダ (app.model.dir)。
+        blocks: 残差ブロックの数。
+
+    Returns:
+        結果のフォルダ (例: /mnt/e/assets/result/resnet_mobile14)。
+    """
+    return base.model_dir_of(model_dir, f"mobile{blocks}")
+
+
+def main():
+    """A001_create.py の main() で、畳み込みの一部を軽くした model を学習して変換する。
+
+    結果は今の model と別のフォルダに置き、app の assets にはコピーしない。
+    """
+    blocks = parse_blocks(sys.argv)
+    result_dir = result_dir_of(base.to_wsl_path(se_attn.RESULT_DIR_PROP), blocks)
+    print(f"ResNet + mobile: blocks={blocks}, filters={se_attn.RESNET_FILTERS}, "
+          f"attn_layers={se_attn.ATTN_LAYERS}, result dir={result_dir}, copy to assets=False")
+    base.main(build_fn=functools.partial(build_mobile_net_v5_regression, blocks=blocks),
+              result_dir=result_dir, copy_assets=False)
 
 
 if __name__ == "__main__":

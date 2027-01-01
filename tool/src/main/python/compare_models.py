@@ -1,4 +1,4 @@
-"""MobileNet 系 (001) と ResNet 系 (002) の model を、同じ条件で学習して比べる。
+"""畳み込みの一部を軽くした model と Bottleneck の model (001)、今の model (003)、ResNet 系 (002) を、同じ条件で学習して比べる。
 
 比べるもの:
   - 重みの数
@@ -30,8 +30,10 @@ import tensorflow as tf
 from ai_edge_litert.interpreter import Interpreter
 
 import A001_create as base
+import A001_create_bottleneck as bottleneck
 import A001_create_mobilenetv5 as mobilenet
 import A002_create_resnet as resnet
+import A003_create_resnet_se_attn as se_attn
 
 BATCH_SIZE = 1024
 SHUFFLE_BUFFER = 10000                  # A001_create.py の main() の buffer_size と同じ
@@ -43,12 +45,31 @@ VAL_TOTAL = 50_000  # 推定用に使う total の局面数 (remain は学習用
 def model_configs():
     """比べる model の (名前, model を作る関数) の一覧。"""
     return [
-        ("mobilenet", mobilenet.build_mobilenetv5_regression),
+        ("se_attn", se_attn.build_se_attn_regression),
+        mobile_config(10),
+        mobile_config(14),
+        mobile_config(18),
+        bottleneck_config(1, 14),
+        bottleneck_config(2, 8),
         resnet_config(6, 64),
         resnet_config(10, 64),
         resnet_config(6, 96),
         resnet_config(10, 128),
     ]
+
+
+def mobile_config(blocks: int):
+    """畳み込みの一部を軽くした model の (名前, model を作る関数)。"""
+    def build_fn(input_shape, num_classes):
+        return mobilenet.build_mobile_net_v5_regression(input_shape, num_classes, blocks=blocks)
+    return (f"mobile{blocks}", build_fn)
+
+
+def bottleneck_config(convs: int, blocks: int):
+    """Bottleneck の model の (名前, model を作る関数)。"""
+    def build_fn(input_shape, num_classes):
+        return bottleneck.build_bottleneck_regression(input_shape, num_classes, convs=convs, blocks=blocks)
+    return (f"bottleneck{convs}x{blocks}", build_fn)
 
 
 def resnet_config(blocks: int, filters: int):

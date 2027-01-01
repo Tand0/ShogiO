@@ -12,9 +12,9 @@ model の構造:
        (3x3 の畳み込み、BN、ReLU、3x3 の畳み込み、BN、入力を足す、ReLU)
   -> value head (A001_create.value_head(): 1x1 の畳み込み、Flatten、Dense、Dense、sigmoid)
 
-9 x 9 の盤面は小さいので、MobileNet の depthwise 畳み込みで減る計算量はわずかで、
-そのぶん層の数が増えて 1 回の推論の手間が増える。普通の 3x3 の畳み込みのほうが、
-GPU や XNNPACK で効率よく動きやすい (強い将棋 AI の多くもこの形を使っている)。
+MobileNet の Depthwise 畳み込みは計算量が少ないが、そのわりにメモリの読み書きと層の数が多い。
+普通の 3x3 の畳み込みのほうが、GPU や XNNPACK で効率よく動きやすい (強い将棋 AI の多くもこの形を使っている)。
+畳み込みの一部だけを Depthwise に替えた model は A001_create_mobilenetv5.py にある (試し)。
 
 実行方法 (CLAUDE.md を参照):
   cd tool/src/main/python
@@ -67,7 +67,7 @@ def build_resnet_regression(
         filters: int | None = None) -> models.Model:
     """(9, 9, channel_max) の入力から勝率を推定する ResNet 系の model を作る。
 
-    value head は build_mobilenetv5_regression() と同じにしてあるので、
+    value head は build_mobile_net_v5_regression() と同じにしてあるので、
     違いは胴体 (特徴を取り出す部分) だけになる。
 
     Args:
@@ -97,7 +97,7 @@ def build_resnet_regression(
     for _ in range(blocks):
         x = residual_block(x, filters)
     #
-    # 出力層 (value head、build_mobilenetv5_regression() と同じ)
+    # 出力層 (value head、build_mobile_net_v5_regression() と同じ)
     x = base.value_head(x, num_classes)
     return models.Model(inputs=inputs, outputs=x)
 
@@ -107,7 +107,7 @@ def main():
 
     結果は config.properties の app.model.dir のフォルダに置く
     (model.keras、model.tflite、model_batch.tflite、history など)。
-    MobileNet の model (A001_create_mobilenetv5.py) の結果は上書きしない。
+    ほかの model (A003_create_resnet_se_attn.py、A001_create_mobilenetv5.py) の結果は上書きしない。
     """
     result_dir = base.to_wsl_path(RESULT_DIR_PROP)
     # config.properties の app.model.kind で ResNet を選んでいるときだけ、app の assets にコピーする
